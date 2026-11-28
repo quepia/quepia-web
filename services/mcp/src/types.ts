@@ -74,6 +74,7 @@ export type SocialPublishingAction =
   | "targets"
   | "publications"
   | "upload-url"
+  | "upload-link"
   | "attach-media"
   | "remove-media"
   | "publish"

@@ -37,7 +37,9 @@ export default function ClientLayout({
     const isAuthRoute = pathname?.startsWith('/auth');
     const isSistemaRoute = pathname?.startsWith('/sistema');
     const isClienteRoute = pathname?.startsWith('/cliente');
-    const hideLayout = isAdminRoute || isAuthRoute || isSistemaRoute;
+    // /subir: página de carga de piezas que se abre desde un enlace del MCP.
+    const isUploadRoute = pathname?.startsWith('/subir/');
+    const hideLayout = isAdminRoute || isAuthRoute || isSistemaRoute || isUploadRoute;
 
     const contextValue = config || {};
     const shouldRenderGlassBackground = enableGlassBackground && pathname === '/';

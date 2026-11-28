@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/http-app.js";
 import {
   socialAttachMediaInputSchema,
+  socialCreateUploadLinkInputSchema,
   socialPublishTaskInputSchema,
 } from "../src/schemas.js";
 import {
@@ -117,6 +118,42 @@ describe("social publishing MCP tools", () => {
         params: { name: "social_cancel_publication", arguments: { publication_id: PUBLICATION_ID } },
       }));
       expect(database.socialCalls.at(-1)).toEqual({ action: "cancel", request: { publication_id: PUBLICATION_ID } });
+    });
+  });
+
+  it("offers a browser upload link and in-call approval so stories need no panel or network setup", async () => {
+    expect(socialCreateUploadLinkInputSchema.safeParse({ task_ids: [] }).success).toBe(false);
+    expect(socialCreateUploadLinkInputSchema.safeParse({ task_ids: [TASK_ID], project_id: TASK_ID }).success).toBe(false);
+    expect(socialCreateUploadLinkInputSchema.safeParse({ task_ids: [TASK_ID] }).success).toBe(true);
+    expect(MCP_SERVER_INSTRUCTIONS).toContain("social_create_upload_link");
+
+    const database = databaseMock(accessContext({ capabilities: publishCapability }), {
+      ok: true,
+      data: { upload_page_url: "https://quepia.com/subir/v1.x.y" },
+    });
+    const app = createApp({ config: testConfig(), tokenVerifier, databaseFactory: databaseFactory(database) });
+    await withHttpServer(app, async (baseUrl) => {
+      await mcpResult(await postMcp(baseUrl, {
+        jsonrpc: "2.0", id: 4, method: "tools/call",
+        params: { name: "social_create_upload_link", arguments: { task_ids: [TASK_ID] } },
+      }));
+      expect(database.socialCalls.at(-1)).toEqual({ action: "upload-link", request: { task_ids: [TASK_ID] } });
+
+      const args = {
+        task_id: TASK_ID,
+        idempotency_key: KEY,
+        mode: "schedule",
+        scheduled_for: "2026-11-30T12:00:00-03:00",
+        content: "",
+        account_ids: ["acc_1"],
+        asset_ids: [ASSET_ID],
+        approve_assets: true,
+        instagram: { publication_type: "story" },
+      };
+      await mcpResult(await postMcp(baseUrl, {
+        jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "social_publish_task", arguments: args },
+      }));
+      expect(database.socialCalls.at(-1)).toEqual({ action: "publish", request: { ...args, save_copy_to_task: true } });
     });
   });
 

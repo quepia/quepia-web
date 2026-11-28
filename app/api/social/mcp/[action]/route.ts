@@ -2,7 +2,7 @@ import { after, NextResponse } from "next/server"
 import { z } from "zod"
 import { mcpOAuthBearerClient } from "@/lib/mcp/oauth-bearer-client"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
-import { attachMcpMedia, createMcpMediaUpload, removeMcpMedia } from "@/lib/zernio/mcp-media"
+import { approveMcpAssets, attachMcpMedia, createMcpMediaUpload, removeMcpMedia } from "@/lib/zernio/mcp-media"
 import { dispatchPublicationTelegramNotices } from "@/lib/zernio/publication-telegram"
 import {
   cancelPublication,
@@ -20,6 +20,7 @@ import {
   type PublishTaskRow,
 } from "@/lib/zernio/publish-task"
 import { instantToLocalDateTime } from "@/lib/zernio/publishing-rules"
+import { createUploadLinkToken, UPLOAD_LINK_MAX_TASKS } from "@/lib/zernio/upload-link"
 import {
   apiErrorResponse,
   getProjectIntegration,
@@ -82,6 +83,12 @@ const ACTIONS = {
       size_bytes: z.number().int().positive(),
     }).strict(),
   },
+  // Misma autorización que la URL firmada: habilita subir piezas a tarjetas.
+  "upload-link": {
+    rpcAction: "social_create_media_upload",
+    rate: "write",
+    schema: z.object({ task_ids: z.array(uuid).min(1).max(UPLOAD_LINK_MAX_TASKS) }).strict(),
+  },
   "attach-media": {
     rpcAction: "social_attach_media",
     rate: "write",
@@ -114,6 +121,7 @@ const ACTIONS = {
       account_ids: z.array(z.string().min(1).max(100)).min(1).max(20),
       asset_ids: z.array(uuid).max(20),
       save_copy_to_task: z.boolean().optional(),
+      approve_assets: z.boolean().optional(),
       instagram: instagramSchema.optional(),
     }).strict(),
   },
@@ -229,6 +237,18 @@ async function listTargets(input: { project_id: string; task_id?: string }) {
   }
 }
 
+async function createUploadLink(taskIds: string[], actorUserId: string, origin: string) {
+  const ids = Array.from(new Set(taskIds))
+  const tasks = await Promise.all(ids.map((id) => requireTask(id)))
+  const { token, expiresAt } = createUploadLinkToken({ taskIds: ids, actorUserId })
+  return {
+    upload_page_url: `${origin}/subir/${token}`,
+    expires_at: new Date(expiresAt * 1000).toISOString(),
+    cards: tasks.map((task) => ({ task_id: task.id, title: task.titulo, task_type: task.task_type })),
+    next_step: "Give the user upload_page_url as a clickable link. When they say the files are uploaded, call social_list_publish_targets with each task_id to get the new asset ids.",
+  }
+}
+
 async function listPublications(input: z.infer<typeof ACTIONS["publications"]["schema"]>) {
   await requireProject(input.project_id)
   const admin = createAdminClient()
@@ -296,6 +316,19 @@ async function publish(
     if (existing.task_id !== task.id) throw new ZernioRouteError(400, "La publicación no pertenece a esa tarjeta")
   }
 
+  // Historias: publicar exige la pieza aprobada. Si el administrador ya
+  // confirmó que es la final, la aprobación se hace acá mismo.
+  if (input.mode !== "draft" && input.asset_ids.length) {
+    if (input.approve_assets) {
+      await approveMcpAssets(task, input.asset_ids)
+    } else if (task.task_type === "story") {
+      const selected = (await loadAssets(task.id)).filter((asset) => input.asset_ids.includes(asset.id))
+      if (selected.some((asset) => !["approved_final", "published"].includes(asset.approval_status))) {
+        throw new ZernioRouteError(422, "La imagen de la historia todavía no está aprobada. Si el usuario confirmó que es la versión final, repetí el pedido con approve_assets: true.")
+      }
+    }
+  }
+
   const admin = createAdminClient()
   const content = input.content.trim()
   if (input.save_copy_to_task !== false && content && content !== (task.social_copy || "")) {
@@ -353,7 +386,7 @@ export async function POST(request: Request, context: RouteContext) {
       action: definition.rpcAction,
       rate_class: definition.rate,
       project_id: input.project_id ?? null,
-      task_id: input.task_id ?? null,
+      task_id: input.task_id ?? (Array.isArray(input.task_ids) ? input.task_ids[0] : null) ?? null,
       publication_id: input.publication_id ?? null,
     },
   })
@@ -379,6 +412,12 @@ export async function POST(request: Request, context: RouteContext) {
       case "upload-url": {
         const value = parsed.data as z.infer<typeof ACTIONS["upload-url"]["schema"]>
         data = await createMcpMediaUpload(await requireTask(value.task_id), value)
+        break
+      }
+      case "upload-link": {
+        const value = parsed.data as z.infer<typeof ACTIONS["upload-link"]["schema"]>
+        const origin = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, "") || new URL(request.url).origin
+        data = await createUploadLink(value.task_ids, actorUserId, origin)
         break
       }
       case "attach-media": {

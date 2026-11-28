@@ -845,6 +845,16 @@ export const socialCreateMediaUploadInputSchema = z
   })
   .strict();
 
+export const socialCreateUploadLinkInputSchema = z
+  .object({
+    task_ids: z
+      .array(uuidSchema)
+      .min(1)
+      .max(20)
+      .describe("Cards the user will upload files to, e.g. the five story cards of a week."),
+  })
+  .strict();
+
 const mediaItemSchema = z
   .object({
     source_url: z
@@ -924,6 +934,10 @@ export const socialPublishTaskInputSchema = z
       .describe("account_id values from social_list_publish_targets for this project."),
     asset_ids: z.array(uuidSchema).max(20).default([]),
     save_copy_to_task: z.boolean().default(true),
+    approve_assets: z
+      .boolean()
+      .optional()
+      .describe("Set true when the user confirmed these are the final pieces: marks the selected assets as approved so a story can be scheduled or published without opening the panel. Assets with changes requested are refused."),
     instagram: instagramPublishOptionsSchema.optional(),
   })
   .strict()

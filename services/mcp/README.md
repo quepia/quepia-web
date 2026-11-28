@@ -108,6 +108,7 @@ client's Zernio profile from the project.
 | `social_list_publish_targets` | `/api/social/mcp/targets` |
 | `social_list_publications` | `/api/social/mcp/publications` |
 | `social_create_media_upload` | `/api/social/mcp/upload-url` |
+| `social_create_upload_link` | `/api/social/mcp/upload-link` |
 | `social_attach_media` | `/api/social/mcp/attach-media` |
 | `social_remove_media` | `/api/social/mcp/remove-media` |
 | `social_publish_task` | `/api/social/mcp/publish` |

@@ -324,3 +324,43 @@ export async function removeMcpMedia(task: PublishTaskRow, assetId: string) {
   if (paths.length) await admin.storage.from(ASSET_BUCKET).remove(paths)
   return { removed_asset_id: assetId }
 }
+
+// --- Aprobación al publicar -------------------------------------------------
+
+const APPROVABLE_STATUSES = ["pending_review", "approved_internal"]
+
+/**
+ * El administrador confirmó en la conversación que estas piezas son las
+ * finales: se marcan como aprobadas para que la historia se pueda programar
+ * sin pasar por el panel. Las que tienen cambios pedidos no se tocan: alguien
+ * dijo que había algo para corregir y eso se resuelve mirando la pieza.
+ */
+export async function approveMcpAssets(task: PublishTaskRow, assetIds: string[]) {
+  const ids = Array.from(new Set(assetIds))
+  if (!ids.length) return { approved_asset_ids: [] as string[] }
+  const admin = createAdminClient()
+  const { data: assets, error } = await admin
+    .from("sistema_assets")
+    .select("id, nombre, approval_status")
+    .eq("task_id", task.id)
+    .in("id", ids)
+  if (error) throw new ZernioRouteError(500, error.message)
+  const blocked = (assets || []).filter((asset) => asset.approval_status === "changes_requested")
+  if (blocked.length) {
+    throw new ZernioRouteError(
+      422,
+      `${blocked.map((asset) => `"${asset.nombre}"`).join(", ")} tiene cambios pedidos. Subí la versión corregida o resolvelo en el panel antes de publicar.`,
+    )
+  }
+  const pending = (assets || []).filter((asset) => APPROVABLE_STATUSES.includes(asset.approval_status)).map((asset) => asset.id)
+  if (!pending.length) return { approved_asset_ids: [] as string[] }
+  const { data: updated, error: updateError } = await admin
+    .from("sistema_assets")
+    .update({ approval_status: "approved_final" })
+    .eq("task_id", task.id)
+    .in("id", pending)
+    .in("approval_status", APPROVABLE_STATUSES)
+    .select("id")
+  if (updateError) throw new ZernioRouteError(500, `No se pudieron aprobar las piezas: ${updateError.message}`)
+  return { approved_asset_ids: (updated || []).map((asset) => asset.id as string) }
+}
