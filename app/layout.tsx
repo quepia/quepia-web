@@ -47,12 +47,16 @@ export const metadata: Metadata = {
     description: 'Hacemos crecer tu identidad visual con innovación.',
     images: ['/og-image.jpg'],
   },
+  // Íconos livianos generados desde logo.png (2001×2001, 151 KB): favicon.ico 16/32/48,
+  // PNG de 192 px (múltiplo de 48, como pide Google para el favicon en resultados) y
+  // apple-touch-icon de 180 px.
   icons: {
     icon: [
-      { url: '/logo.png', type: 'image/png' },
+      { url: '/favicon.ico', sizes: '48x48' },
+      { url: '/icon-192.png', type: 'image/png', sizes: '192x192' },
     ],
-    shortcut: '/logo.png',
-    apple: '/logo.png',
+    shortcut: '/favicon.ico',
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180' }],
   },
   robots: {
     index: true,

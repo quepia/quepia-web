@@ -796,4 +796,20 @@
 - Cambio: helper `isRealStreetAddress` que normaliza `config.direccion` (sin tildes, minúsculas) y quita localidad, provincia y país; si no queda nada, no se publica `streetAddress`. Si en el panel se carga una dirección con calle (p. ej. «Av. … 123, Villa Carlos Paz»), se sigue publicando tal cual. No se inventa ninguna dirección.
 - Archivo: `app/layout.tsx`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint del archivo sin errores (solo la advertencia previa `no-page-custom-font` del link de Typekit), `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock de Supabase en 127.0.0.1 que devuelve `direccion = "Villa Carlos Paz, Córdoba, Argentina"`. HTML generado (`contacto`, `index`, etc.) con `PostalAddress` sin `streetAddress`. Prueba del helper: «Villa Carlos Paz, Córdoba, Argentina» y «Villa Carlos Paz, Provincia de Córdoba» → se omite; «Av. San Martín 123, Villa Carlos Paz» → se publica.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `162c848`. Vercel: "Vercel – quepia-mcp" success (27/11, 10:25 ART) y "Vercel – quepia-web" success (27/11, 10:27 ART).
+- 30/11, 10:30 ART (con cache-buster y User-Agent de navegador): `/` y `/contacto` HTTP 200 con `"address":{"@type":"PostalAddress","addressLocality":"Villa Carlos Paz","addressRegion":"Córdoba","addressCountry":"AR"}`, sin `streetAddress`.
+- Resultado: publicado y vigente; sin revert. Se registra en el commit de favicon del 30/11 (SEO-14).
+
+## 2026-11-30 — Grokbot — favicon liviano y /favicon.ico (SEO-14)
+
+- Autor: Grokbot. Fecha: 2026-11-30 (hora de Córdoba, ART).
+- Alcance: bloque `icons` de los metadatos en `app/layout.tsx` (sale en todas las páginas) y tres archivos nuevos en `public/`. `logo.png` se conserva (lo usan el login de clientes, el sistema y next.config); nada visible cambia en la página.
+- Evidencia / motivo: ítem SEO-14 del backlog. En vivo (30/11, 10:24 ART) `https://quepia.com/favicon.ico` respondía **404** (HTML de 26 KB) y los tres `<link>` de ícono (`icon`, `shortcut icon`, `apple-touch-icon`) apuntaban a `/logo.png`, un PNG de 2001×2001 y 151 KB. Navegadores, lectores de feeds y rastreadores piden `/favicon.ico` por defecto, y Google muestra el favicon en los resultados (pide un ícono cuadrado, múltiplo de 48 px). Ningún commit reciente de Codex tocó los íconos (los últimos commits ajenos son del MCP).
+- Cambio: `public/favicon.ico` (16, 32 y 48 px, 7,7 KB), `public/icon-192.png` (192×192, 5,6 KB) y `public/apple-touch-icon.png` (180×180 con fondo blanco, 10,6 KB), todos generados desde `logo.png` sin modificar el diseño. Metadatos: `icon` → `/favicon.ico` (48x48) y `/icon-192.png` (192x192), `shortcut` → `/favicon.ico`, `apple` → `/apple-touch-icon.png` (180x180).
+- Archivos: `app/layout.tsx`, `public/favicon.ico`, `public/icon-192.png`, `public/apple-touch-icon.png`.
+- Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de `app/layout.tsx` sin errores (solo la advertencia previa `no-page-custom-font` del link de Typekit), `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock de Supabase en 127.0.0.1. HTML generado de la home con `<link rel="icon" href="/favicon.ico" sizes="48x48">`, `<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">`, `<link rel="shortcut icon" href="/favicon.ico">` y `<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">`.
 - Publicación: pendiente de verificar tras el push.
