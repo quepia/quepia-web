@@ -11,7 +11,7 @@ export function privateContentSecurityPolicy(nonce: string, development = false)
     "base-uri 'self'",
     "object-src 'none'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${development ? " 'unsafe-eval'" : ""}`,
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typekit.net",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typekit.net https://p.typekit.net",
     "font-src 'self' data: https://fonts.gstatic.com https://use.typekit.net https://p.typekit.net",
     "img-src 'self' data: blob: https:",
     "media-src 'self' blob: https:",

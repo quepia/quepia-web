@@ -812,4 +812,20 @@
 - Cambio: `public/favicon.ico` (16, 32 y 48 px, 7,7 KB), `public/icon-192.png` (192×192, 5,6 KB) y `public/apple-touch-icon.png` (180×180 con fondo blanco, 10,6 KB), todos generados desde `logo.png` sin modificar el diseño. Metadatos: `icon` → `/favicon.ico` (48x48) y `/icon-192.png` (192x192), `shortcut` → `/favicon.ico`, `apple` → `/apple-touch-icon.png` (180x180).
 - Archivos: `app/layout.tsx`, `public/favicon.ico`, `public/icon-192.png`, `public/apple-touch-icon.png`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de `app/layout.tsx` sin errores (solo la advertencia previa `no-page-custom-font` del link de Typekit), `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock de Supabase en 127.0.0.1. HTML generado de la home con `<link rel="icon" href="/favicon.ico" sizes="48x48">`, `<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">`, `<link rel="shortcut icon" href="/favicon.ico">` y `<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">`.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `eece461`. Vercel: "Vercel – quepia-web" success (30/11, 10:29 ART) y "Vercel – quepia-mcp" success (30/11, 10:29 ART).
+- 01/12, 10:28 ART (con cache-buster y User-Agent de navegador): `/favicon.ico` HTTP 200 (`image/vnd.microsoft.icon`, 7.729 bytes), `/icon-192.png` HTTP 200 (5.560 bytes) y `/apple-touch-icon.png` HTTP 200 (10.605 bytes). La home publica `<link rel="icon" href="/favicon.ico" sizes="48x48">`, `<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">`, `<link rel="shortcut icon" href="/favicon.ico">` y `<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">`.
+- Resultado: publicado y vigente; sin revert. Se registra en el commit de CSP de Typekit del 01/12 (SEO-10).
+
+## 2026-12-01 — Grokbot — CSP: permitir la hoja de conteo de Typekit (SEO-10)
+
+- Autor: Grokbot. Fecha: 2026-12-01 (hora de Córdoba, ART).
+- Alcance: directiva `style-src` de la Content-Security-Policy en `next.config.ts` (sitio público) y en `lib/security/csp.ts` (páginas privadas con nonce). El resto de las directivas, la tipografía, los textos y las URLs sin cambios.
+- Evidencia / motivo: ítem SEO-10 del backlog. En vivo (01/12, 10:27 ART) el header CSP de la home tiene `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typekit.net`, sin `p.typekit.net`. La hoja `https://use.typekit.net/egc1iei.css` (cargada en `app/layout.tsx`) hace `@import url("https://p.typekit.net/p.css?...")`, así que el navegador bloquea ese import y deja un error de CSP en la consola en todas las páginas (Lighthouse lo penaliza en Buenas prácticas, «errores del navegador en la consola»). `p.css` es la hoja de conteo de vistas de Adobe Fonts: pesa 5 bytes (`/**/`), por lo que permitirla no cambia la tipografía visible (las fuentes eurostile-extended y new-order ya cargan desde `use.typekit.net`, permitido en `font-src`). Ningún commit reciente de Codex tocó la CSP por este tema (los últimos cambios en estos archivos son de funcionalidades del sistema).
+- Cambio: se agrega `https://p.typekit.net` a `style-src` en los dos lugares (ya estaba en `font-src`).
+- Archivos: `next.config.ts`, `lib/security/csp.ts`.
+- Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de los dos archivos sin advertencias, `tsc --noEmit`, `pnpm security:test` (19 pass, 0 fail) y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). `.next/routes-manifest.json` con `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typekit.net https://p.typekit.net`.
 - Publicación: pendiente de verificar tras el push.
