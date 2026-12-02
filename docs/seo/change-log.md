@@ -828,4 +828,20 @@
 - Cambio: se agrega `https://p.typekit.net` a `style-src` en los dos lugares (ya estaba en `font-src`).
 - Archivos: `next.config.ts`, `lib/security/csp.ts`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de los dos archivos sin advertencias, `tsc --noEmit`, `pnpm security:test` (19 pass, 0 fail) y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). `.next/routes-manifest.json` con `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typekit.net https://p.typekit.net`.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `0d1f1cc`. Vercel: "Vercel – quepia-mcp" success (01/12, 10:29 ART) y "Vercel – quepia-web" success (01/12, 10:34 ART).
+- 01/12, 10:34 ART y de nuevo 02/12, 10:26 ART (User-Agent de navegador, con cache-buster): `/`, `/servicios/gestion-de-redes-sociales`, `/contacto`, `/servicios`, `/trabajos` y `/villa-carlos-paz` HTTP 200. El header CSP en vivo trae `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://use.typekit.net https://p.typekit.net`.
+- Resultado: publicado y vigente; sin revert. Se registra en el commit de robots.txt del 02/12 (IA-15).
+
+## 2026-12-02 — Grokbot — robots.txt: grupo explícito para buscadores y asistentes de IA (IA-15)
+
+- Autor: Grokbot. Fecha: 2026-12-02 (hora de Córdoba, ART).
+- Alcance: solo `app/robots.ts` (salida `/robots.txt`). Se mantiene intacto el grupo `User-agent: *` y el sitemap; mismas reglas `Allow`/`Disallow` para todos. Sin cambios en páginas, textos ni URLs.
+- Evidencia / motivo: ítem IA-15 del backlog (visibilidad en búsquedas con IA). En vivo (02/12, 10:24 ART) `/robots.txt` tenía un único grupo `User-Agent: *`; los bots de IA ya estaban permitidos implícitamente, pero no había ninguna señal explícita para ellos. Dejar el permiso por nombre documenta la intención y evita que una futura regla general (por ejemplo, un `Disallow` agregado a `*`) los bloquee sin querer. Como un grupo con nombre reemplaza al de `*` para ese bot (RFC 9309), el grupo nuevo repite exactamente los mismos `Allow`/`Disallow` privados (`/sistema`, `/cliente`, `/api`, etc.), que ahora salen de constantes compartidas para que no se desincronicen. Ningún commit reciente de Codex u otros agentes tocó `app/robots.ts` (último cambio: `22249be`).
+- Cambio: `rules` pasa de un objeto a dos grupos: `*` (igual que antes) y un grupo con `User-Agent` OAI-SearchBot, ChatGPT-User, GPTBot, PerplexityBot, Perplexity-User, ClaudeBot, Claude-SearchBot, Claude-User, Google-Extended, Applebot-Extended y Bingbot, con los mismos `Allow: /`, `Allow: /api/ai/content-copilot/media/` y los 13 `Disallow`.
+- Archivos: `app/robots.ts`.
+- Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de `app/robots.ts` sin advertencias, `tsc --noEmit`, `pnpm security:test` (19 pass, 0 fail) y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). `.next/server/app/robots.txt.body` con el grupo `*` sin cambios, el grupo nuevo de 11 `User-Agent` con los mismos 2 `Allow` y 13 `Disallow`, y el `Sitemap`.
 - Publicación: pendiente de verificar tras el push.
