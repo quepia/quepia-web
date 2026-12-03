@@ -844,4 +844,21 @@
 - Cambio: `rules` pasa de un objeto a dos grupos: `*` (igual que antes) y un grupo con `User-Agent` OAI-SearchBot, ChatGPT-User, GPTBot, PerplexityBot, Perplexity-User, ClaudeBot, Claude-SearchBot, Claude-User, Google-Extended, Applebot-Extended y Bingbot, con los mismos `Allow: /`, `Allow: /api/ai/content-copilot/media/` y los 13 `Disallow`.
 - Archivos: `app/robots.ts`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de `app/robots.ts` sin advertencias, `tsc --noEmit`, `pnpm security:test` (19 pass, 0 fail) y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). `.next/server/app/robots.txt.body` con el grupo `*` sin cambios, el grupo nuevo de 11 `User-Agent` con los mismos 2 `Allow` y 13 `Disallow`, y el `Sitemap`.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `a5a84e0`. Vercel: "Vercel – quepia-web" y "Vercel – quepia-mcp" success (02/12, 10:29 ART).
+- 03/12, 10:30 ART (con cache-buster): `/robots.txt` HTTP 200 con 12 líneas `User-Agent` (`*` más los 11 bots de IA), 26 `Disallow` (13 por grupo) y `Sitemap: https://quepia.com/sitemap.xml`; `/sitemap.xml` HTTP 200 con 36 URLs.
+- Resultado: publicado y vigente; sin revert. Se registra en el commit de /sobre-nosotros del 03/12 (SEO-09).
+
+## 2026-12-03 — Grokbot — og y twitter alineados con el title y la description en /sobre-nosotros (SEO-09)
+
+- Autor: Grokbot. Fecha: 2026-12-03 (hora de Córdoba, ART).
+- Alcance: `openGraph.title`, `openGraph.description` y `twitter.description` de `/sobre-nosotros`. Title, meta description, imágenes, JSON-LD, contenido visible y URLs sin cambios.
+- Tarea sugerida descartada por ya resuelta: `/gracias` y `/subir/[token]` ya tienen `robots` noindex en su metadata (`ac3c2f1` y `96f12f0`); en vivo (03/12) responden `noindex, follow` y `noindex, nofollow`, y no figuran en `/sitemap.xml`. No se agregan a `Disallow` de robots.txt a propósito: si el bot no puede rastrearlas, no ve el noindex. También se comprobó que SEO-05 (`/valle-de-punilla`) y SEO-06 (`/trabajos/<inexistente>`, 404 en vivo) ya están resueltos.
+- Evidencia / motivo: último pendiente opcional de SEO-09. En vivo (03/12) `/sobre-nosotros` tenía title y twitter:title «Quiénes somos: consultora creativa en Carlos Paz | Quepia», pero og:title «El equipo detrás de Quepia | Villa Carlos Paz»; y tres descriptions distintas (meta, og y twitter), la de og con texto genérico («experiencias visuales memorables») y sin los servicios. Al compartir el link en WhatsApp o Instagram y para asistentes de IA se veía otra versión de la página. Ningún commit de Codex u otros agentes tocó estas claves (últimos cambios: `c49245b` y `4c5fa35`, Grokbot).
+- Cambio: og:title → «Quiénes somos: consultora creativa en Carlos Paz | Quepia» (igual que title y twitter:title); og:description y twitter:description → la meta description vigente («Conocé al equipo de Quepia, consultora creativa de Villa Carlos Paz, Córdoba: gestión de redes sociales, producción audiovisual, diseño gráfico y branding.»).
+- Archivos: `app/sobre-nosotros/page.tsx`.
+- Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint del archivo sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado de `sobre-nosotros` con og:title = twitter:title = title y og:description = twitter:description = description.
 - Publicación: pendiente de verificar tras el push.
