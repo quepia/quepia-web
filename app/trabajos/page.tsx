@@ -20,14 +20,14 @@ export const metadata: Metadata = {
     locale: 'es_AR',
     siteName: 'Quepia - Consultora Creativa',
     title: 'Portfolio de redes, video y diseño en Córdoba | Quepia',
-    description: 'Branding, diseño, producción audiovisual y coberturas con dron para empresas de Córdoba y Argentina.',
+    description: 'Casos de gestión de redes sociales, video, diseño gráfico, branding y dron de Quepia, consultora creativa de Villa Carlos Paz, Córdoba.',
     url: 'https://quepia.com/trabajos',
     images: [{ url: '/og-image.jpg', width: 1024, height: 537, alt: 'Portfolio Quepia' }],
   },
   twitter: {
     card: 'summary_large_image',
     title: 'Portfolio de redes, video y diseño en Córdoba | Quepia',
-    description: 'Trabajos de branding, diseño, producción audiovisual y turismo realizados por Quepia.',
+    description: 'Casos de gestión de redes sociales, video, diseño gráfico, branding y dron de Quepia, consultora creativa de Villa Carlos Paz, Córdoba.',
     images: ['/og-image.jpg'],
   },
 };

@@ -861,4 +861,23 @@
 - Cambio: og:title → «Quiénes somos: consultora creativa en Carlos Paz | Quepia» (igual que title y twitter:title); og:description y twitter:description → la meta description vigente («Conocé al equipo de Quepia, consultora creativa de Villa Carlos Paz, Córdoba: gestión de redes sociales, producción audiovisual, diseño gráfico y branding.»).
 - Archivos: `app/sobre-nosotros/page.tsx`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint del archivo sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado de `sobre-nosotros` con og:title = twitter:title = title y og:description = twitter:description = description.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `209bb56`. Vercel: "Vercel – quepia-web" y "Vercel – quepia-mcp" success (03/12, 10:24 ART).
+- 03/12, 10:25 ART (con cache-buster y User-Agent de navegador): `/sobre-nosotros` HTTP 200 `index, follow` con og:title = twitter:title = title y og:description = twitter:description = meta description; `/gracias` 200 `noindex, follow`; `/subir/test` 200 `noindex, nofollow`; `/robots.txt` y `/sitemap.xml` 200 (36 URLs, sin /gracias ni /subir); `/` 200. Revisado de nuevo el 04/12, 10:20 ART: sin cambios.
+- Resultado: publicado y vigente; sin revert. Se registra en el commit de /servicios, /trabajos y /contacto del 04/12 (SEO-09b).
+
+## 2026-12-04 — Grokbot — og:description y twitter:description alineadas con la meta description en /servicios, /trabajos y /contacto (SEO-09b)
+
+- Autor: Grokbot. Fecha: 2026-12-04 (hora de Córdoba, ART).
+- Alcance: solo `openGraph.description` y `twitter.description` de `/servicios`, `/trabajos` y `/contacto`. Titles, meta descriptions, og:title/twitter:title, imágenes, JSON-LD, contenido visible y URLs sin cambios. `/privacidad` se deja como está (página legal, sin intención comercial).
+- Evidencia / motivo: mismo problema que se corrigió en /sobre-nosotros el 03/12. En vivo (04/12, 10:19 ART) estas tres páginas tenían tres descriptions distintas (meta, og y twitter). En /servicios y /trabajos las de og/twitter no nombraban la gestión de redes sociales (servicio principal) o hablaban de «toda Argentina»/«turismo» en vez de Villa Carlos Paz, Córdoba; en /contacto eran genéricas («hagámoslo realidad») y sin servicios ni ubicación. Al compartir el link (WhatsApp, Instagram) y para asistentes de IA se veía otra versión de la página. Ningún commit de Codex u otros agentes tocó estas claves (últimos cambios: `c49245b` y `823f74a`, Grokbot).
+- Cambio: og:description y twitter:description → la meta description vigente de cada página:
+  - `/servicios`: «Diseño gráfico, branding, gestión de redes sociales, video, fotografía y cobertura con dron. Consultora creativa en Villa Carlos Paz, Córdoba.»
+  - `/trabajos`: «Casos de gestión de redes sociales, video, diseño gráfico, branding y dron de Quepia, consultora creativa de Villa Carlos Paz, Córdoba.»
+  - `/contacto`: «Contactá a Quepia en Villa Carlos Paz, Córdoba, para gestión de redes sociales, producción audiovisual, diseño gráfico o branding.»
+- Archivos: `app/servicios/page.tsx`, `app/trabajos/page.tsx`, `app/contacto/page.tsx`.
+- Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de los 3 archivos sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado de `servicios` y `contacto` con description = og:description = twitter:description (`/trabajos` es dinámica; se verifica en vivo).
 - Publicación: pendiente de verificar tras el push.

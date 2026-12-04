@@ -14,14 +14,14 @@ export const metadata: Metadata = {
         locale: 'es_AR',
         siteName: 'Quepia - Consultora Creativa',
         title: 'Contacto en Villa Carlos Paz, Córdoba | Quepia',
-        description: '¿Tenés un proyecto en mente? Contactanos y hagámoslo realidad. Coordinamos una primera conversación para definir el alcance.',
+        description: 'Contactá a Quepia en Villa Carlos Paz, Córdoba, para gestión de redes sociales, producción audiovisual, diseño gráfico o branding.',
         url: 'https://quepia.com/contacto',
         images: [{ url: '/og-image.jpg', width: 1024, height: 537, alt: 'Contacto Quepia' }],
     },
     twitter: {
         card: 'summary_large_image',
         title: 'Contacto en Villa Carlos Paz, Córdoba | Quepia',
-        description: 'Escribinos y coordinamos una propuesta para tu marca según las necesidades de tu proyecto.',
+        description: 'Contactá a Quepia en Villa Carlos Paz, Córdoba, para gestión de redes sociales, producción audiovisual, diseño gráfico o branding.',
         images: ['/og-image.jpg'],
     },
 };

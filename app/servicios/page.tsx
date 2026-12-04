@@ -16,14 +16,14 @@ export const metadata: Metadata = {
     locale: 'es_AR',
     siteName: 'Quepia - Consultora Creativa',
     title: 'Servicios creativos para empresas de Córdoba | Quepia',
-    description: 'Diseño gráfico, branding, redes sociales, video, fotografía y cobertura con dron. Llevamos tu marca al siguiente nivel en Córdoba y toda Argentina.',
+    description: 'Diseño gráfico, branding, gestión de redes sociales, video, fotografía y cobertura con dron. Consultora creativa en Villa Carlos Paz, Córdoba.',
     url: 'https://quepia.com/servicios',
     images: [{ url: '/og-image.jpg', width: 1024, height: 537, alt: 'Servicios Quepia' }],
   },
   twitter: {
     card: 'summary_large_image',
     title: 'Servicios creativos para empresas de Córdoba | Quepia',
-    description: 'Branding, diseño gráfico, redes sociales, video, fotografía y cobertura con dron para marcas en Córdoba y Argentina.',
+    description: 'Diseño gráfico, branding, gestión de redes sociales, video, fotografía y cobertura con dron. Consultora creativa en Villa Carlos Paz, Córdoba.',
     images: ['/og-image.jpg'],
   },
 };
