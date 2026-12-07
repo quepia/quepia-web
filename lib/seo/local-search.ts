@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 
 export const localSearch = {
   'villa-carlos-paz': {
-    description: 'Quepia - Consultora Creativa: gestión de redes sociales, community manager, branding y video para marcas de Villa Carlos Paz. Una agencia de comunicación con base en la ciudad.',
+    description: 'Quepia - Consultora Creativa: gestión de redes sociales, community manager, branding y video en Villa Carlos Paz. Agencia de comunicación con base local.',
     summary: 'Quepia es una consultora creativa con base en Villa Carlos Paz, Córdoba. Trabajamos como agencia de comunicación para marcas locales: gestión de redes sociales, contenido y estrategia de marca. También realizamos branding, diseño gráfico, fotografía, producción audiovisual y packaging. Las reuniones y revisiones pueden hacerse a distancia; las jornadas de producción se coordinan según el proyecto.',
     area: { '@type': 'City', name: 'Villa Carlos Paz', containedInPlace: { '@type': 'AdministrativeArea', name: 'Córdoba, Argentina' } },
     faq: [

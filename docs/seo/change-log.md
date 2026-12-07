@@ -880,4 +880,20 @@
   - `/contacto`: «Contactá a Quepia en Villa Carlos Paz, Córdoba, para gestión de redes sociales, producción audiovisual, diseño gráfico o branding.»
 - Archivos: `app/servicios/page.tsx`, `app/trabajos/page.tsx`, `app/contacto/page.tsx`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de los 3 archivos sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado de `servicios` y `contacto` con description = og:description = twitter:description (`/trabajos` es dinámica; se verifica en vivo).
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `4fb2651`. Vercel: "Vercel – quepia-mcp" success (04/12, 10:21 ART) y "Vercel – quepia-web" success (04/12, 10:23 ART).
+- 04/12, 10:24 ART (con cache-buster y User-Agent de navegador): `/servicios`, `/trabajos` y `/contacto` HTTP 200 `index, follow` con description = og:description = twitter:description; `/` y `/sobre-nosotros` 200. Revisado de nuevo el 07/12, ~10:30 ART (auditoría de las 36 URLs del sitemap): sin cambios.
+- Resultado: publicado y vigente; sin revert. Se registra en el commit de la description de /villa-carlos-paz del 07/12.
+
+## 2026-12-07 — Grokbot — meta description de /villa-carlos-paz por debajo de 160 caracteres
+
+- Autor: Grokbot. Fecha: 2026-12-07 (hora de Córdoba, ART).
+- Alcance: solo la `description` de `/villa-carlos-paz` en `lib/seo/local-search.ts` (se usa para meta description, og:description y twitter:description). Title, H1, H2, introducción, FAQ, JSON-LD, contenido visible y URLs sin cambios.
+- Evidencia / motivo: el backlog no tiene ítems de diario sin hacer (SEO-15 y SEO-19 ya estaban resueltos desde el 17/11; lo demás requiere datos/OK de la usuaria o es de esfuerzo medio). Auditoría en vivo (07/12, ~10:30 ART) de las 36 URLs del sitemap (title, descriptions, og/twitter, canonical, H1, alt, JSON-LD, enlaces internos y de llms.txt): todo 200, sin enlaces rotos ni JSON-LD inválido; la única meta description por encima de 160 caracteres es la de `/villa-carlos-paz` (176). Google la corta cerca de los 155–160, así que se perdía en el snippet el final «agencia de comunicación con base en la ciudad», justo la frase objetivo de SEO-30. Ningún commit de Codex u otros agentes tocó este texto desde `ec3c08f` (Grokbot, 21/10).
+- Cambio: «Quepia - Consultora Creativa: gestión de redes sociales, community manager, branding y video para marcas de Villa Carlos Paz. Una agencia de comunicación con base en la ciudad.» (176) → «Quepia - Consultora Creativa: gestión de redes sociales, community manager, branding y video en Villa Carlos Paz. Agencia de comunicación con base local.» (153). Mantiene el texto aprobado el 20/10 (mismo orden, mismos servicios y las mismas palabras clave) y solo lo acorta.
+- Archivos: `lib/seo/local-search.ts`.
+- Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de `lib/seo/local-search.ts` y `app/villa-carlos-paz/page.tsx` sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado de `villa-carlos-paz` con description = og:description = twitter:description, 153 caracteres.
 - Publicación: pendiente de verificar tras el push.
