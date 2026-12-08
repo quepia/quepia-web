@@ -896,4 +896,20 @@
 - Cambio: «Quepia - Consultora Creativa: gestión de redes sociales, community manager, branding y video para marcas de Villa Carlos Paz. Una agencia de comunicación con base en la ciudad.» (176) → «Quepia - Consultora Creativa: gestión de redes sociales, community manager, branding y video en Villa Carlos Paz. Agencia de comunicación con base local.» (153). Mantiene el texto aprobado el 20/10 (mismo orden, mismos servicios y las mismas palabras clave) y solo lo acorta.
 - Archivos: `lib/seo/local-search.ts`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de `lib/seo/local-search.ts` y `app/villa-carlos-paz/page.tsx` sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado de `villa-carlos-paz` con description = og:description = twitter:description, 153 caracteres.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `0134add`. Vercel: "Vercel – quepia-web" success (07/12, 10:34 ART) y "Vercel – quepia-mcp" success (07/12, 10:35 ART).
+- 07/12, 10:35 ART y de nuevo 08/12, 10:29 ART (con cache-buster y User-Agent de navegador): `/villa-carlos-paz` HTTP 200 `index, follow` con la description nueva de 153 caracteres (= og:description = twitter:description); `/` y `/cordoba` 200.
+- Resultado: publicado y vigente; sin revert. Se registra en el commit del title de /cordoba del 08/12 (SEO-34).
+
+## 2026-12-08 — Grokbot — title de /cordoba acortado a 60 caracteres (SEO-34)
+
+- Autor: Grokbot. Fecha: 2026-12-08 (hora de Córdoba, ART).
+- Alcance: solo el title de búsqueda de `/cordoba` (y, por el helper `localMetadata`, og:title y twitter:title). H1, nombre del schema Service, descriptions, contenido visible, FAQ y URLs sin cambios (el H1 sigue tomando `item.title` de `lib/seo/landing-pages.ts`).
+- Evidencia / motivo: auditoría en vivo del 07/12: el title de `/cordoba` medía 81 caracteres («Servicios creativos en Córdoba Capital y provincia de Córdoba, Argentina | Quepia»), el más largo de las 36 URLs del sitemap; Google lo corta cerca de los 60 y se perdía el final. Verificado de nuevo en vivo el 08/12, 10:29 ART. Último cambio del archivo: `df24ba8` (Codex, 07/10); no se toca su contenido, solo se pasa un title más corto al helper, con el mismo patrón que `/villa-carlos-paz` (SEO-30).
+- Cambio: title → «Servicios creativos en Córdoba Capital y provincia | Quepia» (60 caracteres). Se quita la redundancia «de Córdoba, Argentina»; mismas palabras clave.
+- Archivos: `app/cordoba/page.tsx`.
+- Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de `app/cordoba/page.tsx` sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado de `cordoba`: title = og:title nuevos; H1 sin cambios.
 - Publicación: pendiente de verificar tras el push.
