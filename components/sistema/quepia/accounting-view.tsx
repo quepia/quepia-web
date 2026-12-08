@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useMemo, useEffect } from "react"
-import { Calculator, CreditCard, Receipt, Tags, BarChart3, Wallet, Sparkles, History, HandCoins, FileText } from "lucide-react"
+import { Calculator, CreditCard, Receipt, Tags, BarChart3, Wallet, Sparkles, History, HandCoins, FileText, Repeat } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 import { useAccounting } from "@/lib/sistema/hooks/useAccounting"
 import { AccountingPaymentsView } from "./accounting-payments-view"
@@ -13,13 +13,14 @@ import { AccountingInvestmentsView } from "./accounting-investments-view"
 import { AccountingHistoryView } from "./accounting-history-view"
 import { AccountingContributionsView } from "./accounting-contributions-view"
 import { AccountingInvoicingSettings } from "./accounting-invoicing-settings"
+import { AccountingSubscriptionsView } from "./accounting-subscriptions-view"
 import type { ProjectWithChildren } from "@/types/sistema"
 
 interface AccountingViewProps {
     projects: ProjectWithChildren[]
 }
 
-type TabType = 'payments' | 'expenses' | 'accounts' | 'categories' | 'charts' | 'investments' | 'history' | 'contributions' | 'invoicing'
+type TabType = 'payments' | 'expenses' | 'subscriptions' | 'accounts' | 'categories' | 'charts' | 'investments' | 'history' | 'contributions' | 'invoicing'
 
 const getYearRange = (year: number) => {
     const currentYear = new Date().getFullYear()
@@ -41,6 +42,7 @@ export function AccountingView({ projects }: AccountingViewProps) {
         { id: 'accounts' as TabType, label: 'Cuentas', icon: Wallet },
         { id: 'payments' as TabType, label: 'Pagos', icon: CreditCard },
         { id: 'expenses' as TabType, label: 'Gastos', icon: Receipt },
+        { id: 'subscriptions' as TabType, label: 'Suscripciones', icon: Repeat },
         { id: 'contributions' as TabType, label: 'Aportes', icon: HandCoins },
         { id: 'investments' as TabType, label: 'Inversiones', icon: Sparkles },
         { id: 'history' as TabType, label: 'Historial', icon: History },
@@ -201,6 +203,17 @@ export function AccountingView({ projects }: AccountingViewProps) {
                                 start_date: startDate,
                                 end_date: endDate,
                             })
+                        }}
+                    />
+                )}
+                {activeTab === 'subscriptions' && (
+                    <AccountingSubscriptionsView
+                        accounts={accounting.accounts}
+                        categories={accounting.categories}
+                        onAfterCharge={() => {
+                            accounting.fetchAccounts()
+                            accounting.fetchExpenses()
+                            accounting.fetchExpenseAnalytics(selectedYear)
                         }}
                     />
                 )}

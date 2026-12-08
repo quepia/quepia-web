@@ -328,6 +328,67 @@ export const recordTransferInputSchema = z
     }
   });
 
+export const listSubscriptionsInputSchema = z
+  .object({
+    horizon_days: z.number().int().min(1).max(366).default(31),
+    buffer_usd: feeSchema.default("5.00"),
+    include_inactive: z.boolean().default(false),
+  })
+  .strict();
+
+const subscriptionStatusSchema = z.enum(["active", "paused", "cancelled"]);
+const subscriptionPaidBySchema = z.enum(["quepia", "partner"]);
+
+export const saveSubscriptionInputSchema = z
+  .object({
+    subscription_id: uuidSchema.optional(),
+    name: z.string().trim().min(1).max(120).optional(),
+    amount: moneySchema.optional(),
+    currency: currencySchema.optional(),
+    billing_cycle: z.enum(["monthly", "yearly"]).optional(),
+    next_charge_date: isoDateSchema.optional(),
+    account_id: uuidSchema.optional(),
+    account_query: z.string().trim().min(1).max(120).optional(),
+    category_id: uuidSchema.optional(),
+    category_query: z.string().trim().min(1).max(120).optional(),
+    status: subscriptionStatusSchema.optional(),
+    paid_by: subscriptionPaidBySchema.optional(),
+    notes: z.string().trim().max(2_000).optional(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    rejectBoth(context, value.account_id, value.account_query, "account_id", "account_query");
+    rejectBoth(context, value.category_id, value.category_query, "category_id", "category_query");
+    if (
+      !value.subscription_id &&
+      (!value.name || !value.amount || !value.currency || !value.next_charge_date)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message:
+          "A new subscription needs name, amount, currency and next_charge_date; pass subscription_id to update one",
+        path: ["subscription_id"],
+      });
+    }
+  });
+
+export const confirmSubscriptionChargeInputSchema = z
+  .object({
+    subscription_id: uuidSchema,
+    date: isoDateSchema,
+    amount: moneySchema.optional(),
+    period: isoDateSchema.optional(),
+    account_id: uuidSchema.optional(),
+    account_query: z.string().trim().min(1).max(120).optional(),
+    update_subscription_amount: z.boolean().optional(),
+    notes: z.string().trim().max(2_000).optional(),
+    idempotency_key: idempotencyKeySchema,
+  })
+  .strict()
+  .superRefine((value, context) => {
+    rejectBoth(context, value.account_id, value.account_query, "account_id", "account_query");
+  });
+
 export const voidOperationInputSchema = z
   .object({
     operation_id: uuidSchema,

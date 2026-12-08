@@ -77,6 +77,9 @@ Tool-to-RPC mapping:
 | `accounting_record_income` | `accounting.income.write` | `mcp_accounting_record_income` |
 | `accounting_record_transfer` | `accounting.transfer.write` | `mcp_accounting_record_transfer` |
 | `accounting_void_operation` | any accounting write | `mcp_accounting_void_operation` |
+| `accounting_list_subscriptions` | `accounting.read` | `mcp_accounting_list_subscriptions` |
+| `accounting_save_subscription` | `accounting.expense.write` | `mcp_accounting_save_subscription` |
+| `accounting_confirm_subscription_charge` | `accounting.expense.write` | `mcp_accounting_confirm_subscription_charge` |
 | `tasks_list_projects` | `tasks.read` | `mcp_tasks_list_projects` |
 | `tasks_list_columns` | `tasks.read` | `mcp_tasks_list_columns` |
 | `tasks_list_members` | `tasks.read` | `mcp_tasks_list_members` |

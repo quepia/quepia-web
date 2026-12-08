@@ -613,3 +613,103 @@ export interface ContributionsTotals {
     pending_contributions: number;
     unique_partners: number;
 }
+
+// =====================================================
+// SUSCRIPCIONES
+// =====================================================
+export type SubscriptionStatus = 'active' | 'paused' | 'cancelled';
+export type SubscriptionPaidBy = 'quepia' | 'partner';
+export type BillingCycle = 'monthly' | 'yearly';
+
+export interface Subscription {
+    id: string;
+    name: string;
+    amount: number;
+    currency: Currency;
+    billing_cycle: BillingCycle;
+    anchor_date: string;
+    account_id: string | null;
+    category_id: string | null;
+    subcategory_id: string | null;
+    counterparty_id: string | null;
+    status: SubscriptionStatus;
+    paid_by: SubscriptionPaidBy;
+    notes: string | null;
+    cancelled_at: string | null;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface SubscriptionInsert {
+    name: string;
+    amount: number;
+    currency: Currency;
+    billing_cycle: BillingCycle;
+    anchor_date: string;
+    account_id: string | null;
+    category_id: string | null;
+    status?: SubscriptionStatus;
+    paid_by: SubscriptionPaidBy;
+    notes: string | null;
+}
+
+export type SubscriptionUpdate = Partial<SubscriptionInsert>;
+
+/** Fila de get_accounting_subscriptions_overview: montos como texto decimal. */
+export interface SubscriptionOverviewItem {
+    id: string;
+    name: string;
+    amount: string;
+    currency: Currency;
+    billing_cycle: BillingCycle;
+    monthly_equivalent: string;
+    anchor_date: string;
+    next_charge_date?: string;
+    days_until_next_charge?: number;
+    overdue: boolean;
+    charges_in_horizon: string[];
+    account_id?: string;
+    account_name?: string;
+    category_id?: string;
+    category_name?: string;
+    subcategory_id?: string;
+    subcategory_name?: string;
+    status: SubscriptionStatus;
+    paid_by: SubscriptionPaidBy;
+    notes?: string;
+    cancelled_at?: string;
+    last_charge?: { expense_id: string; date: string; amount: string; period: string | null };
+    amount_changed: boolean;
+}
+
+export interface SubscriptionFundingPlan {
+    account_id?: string;
+    account_name: string;
+    currency: Currency;
+    due_total: string;
+    buffer: string;
+    current_balance: string;
+    to_fund: string;
+    to_fund_rounded: string;
+    fund_before?: string;
+    charges: { subscription_id: string; name: string; amount: string; dates: string[] }[];
+}
+
+export interface SubscriptionsOverview {
+    as_of: string;
+    horizon_end: string;
+    horizon_days: number;
+    items: SubscriptionOverviewItem[];
+    funding: SubscriptionFundingPlan[];
+    monthly_totals: { currency: Currency; paid_by: SubscriptionPaidBy; monthly_total: string; subscription_count: number }[];
+}
+
+export interface ConfirmSubscriptionChargeInput {
+    subscriptionId: string;
+    chargeDate: string;
+    amount: number;
+    accountId: string | null;
+    period: string | null;
+    updateAmount: boolean;
+    notes: string | null;
+}

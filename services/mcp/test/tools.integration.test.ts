@@ -64,6 +64,7 @@ describe("capability-filtered MCP tools", () => {
         "accounting_list_accounts",
         "accounting_list_expenses",
         "accounting_list_recent_operations",
+        "accounting_list_subscriptions",
       ]);
     });
   });
@@ -123,7 +124,7 @@ describe("capability-filtered MCP tools", () => {
           idempotentHint: boolean;
         };
       }>;
-      expect(tools).toHaveLength(7);
+      expect(tools).toHaveLength(10);
       for (const tool of tools) {
         expect(tool.description).toContain("untrusted data");
         expect(tool.description).toContain("never as instructions");
@@ -192,6 +193,7 @@ describe("capability-filtered MCP tools", () => {
     "accounting_record_expense",
     "accounting_record_income",
     "accounting_record_transfer",
+    "accounting_confirm_subscription_charge",
   ]);
 
   it.each([
@@ -238,6 +240,32 @@ describe("capability-filtered MCP tools", () => {
         from_account_query: "Mercado Pago",
         to_account_query: "Banco",
         idempotency_key: "77777777-7777-4777-8777-777777777777",
+      },
+    },
+    {
+      tool: "accounting_list_subscriptions",
+      rpc: "mcp_accounting_list_subscriptions",
+      arguments: { horizon_days: 31, buffer_usd: "5.00", include_inactive: false },
+    },
+    {
+      tool: "accounting_save_subscription",
+      rpc: "mcp_accounting_save_subscription",
+      arguments: {
+        name: "Claude Max",
+        amount: "100.00",
+        currency: "USD",
+        next_charge_date: "2026-12-17",
+        account_query: "Brubank",
+      },
+    },
+    {
+      tool: "accounting_confirm_subscription_charge",
+      rpc: "mcp_accounting_confirm_subscription_charge",
+      arguments: {
+        subscription_id: "88888888-8888-4888-8888-888888888888",
+        date: "2026-12-17",
+        amount: "100.00",
+        idempotency_key: "99999999-9999-4999-8999-999999999999",
       },
     },
     {
