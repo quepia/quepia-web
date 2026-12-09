@@ -12,10 +12,12 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const { slug } = await params;
   const item = industries.find(item => item.slug === slug);
   if (!item) notFound();
-  const socialTitle = `${item.title} | Quepia`;
+  // El H1 conserva item.title; seoTitle (opcional) acorta el title de búsqueda a ~60 caracteres (SEO-34).
+  const searchTitle = 'seoTitle' in item && item.seoTitle ? item.seoTitle : item.title;
+  const socialTitle = `${searchTitle} | Quepia`;
   const images = [{ url: '/og-image.jpg', alt: `${item.title} - Quepia` }];
   return {
-    title: item.title,
+    title: searchTitle,
     description: item.description,
     alternates: { canonical: `/rubros/${slug}` },
     openGraph: { type: 'website', locale: 'es_AR', siteName: 'Quepia - Consultora Creativa', title: socialTitle, description: item.description, url: `/rubros/${slug}`, images },

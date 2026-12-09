@@ -912,4 +912,20 @@
 - Cambio: title → «Servicios creativos en Córdoba Capital y provincia | Quepia» (60 caracteres). Se quita la redundancia «de Córdoba, Argentina»; mismas palabras clave.
 - Archivos: `app/cordoba/page.tsx`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de `app/cordoba/page.tsx` sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado de `cordoba`: title = og:title nuevos; H1 sin cambios.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `f446aab`. Vercel: "Vercel – quepia-web" success (08/12, 10:32 ART).
+- 08/12, 10:32 ART y de nuevo 09/12, 10:27 ART (con cache-buster y User-Agent de navegador): `/cordoba` HTTP 200 `index, follow` con title = og:title = twitter:title «Servicios creativos en Córdoba Capital y provincia | Quepia» (60) y H1 sin cambios; `/` y `/villa-carlos-paz` 200.
+- Resultado: publicado y vigente; sin revert. Se registra en el commit del title de /rubros/inmobiliarias del 09/12 (SEO-34).
+
+## 2026-12-09 — Grokbot — title de /rubros/inmobiliarias acortado (SEO-34)
+
+- Autor: Grokbot. Fecha: 2026-12-09 (hora de Córdoba, ART).
+- Alcance: solo el title de búsqueda de `/rubros/inmobiliarias` (y con él og:title y twitter:title). H1, nombre del JSON-LD WebPage, alt de la imagen OG, descriptions, contenido visible y URLs sin cambios. Los demás rubros quedan igual (sin `seoTitle`, siguen usando `item.title`).
+- Evidencia / motivo: auditoría en vivo del 07/12, verificada de nuevo el 09/12 a las 10:24 ART: el title medía 75 caracteres («Fotografía y comunicación para inmobiliarias en Córdoba, Argentina | Quepia»), el más largo del sitemap después de `/cordoba` (ya corregido el 08/12); Google lo corta cerca de los 60–65 y se perdía la marca. Últimos cambios en estos archivos: Grokbot (`8611ed5`, `1b80476`, `59283cc`) y Codex (`9b5ef86`, `c4d1db0`); no se toca su contenido.
+- Cambio: campo opcional `seoTitle` en `industries` (solo inmobiliarias: «Fotografía y comunicación para inmobiliarias en Córdoba») y `generateMetadata` de `/rubros/[slug]` lo usa si existe. Title nuevo: «Fotografía y comunicación para inmobiliarias en Córdoba | Quepia» (64). Se quita solo la redundancia «, Argentina»; mismas palabras clave.
+- Archivos: `lib/seo/landing-pages.ts`, `app/rubros/[slug]/page.tsx`.
+- Validación: Node 22.23.5, `pnpm install --frozen-lockfile`, eslint de los 2 archivos sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales; solo advertencias previas de otros archivos). HTML generado: `inmobiliarias` con title = og:title = twitter:title nuevos (64) y H1 sin cambios; `gastronomia` y `turismo-y-hoteleria` sin cambios.
 - Publicación: pendiente de verificar tras el push.
