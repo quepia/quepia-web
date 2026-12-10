@@ -13,7 +13,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const item = industries.find(item => item.slug === slug);
   if (!item) notFound();
   // El H1 conserva item.title; seoTitle (opcional) acorta el title de búsqueda a ~60 caracteres (SEO-34).
-  const searchTitle = 'seoTitle' in item && item.seoTitle ? item.seoTitle : item.title;
+  const { seoTitle } = item as { seoTitle?: string };
+  const searchTitle = seoTitle || item.title;
   const socialTitle = `${searchTitle} | Quepia`;
   const images = [{ url: '/og-image.jpg', alt: `${item.title} - Quepia` }];
   return {

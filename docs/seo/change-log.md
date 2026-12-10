@@ -928,4 +928,20 @@
 - Cambio: campo opcional `seoTitle` en `industries` (solo inmobiliarias: «Fotografía y comunicación para inmobiliarias en Córdoba») y `generateMetadata` de `/rubros/[slug]` lo usa si existe. Title nuevo: «Fotografía y comunicación para inmobiliarias en Córdoba | Quepia» (64). Se quita solo la redundancia «, Argentina»; mismas palabras clave.
 - Archivos: `lib/seo/landing-pages.ts`, `app/rubros/[slug]/page.tsx`.
 - Validación: Node 22.23.5, `pnpm install --frozen-lockfile`, eslint de los 2 archivos sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales; solo advertencias previas de otros archivos). HTML generado: `inmobiliarias` con title = og:title = twitter:title nuevos (64) y H1 sin cambios; `gastronomia` y `turismo-y-hoteleria` sin cambios.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `0b83f8f`. Vercel: "Vercel – quepia-mcp" success (09/12, 10:28 ART) y "Vercel – quepia-web" success (09/12, 10:30 ART).
+- 10/12, 10:26 ART (con cache-buster y User-Agent de navegador): `/rubros/inmobiliarias` HTTP 200 con title = og:title = twitter:title «Fotografía y comunicación para inmobiliarias en Córdoba | Quepia» (64) y H1 sin cambios; `/rubros/turismo-y-hoteleria` y `/rubros/gastronomia` 200 sin cambios.
+- Resultado: publicado y vigente; sin revert. Se registra en el commit de los titles de turismo y gastronomía del 10/12 (SEO-34).
+
+## 2026-12-10 — Grokbot — titles de /rubros/turismo-y-hoteleria y /rubros/gastronomia acortados (SEO-34)
+
+- Autor: Grokbot. Fecha: 2026-12-10 (hora de Córdoba, ART).
+- Alcance: solo el title de búsqueda (y con él og:title y twitter:title) de `/rubros/turismo-y-hoteleria` y `/rubros/gastronomia`. H1, nombre del JSON-LD WebPage, alt de la imagen OG, descriptions, contenido visible y URLs sin cambios.
+- Evidencia / motivo: siguiente paso de SEO-34 en el backlog. En vivo (10/12, 10:26 ART) los titles medían 68 («Comunicación para turismo y hotelería en Córdoba, Argentina | Quepia») y 66 («Diseño y contenido para gastronomía en Córdoba, Argentina | Quepia»), por encima de los ~60–65 que muestra Google antes de cortar. Mismo mecanismo `seoTitle` que inmobiliarias (`0b83f8f`, Grokbot). No hay cambios de Codex en estos archivos desde entonces.
+- Cambio: `seoTitle` en los dos rubros: «Comunicación para turismo y hotelería en Córdoba» → title de 57 caracteres; «Diseño y contenido para gastronomía en Córdoba» → title de 55. Se quita solo la redundancia «, Argentina»; mismas palabras clave. Ajuste de tipos en `generateMetadata`: con los tres rubros con `seoTitle`, el chequeo `'seoTitle' in item` dejaba la rama alternativa como `never` y `tsc` fallaba; ahora se lee como `item as { seoTitle?: string }` con `item.title` de respaldo (mismo comportamiento, código propio de Grokbot del 09/12).
+- Archivos: `lib/seo/landing-pages.ts`, `app/rubros/[slug]/page.tsx`.
+- Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de los 2 archivos sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (variables de entorno del mock por encima de `.env.local`; solo advertencias previas de otros archivos). HTML generado: turismo y gastronomía con title = og:title = twitter:title nuevos y H1 sin cambios; inmobiliarias sin cambios (64).
 - Publicación: pendiente de verificar tras el push.
