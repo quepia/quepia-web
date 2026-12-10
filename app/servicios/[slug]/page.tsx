@@ -1,5 +1,6 @@
 import ContactFormCard from '@/components/contact/ContactFormCard';
 import type { Metadata } from 'next';
+import { Fragment } from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { services } from '@/lib/seo/services';
@@ -8,6 +9,8 @@ import { getPrimaryProjectCategory, projectMatchesCategory } from '@/lib/project
 import { PublicShell, ContentSection, ContactCta, ProjectCards, Faq } from '@/components/seo/PublicContent';
 import JsonLd from '@/components/seo/JsonLd';
 import SocialProof from '@/components/seo/SocialProof';
+import ReelGallery from '@/components/seo/ReelGallery';
+import { bomberosReels } from '@/lib/seo/reels';
 export const revalidate = 300;
 export const dynamicParams = false;
 export function generateStaticParams() { return services.map(({ slug }) => ({ slug })); }
@@ -56,7 +59,7 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
       <ul className="grid gap-3 text-sm sm:grid-cols-2">{sections.map(section => <li key={section.id}><Link className="text-[#2ae7e4] underline underline-offset-4" href={`#${section.id}`}>{section.title}</Link></li>)}</ul>
     </nav>
     {projects.length > 0 && <section><h2 className="mb-6 font-display text-2xl">{slug === 'filmacion-con-dron-cordoba' ? 'Producciones audiovisuales relacionadas' : `Trabajos de ${service.name.toLowerCase()}`}</h2>{slug === 'filmacion-con-dron-cordoba' && <p className="mb-6 text-white/75">Conocé nuestro trabajo audiovisual. La incorporación de tomas aéreas se evalúa según cada locación y proyecto.</p>}<ProjectCards projects={featuredProjects} /></section>}
-    {sections.map(section => <ContentSection key={section.id} id={section.id} title={section.title}><p>{section.text}</p></ContentSection>)}
+    {sections.map(section => <Fragment key={section.id}><ContentSection id={section.id} title={section.title}><p>{section.text}</p></ContentSection>{slug === 'produccion-audiovisual' && section.title === 'Reels, spots y piezas institucionales' ? <ReelGallery group={bomberosReels} heading="Piezas institucionales: Bomberos de Villa Carlos Paz" intro="Reels producidos para Bomberos Voluntarios de Villa Carlos Paz: simulacros, aniversario del cuartel y vida de la institución." headingId="reels-bomberos-titulo" /> : null}</Fragment>)}
 
     {slug === 'gestion-de-redes-sociales' ? <ContentSection title="Coordiná el servicio según tu ciudad">
       <p>Tenemos base en <Link className="text-[#2ae7e4] underline underline-offset-4" href="/villa-carlos-paz">Villa Carlos Paz</Link> y trabajamos con marcas de <Link className="text-[#2ae7e4] underline underline-offset-4" href="/cordoba">Córdoba Capital y la provincia</Link>. La planificación y las revisiones pueden hacerse a distancia. Si necesitás fotos o videos nuevos para tus redes, acordamos las jornadas y los traslados según el proyecto. Consultá en cada zona cómo coordinamos el trabajo y qué información compartir para pedir una propuesta.</p>

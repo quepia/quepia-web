@@ -76,6 +76,10 @@ const nextConfig: NextConfig = {
         headers: [mediaCacheHeader],
       },
       {
+        source: '/reels/:path*',
+        headers: [mediaCacheHeader],
+      },
+      {
         source: '/:path*',
         headers: securityHeaders,
       },
