@@ -1,5 +1,6 @@
 // Reels de clientes alojados en el propio sitio (public/reels/<código>.mp4 y .webp).
 // El código es el del reel original en Instagram; se usa para el enlace «Ver en Instagram».
+// Si el video no está en Instagram (instagram: false), el código es solo el nombre del archivo.
 export type Reel = {
   code: string;
   /** Texto corto debajo del video. */
@@ -14,6 +15,8 @@ export type Reel = {
   seconds: number;
   /** true si el archivo se publica sin audio (la pista original lleva música con derechos). */
   silent?: boolean;
+  /** false si el video no está publicado en Instagram (no se muestra el enlace «Ver en Instagram»). */
+  instagram?: boolean;
 };
 
 export type ReelGroup = { id: string; client: string; credit: string; reels: Reel[] };
@@ -63,5 +66,25 @@ export const bomberosReels: ReelGroup = {
     { code: 'DcXBQRuvG_e', caption: 'Simulacro de incendio y rescate', description: 'Simulacro de incendio y rescate de Bomberos Voluntarios de Villa Carlos Paz en el Hotel La Cuesta', account: 'bomberosvillacarlospaz', date: '2026-08-22', seconds: 28 },
     { code: 'Dd4_Md7EYoX', caption: 'Acto por los 60 años del cuartel', description: 'Acto por los 60 años de Bomberos Voluntarios de Villa Carlos Paz', account: 'bomberosvillacarlospaz', date: '2026-09-29', seconds: 43 },
     { code: 'DdSZLpCCuNz', caption: 'El trabajo antes de la sirena', description: 'Mantenimiento de equipos y preparación del cuartel de Bomberos Voluntarios de Villa Carlos Paz en su 60.º aniversario', account: 'bomberosvillacarlospaz', date: '2026-09-14', seconds: 27 },
+  ],
+};
+
+export const riberaReels: ReelGroup = {
+  id: 'camping-la-ribera',
+  client: 'Camping La Ribera',
+  credit: 'Camping La Ribera · Villa Carlos Paz',
+  reels: [
+    { code: 'DfsqAaQDJ9x', caption: 'Se largó a llover: el plan B en los dormis', description: 'Reel para Camping La Ribera: un día de lluvia en el camping, con mates en los dormis y el sonido del río', account: 'campinglariberavcp', date: '2026-11-13', seconds: 37 },
+    { code: 'DerNrLNlEV8', caption: 'POV: un finde increíble en La Ribera', description: 'Reel en primera persona para Camping La Ribera: mesa de pool, río y descanso durante un fin de semana', account: 'campinglariberavcp', date: '2026-10-19', seconds: 42, silent: true },
+  ],
+};
+
+export const droneReels: ReelGroup = {
+  id: 'dron',
+  client: 'Inmobiliarias de Villa Carlos Paz',
+  credit: 'Carina M Propiedades y Noe García Roñoni Inmobiliaria',
+  reels: [
+    { code: 'cari-malamud-nueva-vida', caption: 'Nueva vida en las sierras · Carina M Propiedades', description: 'Video inmobiliario con tomas aéreas de dron de Villa Santa Cruz del Lago y las sierras de Córdoba, para Carina M Propiedades', account: 'c.malamudpropiedades', date: '2026-12-10', seconds: 23, silent: true, instagram: false },
+    { code: 'DdEVJ2BhrAn', caption: 'Departamento céntrico con tomas de dron · Noe García Roñoni', description: 'Recorrido por un departamento de un dormitorio con cochera en zona central, con tomas aéreas de dron, para Noe García Roñoni Inmobiliaria', account: 'noegarciarononiinmobiliaria', date: '2026-09-09', seconds: 45, silent: true },
   ],
 };

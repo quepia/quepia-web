@@ -10,7 +10,9 @@ import { PublicShell, ContentSection, ContactCta, ProjectCards, Faq } from '@/co
 import JsonLd from '@/components/seo/JsonLd';
 import SocialProof from '@/components/seo/SocialProof';
 import ReelGallery from '@/components/seo/ReelGallery';
-import { bomberosReels } from '@/lib/seo/reels';
+import PhotoGallery from '@/components/seo/PhotoGallery';
+import { bomberosReels, droneReels } from '@/lib/seo/reels';
+import { carinaPhotos, laFugaPhotos, riberaPhotos } from '@/lib/seo/photos';
 export const revalidate = 300;
 export const dynamicParams = false;
 export function generateStaticParams() { return services.map(({ slug }) => ({ slug })); }
@@ -60,6 +62,10 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
     </nav>
     {projects.length > 0 && <section><h2 className="mb-6 font-display text-2xl">{slug === 'filmacion-con-dron-cordoba' ? 'Producciones audiovisuales relacionadas' : `Trabajos de ${service.name.toLowerCase()}`}</h2>{slug === 'filmacion-con-dron-cordoba' && <p className="mb-6 text-white/75">Conocé nuestro trabajo audiovisual. La incorporación de tomas aéreas se evalúa según cada locación y proyecto.</p>}<ProjectCards projects={featuredProjects} /></section>}
     {sections.map(section => <Fragment key={section.id}><ContentSection id={section.id} title={section.title}><p>{section.text}</p></ContentSection>{slug === 'produccion-audiovisual' && section.title === 'Reels, spots y piezas institucionales' ? <ReelGallery group={bomberosReels} heading="Piezas institucionales: Bomberos de Villa Carlos Paz" intro="Reels producidos para Bomberos Voluntarios de Villa Carlos Paz: simulacros, aniversario del cuartel y vida de la institución." headingId="reels-bomberos-titulo" /> : null}</Fragment>)}
+    {slug === 'fotografia-de-producto' ? <PhotoGallery group={carinaPhotos} heading="Fotografía inmobiliaria: Carina M Propiedades" intro="Fotos editadas de un complejo con pileta en Villa Santa Cruz del Lago, listas para publicar la propiedad en redes y portales." /> : null}
+    {slug === 'fotografia-de-producto' ? <PhotoGallery group={riberaPhotos} heading="Fotografía de espacios: Camping La Ribera" intro="Fotos del predio de Camping La Ribera en Villa Carlos Paz para redes y materiales de temporada." /> : null}
+    {slug === 'branding-e-identidad' ? <PhotoGallery group={laFugaPhotos} heading="Manual de marca: La Fuga" intro="Páginas del manual de identidad visual de La Fuga Artículos de Limpieza: trama, cartelería del local, folletería e indumentaria." /> : null}
+    {slug === 'filmacion-con-dron-cordoba' ? <ReelGallery group={droneReels} heading="Videos con tomas aéreas de dron" intro="Videos inmobiliarios que combinan recorridos y tomas aéreas de dron en Villa Carlos Paz y sus alrededores." /> : null}
 
     {slug === 'gestion-de-redes-sociales' ? <ContentSection title="Coordiná el servicio según tu ciudad">
       <p>Tenemos base en <Link className="text-[#2ae7e4] underline underline-offset-4" href="/villa-carlos-paz">Villa Carlos Paz</Link> y trabajamos con marcas de <Link className="text-[#2ae7e4] underline underline-offset-4" href="/cordoba">Córdoba Capital y la provincia</Link>. La planificación y las revisiones pueden hacerse a distancia. Si necesitás fotos o videos nuevos para tus redes, acordamos las jornadas y los traslados según el proyecto. Consultá en cada zona cómo coordinamos el trabajo y qué información compartir para pedir una propuesta.</p>

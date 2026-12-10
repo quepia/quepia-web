@@ -80,6 +80,10 @@ const nextConfig: NextConfig = {
         headers: [mediaCacheHeader],
       },
       {
+        source: '/casos/:path*',
+        headers: [mediaCacheHeader],
+      },
+      {
         source: '/:path*',
         headers: securityHeaders,
       },

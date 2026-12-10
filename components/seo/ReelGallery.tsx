@@ -48,9 +48,9 @@ export default function ReelGallery({ group, heading, intro, headingId }: { grou
           <figcaption className="p-4 text-sm">
             <p className="font-medium text-white">{reel.caption}</p>
             <p className="mt-1 text-xs text-white/55">{group.credit}{reel.silent ? ' · Sin audio' : ''}</p>
-            <a href={`https://www.instagram.com/reel/${reel.code}/`} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex min-h-11 items-center text-[#2ae7e4] underline underline-offset-4">
+            {reel.instagram === false ? null : <a href={`https://www.instagram.com/reel/${reel.code}/`} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex min-h-11 items-center text-[#2ae7e4] underline underline-offset-4">
               Ver en Instagram<span className="sr-only"> (se abre en una pestaña nueva): {reel.caption}</span>
-            </a>
+            </a>}
           </figcaption>
         </figure>
       </li>)}
