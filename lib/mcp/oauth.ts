@@ -596,6 +596,47 @@ export function shouldShowMcpSetupPrompt(
   )
 }
 
+// Destinos de retorno de clientes de IA conocidos: Claude (web y escritorio)
+// y loopback (Claude Code y clientes locales). Un tercero no puede recibir el
+// código de autorización en estos destinos.
+const TRUSTED_OAUTH_REDIRECT_HOSTS = ["claude.ai", "claude.com"]
+
+export function isTrustedOAuthRedirect(value: string): boolean {
+  if (!isAllowedOAuthRedirect(value)) return false
+  try {
+    const url = new URL(value)
+    if (url.protocol === "http:") return true // isAllowedOAuthRedirect ya limitó http a loopback
+    const host = url.hostname.toLowerCase()
+    return TRUSTED_OAUTH_REDIRECT_HOSTS.some(
+      (trusted) => host === trusted || host.endsWith(`.${trusted}`),
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * La pantalla "Revisá antes de conectar" se saltea solo cuando el retorno va a
+ * un cliente de IA conocido Y esta misma persona ya aprobó antes un cliente con
+ * el mismo nombre que sigue habilitado y con acceso activo. La primera conexión
+ * de cada cliente, cualquier destino desconocido o un acceso revocado siguen
+ * pidiendo confirmación explícita.
+ */
+export function canSkipOAuthConsent(
+  details: OAuthAuthorizationDetails,
+  lifecycle: Pick<McpOAuthLifecycleSnapshot, "clients">,
+): boolean {
+  if (!isTrustedOAuthRedirect(details.redirectUri)) return false
+  const name = details.client.name.trim().toLowerCase()
+  if (!name) return false
+  return lifecycle.clients.some(
+    (client) =>
+      client.enabled &&
+      client.grant?.active === true &&
+      (client.name ?? "").trim().toLowerCase() === name,
+  )
+}
+
 export function parseMcpOAuthRevokeResult(
   value: unknown,
   expectedClientId: string,

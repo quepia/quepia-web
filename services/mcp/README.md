@@ -89,6 +89,8 @@ Tool-to-RPC mapping:
 | `tasks_create_task` | `tasks.write` | `mcp_tasks_create_task` |
 | `tasks_create_tasks_batch` | `tasks.write` | `mcp_tasks_create_tasks_batch` |
 | `tasks_update_task` | `tasks.write` | `mcp_tasks_update_task` |
+| `tasks_preview_batch_update` | `tasks.read` | `mcp_tasks_preview_batch_update` |
+| `tasks_apply_batch_update` | `tasks.write` | `mcp_tasks_apply_batch_update` |
 | `tasks_add_subtasks` | `tasks.write` | `mcp_tasks_add_subtasks` |
 | `tasks_update_subtask` | `tasks.write` | `mcp_tasks_update_subtask` |
 | `tasks_set_dependencies` | `tasks.write` | `mcp_tasks_set_dependencies` |
@@ -97,6 +99,11 @@ Tool-to-RPC mapping:
 | `tasks_create_project` | `tasks.structure.write` | `mcp_tasks_create_project` |
 | `tasks_post_update` | `tasks.notify` | `mcp_tasks_post_update` |
 | `tasks_void_operation` | any task write | `mcp_tasks_void_operation` |
+| `editorial_get_calendar` | `tasks.read` | `mcp_editorial_get_calendar` |
+| `editorial_list_undated` | `tasks.read` | `mcp_editorial_list_undated` |
+| `editorial_get_task_publications` | `tasks.read` | `mcp_editorial_get_task_publications` |
+| `editorial_list_events` | `tasks.read` | `mcp_editorial_list_events` |
+| `editorial_link_publication` | `tasks.write` | `mcp_editorial_link_publication` |
 | `intelligence_get_project_context` | `intelligence.read` | `mcp_intelligence_get_project_context` |
 
 Social publishing tools need `social.publish.write` (granted by default, but
@@ -158,9 +165,22 @@ the row it created, and the task one replays that operation's undo trail, which
 can span several rows. Undo refuses to run when a person edited the task after
 the MCP wrote it, and it never touches work entered by a person.
 
-`tasks_create_tasks_batch` is the only bulk write in the surface. It is capped
-by `private.mcp_config.tasks_batch_max`, validates the whole batch before
-writing a single row, and is undone as a unit.
+`tasks_create_tasks_batch` is the bulk creation tool in the surface. It is
+capped by `private.mcp_config.tasks_batch_max`, validates the whole batch before
+writing a single row, and is undone as a unit. For multi-card edits on existing
+boards (`column_id`, `assignee_id`, `deadline`, `planned_publish_at`, `priority`,
+`completed`), assistants run `tasks_preview_batch_update` (read-only, zero board
+writes, returns an HMAC-signed `preview_token`) and apply via
+`tasks_apply_batch_update`, which rejects with `concurrent_modification` if any
+card changed since preview and records an append-only `sistema_kanban_change_log`
+trail plus atomic two-phase undo.
+
+Editorial verification (`editorial_get_calendar`, `editorial_list_undated`,
+`editorial_get_task_publications`, `editorial_list_events`,
+`editorial_link_publication`) separates internal deadlines from
+`planned_publish_at`, confirmed provider schedules, and verified publish
+timestamps per account/platform (tracking Facebook separately). See
+[../../docs/mcp/EDITORIAL_OPERATIONS.md](../../docs/mcp/EDITORIAL_OPERATIONS.md).
 
 ## OAuth and Supabase setup
 

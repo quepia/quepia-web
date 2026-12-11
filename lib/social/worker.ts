@@ -15,6 +15,7 @@ import {
   normalizeRestMessage,
   normalizeTimeline,
   normalizeWebhookEvent,
+  normalizeZernioPostObservation,
   type InteractionItem,
 } from "./normalize"
 import { toZernioAutomationBody } from "./automation-simulator"
@@ -70,6 +71,7 @@ export const JOB_PRIORITY: Record<string, number> = {
   "outbox.dispatch": 5,
   "webhook.process": 10,
   "outbox.reconcile": 12,
+  "publications.reconcile": 18,
   "analytics.delta": 20,
   "internal.automations": 25,
   "health.check": 30,
@@ -381,6 +383,7 @@ export function createSocialWorker(deps: WorkerDeps) {
       const counts = { processed: 0, quarantined: 0, ignored: 0, failed: 0 }
       let needsInventory = false
       let needsDelta = false
+      let needsPubReconcile = false
       for (const event of events) {
         try {
           if (!event.payload || (event.payload as Record<string, unknown>).redacted) {
@@ -394,6 +397,11 @@ export function createSocialWorker(deps: WorkerDeps) {
             const status = result.quarantined.length > 0 ? "quarantined" : "processed"
             await rpc("social_webhook_mark", { p_event_id: event.id, p_status: status, p_error: status === "quarantined" ? JSON.stringify(result.quarantined).slice(0, 500) : null })
             counts[status] += 1
+          } else if (normalized.kind === "publication") {
+            await rpc("social_apply_publication_observation", { p_observation: normalized.observation })
+            if (normalized.needs_full_reconcile) needsPubReconcile = true
+            await rpc("social_webhook_mark", { p_event_id: event.id, p_status: "processed" })
+            counts.processed += 1
           } else if (normalized.kind === "account") {
             needsInventory = true
             await rpc("social_webhook_mark", { p_event_id: event.id, p_status: "processed" })
@@ -417,6 +425,9 @@ export function createSocialWorker(deps: WorkerDeps) {
         specs.push({ kind: "inventory.reconcile", dedupe_key: `inventory:event:${bucket}`, priority: 15, window_hours: 1 })
         specs.push({ kind: "health.check", dedupe_key: `health:event:${bucket}`, priority: 15, window_hours: 1 })
       }
+      if (needsPubReconcile) {
+        specs.push({ kind: "publications.reconcile", dedupe_key: `pub-reconcile:event:${bucket}`, priority: 18, window_hours: 1 })
+      }
       if (needsDelta) {
         // El feed retiene los últimos segundos: leer un poco después de la señal.
         specs.push({ kind: "analytics.delta", dedupe_key: `delta:signal:${bucket}`, priority: 20, window_hours: 1,
@@ -424,6 +435,41 @@ export function createSocialWorker(deps: WorkerDeps) {
       }
       if (specs.length) await rpc("social_schedule_jobs", { p_specs: specs })
       return { events: events.length, ...counts }
+    },
+
+    async "publications.reconcile"(job) {
+      const startedAt = now()
+      const candidates = await rpc<Array<{ id: string; zernio_post_id: string | null }>>("social_publications_needing_reconciliation", { p_limit: 25 })
+      let verified = 0
+      let syncErrors = 0
+      for (const pub of candidates) {
+        if (!pub.zernio_post_id) continue
+        assertQuota()
+        try {
+          const response = observe(await zernio.getPost(pub.zernio_post_id))
+          const observation = normalizeZernioPostObservation(response.data as Record<string, unknown>, {
+            localPublicationId: pub.id,
+            source: "provider_sync",
+            observedAt: now().toISOString(),
+          })
+          await rpc("social_apply_publication_observation", { p_observation: observation })
+          verified += 1
+        } catch (error) {
+          if (error instanceof QuotaReserveReached) throw error
+          syncErrors += 1
+          await rpc("social_record_publication_sync_failure", {
+            p_publication_id: pub.id,
+            p_error: error instanceof Error ? error.message : String(error),
+          }).catch(() => undefined)
+        }
+      }
+      const alertScan = await rpc<{ alerts_created?: number }>("social_scan_editorial_alerts", { p_lookahead_hours: 24 }).catch(() => ({ alerts_created: 0 }))
+      await recordRun(job, "publications", "global", startedAt, {
+        items_seen: candidates.length,
+        items_written: verified,
+        items_skipped: syncErrors,
+      })
+      return { checked: candidates.length, verified, sync_errors: syncErrors, alerts_created: alertScan.alerts_created ?? 0 }
     },
 
     async "outbox.dispatch"() {
@@ -567,6 +613,7 @@ export function createSocialWorker(deps: WorkerDeps) {
       { kind: "outbox.dispatch", dedupe_key: `outbox:${tenMinutes}`, window_hours: 1 },
       { kind: "webhook.process", dedupe_key: `webhooks:${tenMinutes}`, window_hours: 1 },
       { kind: "outbox.reconcile", dedupe_key: `outbox-reconcile:${tenMinutes}`, window_hours: 1 },
+      { kind: "publications.reconcile", dedupe_key: `pub-reconcile:${tenMinutes}`, window_hours: 1 },
       { kind: "analytics.delta", dedupe_key: `delta:${tenMinutes}`, window_hours: 1 },
       { kind: "internal.automations", dedupe_key: `internal:${tenMinutes}`, window_hours: 1 },
       { kind: "health.check", dedupe_key: `health:${hour}`, window_hours: 2 },

@@ -208,6 +208,7 @@ export function createZernioAdapter(options: AdapterOptions = {}) {
     listProfiles: () => request<{ profiles: ZernioProfile[] }>("/profiles"),
     listAccounts: (profileId?: string) => request<{ accounts: ZernioAccountRaw[] }>("/accounts", { query: { profileId } }),
     accountsHealth: () => request<{ accounts: ZernioHealthRaw[] }>("/accounts/health"),
+    getPost: (postId: string) => request<{ post?: ZernioPostRaw } & ZernioPostRaw>(`/posts/${encodeURIComponent(postId)}`),
     followerStats: (query: { fromDate: string; toDate: string; accountIds?: string }) =>
       request<ZernioFollowerStatsRaw>("/accounts/follower-stats", { query }),
     usage: () => request<Record<string, unknown>>("/usage"),
@@ -379,5 +380,30 @@ export type ZernioCommentRaw = {
   replies?: ZernioCommentRaw[]
   parentId?: string | null
   isHidden?: boolean
+}
+export type ZernioPostPlatformRaw = {
+  platform?: string
+  accountId?: string | { _id?: string; id?: string; username?: string; displayName?: string }
+  status?: string
+  platformPostId?: string
+  platformPostUrl?: string
+  postUrl?: string
+  permalink?: string
+  publishedAt?: string
+  scheduledFor?: string
+  errorCode?: string
+  errorMessage?: string
+  error?: string
+}
+export type ZernioPostRaw = {
+  id?: string
+  _id?: string
+  status?: string
+  content?: string
+  scheduledFor?: string
+  publishedAt?: string
+  updatedAt?: string
+  timezone?: string
+  platforms?: ZernioPostPlatformRaw[]
 }
 export type ZernioAutomationRaw = Record<string, unknown> & { id?: string; _id?: string }

@@ -44,10 +44,15 @@ async function mcpResult(response: Response): Promise<Record<string, unknown>> {
 }
 
 describe("social publishing MCP tools", () => {
-  it("are offered only with social.publish.write and keep only reads in read-only mode", () => {
-    const others = new Set(["tasks.read", "tasks.write", "social.analytics.read", "intelligence.read"]);
-    expect(availableToolNames(accessContext({ capabilities: others }))
+  it("offers writes only with social.publish.write and the read tools also with social.analytics.read", () => {
+    const unrelated = new Set(["tasks.read", "tasks.write", "intelligence.read"]);
+    expect(availableToolNames(accessContext({ capabilities: unrelated }))
       .some((name) => SOCIAL_PUBLISHING_TOOLS.some((tool) => tool.name === name))).toBe(false);
+
+    const analyticsOnly = new Set(["tasks.read", "social.analytics.read"]);
+    expect(availableToolNames(accessContext({ capabilities: analyticsOnly }))
+      .filter((name) => SOCIAL_PUBLISHING_TOOLS.some((tool) => tool.name === name)))
+      .toEqual(["social_list_publish_targets", "social_list_publications"]);
 
     expect(availableToolNames(accessContext({ capabilities: publishCapability })))
       .toEqual(SOCIAL_PUBLISHING_TOOLS.map((tool) => tool.name));

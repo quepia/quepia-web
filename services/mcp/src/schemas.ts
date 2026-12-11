@@ -563,6 +563,7 @@ export const createTaskInputSchema = z
     story: taskStoryInputSchema.optional(),
     priority: prioritySchema.optional(),
     deadline: deadlineSchema.optional(),
+    planned_publish_at: deadlineSchema.optional(),
     labels: labelsSchema.optional(),
     assignee_id: uuidSchema.optional(),
     assignee_query: selectorTextSchema.optional(),
@@ -583,6 +584,7 @@ const batchTaskSchema = z
     story: taskStoryInputSchema.optional(),
     priority: prioritySchema.optional(),
     deadline: deadlineSchema.optional(),
+    planned_publish_at: deadlineSchema.optional(),
     labels: labelsSchema.optional(),
     assignee_id: uuidSchema.optional(),
     assignee_query: selectorTextSchema.optional(),
@@ -624,6 +626,7 @@ export const updateTaskInputSchema = z
     story: taskStoryInputSchema.optional(),
     priority: prioritySchema.optional(),
     deadline: deadlineSchema.nullable().optional(),
+    planned_publish_at: deadlineSchema.nullable().optional(),
     labels: labelsSchema.optional(),
     assignee_id: uuidSchema.nullable().optional(),
     assignee_query: selectorTextSchema.optional(),
@@ -646,6 +649,7 @@ export const updateTaskInputSchema = z
       "story",
       "priority",
       "deadline",
+      "planned_publish_at",
       "labels",
       "assignee_id",
       "assignee_query",
@@ -1029,3 +1033,243 @@ export const socialPublishTaskInputSchema = z
 export const socialPublicationActionInputSchema = z
   .object({ publication_id: uuidSchema })
   .strict();
+
+// --------------------------------------------------------------------------
+// Editorial calendar, publication verification, alerts & batch Kanban updates
+// --------------------------------------------------------------------------
+
+const editorialStatusFilterSchema = z.enum([
+  "unscheduled",
+  "scheduled",
+  "published",
+  "partial",
+  "failed",
+  "unverifiable",
+  "needs_intervention",
+]);
+
+const editorialDateScopeSchema = z.enum([
+  "publication",
+  "planned_publish",
+  "confirmed_scheduled",
+  "actual_published",
+  "internal_due",
+  "any",
+]);
+
+const editorialEventTypeSchema = z.enum([
+  "publication_confirmed",
+  "publication_failed",
+  "schedule_changed",
+  "upcoming_missing_requirements",
+]);
+
+function validateEditorialRange(
+  context: z.RefinementCtx,
+  fromValue: string | undefined,
+  toValue: string | undefined,
+): void {
+  if (!fromValue || !toValue) return;
+  const bothDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(fromValue) && /^\d{4}-\d{2}-\d{2}$/.test(toValue);
+  if (bothDateOnly) {
+    if (fromValue > toValue) {
+      context.addIssue({
+        code: "custom",
+        message: "date_from must not be after date_to",
+        path: ["date_from"],
+      });
+    }
+    return;
+  }
+  const bothInstants = fromValue.includes("T") && toValue.includes("T");
+  if (bothInstants && Date.parse(fromValue) > Date.parse(toValue)) {
+    context.addIssue({
+      code: "custom",
+      message: "date_from must not be after date_to",
+      path: ["date_from"],
+    });
+  }
+}
+
+export const editorialGetCalendarInputSchema = z
+  .object({
+    date_from: deadlineSchema.optional(),
+    date_to: deadlineSchema.optional(),
+    project_id: uuidSchema.optional(),
+    project_query: selectorTextSchema.optional(),
+    platform: z.string().trim().min(1).max(40).optional(),
+    assignee_id: uuidSchema.optional(),
+    assignee_query: selectorTextSchema.optional(),
+    status: editorialStatusFilterSchema.optional(),
+    date_scope: editorialDateScopeSchema.default("publication"),
+    include_completed: z.boolean().default(true),
+    page_size: z.number().int().min(1).max(100).default(50),
+    cursor: cursorSchema.optional(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    rejectBothSelectors(context, value, "project_id", "project_query");
+    rejectBothSelectors(context, value, "assignee_id", "assignee_query");
+    validateEditorialRange(context, value.date_from, value.date_to);
+  });
+
+export const editorialListUndatedInputSchema = z
+  .object({
+    project_id: uuidSchema.optional(),
+    project_query: selectorTextSchema.optional(),
+    platform: z.string().trim().min(1).max(40).optional(),
+    assignee_id: uuidSchema.optional(),
+    assignee_query: selectorTextSchema.optional(),
+    include_with_internal_deadline: z.boolean().default(true),
+    include_completed: z.boolean().default(false),
+    page_size: z.number().int().min(1).max(100).default(50),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    rejectBothSelectors(context, value, "project_id", "project_query");
+    rejectBothSelectors(context, value, "assignee_id", "assignee_query");
+  });
+
+export const editorialGetTaskPublicationsInputSchema = z
+  .object({
+    task_id: uuidSchema.optional(),
+    task_query: selectorTextSchema.optional(),
+    project_id: uuidSchema.optional(),
+    project_query: selectorTextSchema.optional(),
+    include_suggestions: z.boolean().default(true),
+    include_history: z.boolean().default(false),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    requireOneSelector(context, value, "task_id", "task_query");
+    rejectBothSelectors(context, value, "project_id", "project_query");
+  });
+
+export const editorialListEventsInputSchema = z
+  .object({
+    project_id: uuidSchema.optional(),
+    project_query: selectorTextSchema.optional(),
+    task_id: uuidSchema.optional(),
+    event_types: z.array(editorialEventTypeSchema).min(1).max(10).optional(),
+    date_from: deadlineSchema.optional(),
+    date_to: deadlineSchema.optional(),
+    include_live_upcoming: z.boolean().default(true),
+    lookahead_hours: z.number().int().min(1).max(168).default(24),
+    limit: z.number().int().min(1).max(100).default(50),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    rejectBothSelectors(context, value, "project_id", "project_query");
+    validateEditorialRange(context, value.date_from, value.date_to);
+  });
+
+export const editorialLinkPublicationInputSchema = z
+  .object({
+    idempotency_key: idempotencyKeySchema,
+    task_id: uuidSchema.optional(),
+    task_query: selectorTextSchema.optional(),
+    project_id: uuidSchema.optional(),
+    project_query: selectorTextSchema.optional(),
+    mode: z.enum(["link_provider_record", "declare_expected_target"]).optional(),
+    publication_id: uuidSchema.optional(),
+    social_post_id: uuidSchema.optional(),
+    account_id: uuidSchema.optional(),
+    replication_mode: z.enum(["zernio", "external_manual", "meta_native_crosspost"]).optional(),
+    planned_publish_at: deadlineSchema.optional(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    requireOneSelector(context, value, "task_id", "task_query");
+    rejectBothSelectors(context, value, "project_id", "project_query");
+    const effectiveMode =
+      value.mode
+      ?? (value.account_id && !value.publication_id && !value.social_post_id
+        ? "declare_expected_target"
+        : "link_provider_record");
+    if (effectiveMode === "link_provider_record") {
+      if (Boolean(value.publication_id) === Boolean(value.social_post_id)) {
+        context.addIssue({
+          code: "custom",
+          message: "In link_provider_record mode, provide exactly one of publication_id or social_post_id",
+          path: ["publication_id"],
+        });
+      }
+    } else if (!value.account_id) {
+      context.addIssue({
+        code: "custom",
+        message: "account_id is required in declare_expected_target mode",
+        path: ["account_id"],
+      });
+    }
+  });
+
+const batchTaskChangesSchema = z
+  .object({
+    column_id: uuidSchema.optional(),
+    column_query: selectorTextSchema.optional(),
+    assignee_id: uuidSchema.nullable().optional(),
+    assignee_query: selectorTextSchema.optional(),
+    deadline: deadlineSchema.nullable().optional(),
+    planned_publish_at: deadlineSchema.nullable().optional(),
+    priority: prioritySchema.optional(),
+    completed: z.boolean().optional(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    rejectBothSelectors(context, value, "column_id", "column_query");
+    rejectBothSelectors(context, value, "assignee_id", "assignee_query");
+    if (Object.keys(value).length === 0) {
+      context.addIssue({
+        code: "custom",
+        message: "Supply at least one field to change in operation changes",
+      });
+    }
+  });
+
+const batchUpdateOperationSchema = z
+  .object({
+    task_id: uuidSchema,
+    changes: batchTaskChangesSchema,
+  })
+  .strict();
+
+function validateUniqueOperationTasks(
+  context: z.RefinementCtx,
+  operations: ReadonlyArray<{ task_id: string }>,
+): void {
+  const seen = new Set<string>();
+  operations.forEach((op, index) => {
+    if (seen.has(op.task_id)) {
+      context.addIssue({
+        code: "custom",
+        message: "Duplicate task_id in operations array",
+        path: ["operations", index, "task_id"],
+      });
+    }
+    seen.add(op.task_id);
+  });
+}
+
+export const tasksPreviewBatchUpdateInputSchema = z
+  .object({
+    project_id: uuidSchema.optional(),
+    project_query: selectorTextSchema.optional(),
+    operations: z.array(batchUpdateOperationSchema).min(1).max(TASK_BATCH_MAX),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    rejectBothSelectors(context, value, "project_id", "project_query");
+    validateUniqueOperationTasks(context, value.operations);
+  });
+
+export const tasksApplyBatchUpdateInputSchema = z
+  .object({
+    idempotency_key: idempotencyKeySchema,
+    preview_token: z.string().trim().min(20).max(40_000),
+    operations: z.array(batchUpdateOperationSchema).min(1).max(TASK_BATCH_MAX),
+    reason: z.string().trim().min(1).max(300).optional(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    validateUniqueOperationTasks(context, value.operations);
+  });

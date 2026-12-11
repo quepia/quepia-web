@@ -249,16 +249,147 @@ function attachmentTypes(value: unknown) {
   })
 }
 
+export type NormalizedPublicationPlatform = {
+  platform: string
+  provider_account_id: string | null
+  status: string | null
+  platform_post_id: string | null
+  public_url: string | null
+  published_at: string | null
+  scheduled_for: string | null
+  error_code: string | null
+  error_message: string | null
+  provider_event_at: string | null
+}
+
+export type NormalizedPublicationObservation = {
+  source: "provider_webhook" | "provider_sync"
+  event_type: string | null
+  event_timestamp: string | null
+  observed_at: string
+  local_publication_id: string | null
+  zernio_post_id: string | null
+  post_status: string | null
+  scheduled_for: string | null
+  is_test: boolean
+  platforms: NormalizedPublicationPlatform[]
+}
+
 export type NormalizedWebhook =
   | { kind: "interactions"; items: InteractionItem[] }
   | { kind: "account"; zernio_account_id: string | null; zernio_profile_id: string | null; event: string }
   | { kind: "analytics_signal"; zernio_account_id: string | null }
+  | { kind: "publication"; observation: NormalizedPublicationObservation; needs_full_reconcile: boolean }
   | { kind: "ignored"; reason: string }
 
+function normalizePlatformEntry(
+  rawEntry: Record<string, unknown>,
+  fallback: {
+    platform?: string | null
+    accountId?: string | null
+    status?: string | null
+    eventTimestamp?: string | null
+    scheduledFor?: string | null
+    publishedAt?: string | null
+    platformPostId?: string | null
+    publicUrl?: string | null
+    errorCode?: string | null
+    errorMessage?: string | null
+  } = {},
+): NormalizedPublicationPlatform | null {
+  const accountObj = obj(rawEntry.accountId)
+  const providerAccountId =
+    str(rawEntry.provider_account_id)
+    ?? str(accountObj._id)
+    ?? str(accountObj.id)
+    ?? str(rawEntry.accountId)
+    ?? fallback.accountId
+    ?? null
+  const platform = (str(rawEntry.platform) ?? fallback.platform ?? "").toLowerCase()
+  if (!platform && !providerAccountId) return null
+
+  return {
+    platform: platform || "desconocido",
+    provider_account_id: providerAccountId,
+    status: (str(rawEntry.status) ?? fallback.status ?? null)?.toLowerCase() ?? null,
+    platform_post_id: str(rawEntry.platformPostId) ?? str(rawEntry.platform_post_id) ?? fallback.platformPostId ?? null,
+    // sanitizePayload deletes `url` (`EXPIRING_URL_KEY`), so rely on canonical post URL keys.
+    public_url:
+      str(rawEntry.platformPostUrl)
+      ?? str(rawEntry.postUrl)
+      ?? str(rawEntry.permalink)
+      ?? str(rawEntry.public_url)
+      ?? fallback.publicUrl
+      ?? null,
+    published_at: str(rawEntry.publishedAt) ?? str(rawEntry.published_at) ?? fallback.publishedAt ?? null,
+    scheduled_for: str(rawEntry.scheduledFor) ?? str(rawEntry.scheduled_for) ?? fallback.scheduledFor ?? null,
+    error_code: str(rawEntry.errorCode) ?? str(rawEntry.error_code) ?? fallback.errorCode ?? null,
+    error_message:
+      str(rawEntry.errorMessage)
+      ?? str(rawEntry.error_message)
+      ?? str(rawEntry.error)
+      ?? fallback.errorMessage
+      ?? null,
+    provider_event_at:
+      str(rawEntry.providerEventAt)
+      ?? str(rawEntry.provider_event_at)
+      ?? fallback.eventTimestamp
+      ?? null,
+  }
+}
+
+export function normalizeZernioPostObservation(
+  postPayload: Record<string, unknown>,
+  options: {
+    localPublicationId?: string | null
+    source?: "provider_webhook" | "provider_sync"
+    observedAt?: string
+    eventType?: string | null
+    eventTimestamp?: string | null
+  } = {},
+): NormalizedPublicationObservation {
+  const post = "post" in postPayload && postPayload.post && typeof postPayload.post === "object"
+    ? obj(postPayload.post)
+    : postPayload
+  const postId = str(post.id) ?? str(post._id) ?? str(postPayload.postId) ?? null
+  const scheduledFor = str(post.scheduledFor) ?? str(post.scheduled_for) ?? null
+  const eventTimestamp =
+    options.eventTimestamp
+    ?? str(post.updatedAt)
+    ?? str(post.publishedAt)
+    ?? null
+  const observedAt = options.observedAt ?? new Date().toISOString()
+  const rawPlatforms = Array.isArray(post.platforms) ? post.platforms : []
+  const platforms = rawPlatforms
+    .map((entry) =>
+      normalizePlatformEntry(obj(entry), {
+        eventTimestamp,
+        scheduledFor,
+      }),
+    )
+    .filter((item): item is NormalizedPublicationPlatform => item !== null)
+
+  return {
+    source: options.source ?? "provider_sync",
+    event_type: options.eventType ?? null,
+    event_timestamp: eventTimestamp,
+    observed_at: observedAt,
+    local_publication_id: options.localPublicationId ?? null,
+    zernio_post_id: postId,
+    post_status: str(post.status)?.toLowerCase() ?? null,
+    scheduled_for: scheduledFor,
+    is_test: false,
+    platforms,
+  }
+}
+
 export function normalizeWebhookEvent(event: Record<string, unknown>): NormalizedWebhook {
+  if (event.test === true) {
+    return { kind: "ignored", reason: "test_event" }
+  }
   const type = String(event.event || "")
   const account = obj(event.account)
-  const accountId = str(account.accountId) ?? str(account.id)
+  const accountId = str(account.accountId) ?? str(account.id) ?? str(account._id)
 
   if (type.startsWith("message.")) {
     const message = obj(event.message)
@@ -328,6 +459,103 @@ export function normalizeWebhookEvent(event: Record<string, unknown>): Normalize
           sent_via: null,
         },
       }],
+    }
+  }
+
+  if (
+    type === "post.published"
+    || type === "post.partial"
+    || type === "post.failed"
+    || type === "post.scheduled"
+    || type === "post.cancelled"
+    || type === "post.platform.published"
+    || type === "post.platform.failed"
+  ) {
+    const post = obj(event.post ?? event.data)
+    const zernioPostId = str(post.id) ?? str(post._id) ?? str(event.postId)
+    if (!zernioPostId) return { kind: "ignored", reason: "missing_post_id" }
+
+    const eventTimestamp = str(event.timestamp) ?? str(event.createdAt) ?? str(event.occurredAt)
+    const scheduledFor = str(post.scheduledFor) ?? str(event.scheduledFor)
+    const fallbackStatus =
+      type === "post.published" || type === "post.platform.published"
+        ? "published"
+        : type === "post.failed" || type === "post.platform.failed"
+          ? "failed"
+          : type === "post.scheduled"
+            ? "scheduled"
+            : null
+
+    const rawList = Array.isArray(post.platforms)
+      ? post.platforms
+      : Array.isArray(event.platforms)
+        ? event.platforms
+        : []
+    const platformEntries = rawList
+      .map((entry) =>
+        normalizePlatformEntry(obj(entry), {
+          eventTimestamp,
+          scheduledFor,
+        }),
+      )
+      .filter((item): item is NormalizedPublicationPlatform => item !== null)
+
+    if (platformEntries.length === 0 && (type === "post.platform.published" || type === "post.platform.failed" || event.platform || event.result)) {
+      const eventPlatformObj = typeof event.platform === "object" && event.platform !== null ? obj(event.platform) : {}
+      const resultObj = obj(event.result)
+      const directPlatform =
+        typeof event.platform === "string"
+          ? str(event.platform)
+          : str(eventPlatformObj.platform) ?? str(resultObj.platform) ?? str(account.platform)
+      const single = normalizePlatformEntry(
+        { ...eventPlatformObj, ...resultObj },
+        {
+          platform: directPlatform,
+          accountId,
+          status: fallbackStatus,
+          eventTimestamp,
+          scheduledFor,
+          publishedAt: str(event.publishedAt) ?? str(post.publishedAt),
+          platformPostId: str(event.platformPostId) ?? str(resultObj.platformPostId),
+          publicUrl: str(event.platformPostUrl) ?? str(event.postUrl) ?? str(event.permalink),
+          errorCode: str(event.errorCode) ?? str(resultObj.errorCode),
+          errorMessage: str(event.errorMessage) ?? str(resultObj.errorMessage) ?? str(event.error),
+        },
+      )
+      if (single) platformEntries.push(single)
+    }
+
+    const postStatusMap: Record<string, string | null> = {
+      "post.published": "published",
+      "post.partial": "partial",
+      "post.failed": "failed",
+      "post.scheduled": "scheduled",
+      "post.cancelled": "cancelled",
+      "post.platform.published": str(post.status)?.toLowerCase() ?? "partial",
+      "post.platform.failed": str(post.status)?.toLowerCase() ?? "partial",
+    }
+
+    const needsFullReconcile =
+      type === "post.partial"
+      || type === "post.failed"
+      || type === "post.platform.failed"
+      || platformEntries.length === 0
+
+    return {
+      kind: "publication",
+      needs_full_reconcile: needsFullReconcile,
+      observation: {
+        source: "provider_webhook",
+        event_type: type,
+        event_timestamp: eventTimestamp,
+        observed_at: new Date().toISOString(),
+        local_publication_id: null,
+        zernio_post_id: zernioPostId,
+        post_status: postStatusMap[type] ?? str(post.status)?.toLowerCase() ?? null,
+        scheduled_for: scheduledFor,
+        is_test: false,
+        platforms: platformEntries,
+      },
     }
   }
 

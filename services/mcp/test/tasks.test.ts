@@ -237,12 +237,19 @@ describe("task tools behind their capabilities", () => {
       "tasks_search_tasks",
       "tasks_get_task",
       "tasks_list_recent_operations",
+      "editorial_get_calendar",
+      "editorial_list_undated",
+      "editorial_get_task_publications",
+      "editorial_list_events",
+      "tasks_preview_batch_update",
     ]);
   });
 
   it("keeps board structure behind its own capability", async () => {
     const names = await listToolNames(new Set(["tasks.write"]));
     expect(names).toContain("tasks_create_tasks_batch");
+    expect(names).toContain("editorial_link_publication");
+    expect(names).toContain("tasks_apply_batch_update");
     expect(names).not.toContain("tasks_create_project");
     expect(names).not.toContain("tasks_create_column");
     expect(names).not.toContain("tasks_post_update");
@@ -257,6 +264,11 @@ describe("task tools behind their capabilities", () => {
       "tasks_search_tasks",
       "tasks_get_task",
       "tasks_list_recent_operations",
+      "editorial_get_calendar",
+      "editorial_list_undated",
+      "editorial_get_task_publications",
+      "editorial_list_events",
+      "tasks_preview_batch_update",
     ]);
   });
 
@@ -458,5 +470,24 @@ describe("structured story task copy", () => {
     for (const story of [{ headline: "x".repeat(121) }, { referenceAssetIds: ["invented"] }, { admin: true }, {}]) {
       expect(createTaskInputSchema.safeParse({ idempotency_key: IDEMPOTENCY_KEY, project_id: PROJECT_ID, title: "Historia", story }).success).toBe(false);
     }
+  });
+
+  it("accepts and clears planned_publish_at independently from deadline", () => {
+    const created = createTaskInputSchema.parse({
+      idempotency_key: IDEMPOTENCY_KEY,
+      project_id: PROJECT_ID,
+      title: "Reel de lanzamiento",
+      deadline: "2026-12-10",
+      planned_publish_at: "2026-12-12T18:00:00-03:00",
+    });
+    expect(created.deadline).toBe("2026-12-10");
+    expect(created.planned_publish_at).toBe("2026-12-12T18:00:00-03:00");
+
+    const cleared = updateTaskInputSchema.parse({
+      idempotency_key: IDEMPOTENCY_KEY,
+      task_id: TASK_ID,
+      planned_publish_at: null,
+    });
+    expect(cleared.planned_publish_at).toBeNull();
   });
 });

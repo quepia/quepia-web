@@ -35,6 +35,7 @@ export async function syncPendingPublications() {
         const post = response.post
         if (!post?.status || !STATUSES.has(post.status)) throw new Error("Estado de Zernio no reconocido")
         const scheduledFor = post.scheduledFor ? new Date(post.scheduledFor).toISOString() : null
+        const nowIso = new Date().toISOString()
         const { data: updated, error: updateError } = await admin.from("sistema_zernio_publications").update({
           status: post.status,
           scheduled_for: scheduledFor,
@@ -42,7 +43,11 @@ export async function syncPendingPublications() {
           ...(post.timezone ? { timezone: post.timezone } : {}),
           platform_results: post.platforms || [],
           error_message: post.platforms?.find((platform) => platform.errorMessage)?.errorMessage || null,
-          updated_at: new Date().toISOString(),
+          last_verified_at: nowIso,
+          last_sync_attempt_at: nowIso,
+          last_sync_error: null,
+          last_observation_source: "provider_sync",
+          updated_at: nowIso,
         }).eq("id", publication.id).eq("updated_at", publication.updated_at).select("id")
         if (updateError) throw updateError
         if (!updated?.length) throw new Error("La publicación cambió durante la verificación")

@@ -3,11 +3,11 @@ import { z } from "zod"
 import { mcpOAuthBearerClient } from "@/lib/mcp/oauth-bearer-client"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { approveMcpAssets, attachMcpMedia, createMcpMediaUpload, removeMcpMedia } from "@/lib/zernio/mcp-media"
+import { listProjectPublications } from "@/lib/zernio/list-publications"
 import { dispatchPublicationTelegramNotices } from "@/lib/zernio/publication-telegram"
 import {
   cancelPublication,
   loadPublicationRecord,
-  PUBLICATION_COLUMNS,
   retryPublication,
 } from "@/lib/zernio/publication-actions"
 import {
@@ -15,8 +15,6 @@ import {
   loadAssets,
   loadPublishTask,
   publishTaskToZernio,
-  syncPublicationStatuses,
-  type PublicationRow,
   type PublishTaskRow,
 } from "@/lib/zernio/publish-task"
 import { instantToLocalDateTime } from "@/lib/zernio/publishing-rules"
@@ -251,31 +249,12 @@ async function createUploadLink(taskIds: string[], actorUserId: string, origin: 
 
 async function listPublications(input: z.infer<typeof ACTIONS["publications"]["schema"]>) {
   await requireProject(input.project_id)
-  const admin = createAdminClient()
-  let query = admin
-    .from("sistema_zernio_publications")
-    .select(PUBLICATION_COLUMNS)
-    .eq("project_id", input.project_id)
-    .order("created_at", { ascending: false })
-    .limit(input.limit ?? 25)
-  if (input.task_id) query = query.eq("task_id", input.task_id)
-  if (input.publication_id) query = query.eq("id", input.publication_id)
-  if (input.statuses?.length) query = query.in("status", input.statuses)
-  if (input.from) query = query.gte("scheduled_for", input.from)
-  if (input.to) query = query.lte("scheduled_for", input.to)
-  const { data, error } = await query
-  if (error) throw new ZernioRouteError(500, error.message)
-
-  await syncPublicationStatuses((data || []) as PublicationRow[])
-  const ids = (data || []).map((row) => row.id)
-  if (!ids.length) return { publications: [] }
-  const { data: fresh, error: freshError } = await admin
-    .from("sistema_zernio_publications")
-    .select(PUBLICATION_COLUMNS)
-    .in("id", ids)
-    .order("created_at", { ascending: false })
-  if (freshError) throw new ZernioRouteError(500, freshError.message)
-  return { publications: fresh || [] }
+  if (input.task_id) {
+    const task = await requireTask(input.task_id)
+    if (task.project_id !== input.project_id) throw new ZernioRouteError(400, "La tarjeta no pertenece a ese proyecto")
+  }
+  // Refresca desde Zernio y DESPUÉS filtra por estado; solo lectura.
+  return listProjectPublications(input)
 }
 
 function instagramOptions(input: z.infer<typeof instagramSchema> | undefined) {

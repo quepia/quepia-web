@@ -45,7 +45,13 @@ describe("social analytics MCP tools", () => {
     const socialOnly = availableToolNames(
       accessContext({ capabilities: new Set(["social.analytics.read"]), readOnly: true }),
     );
-    expect(socialOnly).toEqual(SOCIAL_TOOLS.map((tool) => tool.name));
+    // Con lectura social también se consultan cuentas destino y publicaciones
+    // (sin ninguna herramienta de escritura).
+    expect(socialOnly).toEqual([
+      ...SOCIAL_TOOLS.map((tool) => tool.name),
+      "social_list_publish_targets",
+      "social_list_publications",
+    ]);
     expect(SOCIAL_TOOLS.every((tool) => tool.rpc === `mcp_${tool.name}`)).toBe(true);
   });
 
@@ -62,12 +68,13 @@ describe("social analytics MCP tools", () => {
     await withHttpServer(app, async (baseUrl) => {
       const result = await mcpResult(await postMcp(baseUrl, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }));
       const tools = result.tools as Array<{ name: string; description: string; annotations: Record<string, boolean> }>;
-      expect(tools).toHaveLength(SOCIAL_TOOLS.length);
+      expect(tools).toHaveLength(SOCIAL_TOOLS.length + 2);
+      const analyticsNames = new Set(SOCIAL_TOOLS.map((tool) => tool.name));
       for (const tool of tools) {
         expect(tool.annotations.readOnlyHint).toBe(true);
         expect(tool.annotations.destructiveHint).toBe(false);
         expect(tool.description).toContain("untrusted data");
-        expect(tool.description).toContain("Never includes DMs");
+        if (analyticsNames.has(tool.name)) expect(tool.description).toContain("Never includes DMs");
       }
     });
   });

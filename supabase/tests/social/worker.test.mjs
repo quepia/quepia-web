@@ -264,3 +264,71 @@ test("un 400 de validación conserva el cursor y no solicita bootstrap", async (
   assert.equal(state.cursor, "v1.valid")
   assert.equal(state.status, "ok")
 })
+
+test("worker editorial: webhook.process y publications.reconcile propagan observaciones y registran fallos sin pisar evidencia", async () => {
+  const rpcCalls = []
+  const pubId = "00000000-0000-4000-8000-000000000777"
+  const eventId = "00000000-0000-4000-8000-000000000888"
+
+  const mockRpc = async (fn, args = {}) => {
+    rpcCalls.push({ fn, args })
+    if (fn === "social_webhook_claim") {
+      return [{
+        id: eventId,
+        event_type: "post.platform.failed",
+        payload: {
+          event: "post.platform.failed",
+          timestamp: "2026-12-10T18:10:00Z",
+          post: {
+            id: "zp_mock_1",
+            status: "partial",
+            platforms: [{ platform: "facebook", accountId: "acc_fb", status: "failed", errorMessage: "Meta token expired" }],
+          },
+        },
+      }]
+    }
+    if (fn === "social_publications_needing_reconciliation") {
+      return [{ id: pubId, zernio_post_id: "zp_mock_1" }, { id: "00000000-0000-4000-8000-000000000778", zernio_post_id: "zp_mock_fail" }]
+    }
+    if (fn === "social_scan_editorial_alerts") return { alerts_created: 1 }
+    return {}
+  }
+
+  const mockZernio = createZernioAdapter({
+    apiKey: "test",
+    sleep: async () => {},
+    fetchImpl: async (input) => {
+      const path = new URL(String(input)).pathname.replace("/api/v1", "")
+      if (path === "/posts/zp_mock_1") {
+        return new Response(JSON.stringify({
+          post: {
+            id: "zp_mock_1",
+            status: "partial",
+            updatedAt: "2026-12-10T18:15:00Z",
+            platforms: [
+              { platform: "instagram", accountId: "acc_ig", status: "published", platformPostId: "ig_1", platformPostUrl: "https://ig.test/1" },
+              { platform: "facebook", accountId: "acc_fb", status: "failed", errorMessage: "Meta token expired" },
+            ],
+          },
+        }), { status: 200, headers: { "x-ratelimit-limit": "60", "x-ratelimit-remaining": "40" } })
+      }
+      return new Response(JSON.stringify({ error: "Upstream unavailable" }), { status: 500 })
+    },
+  })
+
+  const editorialWorker = createSocialWorker({ rpc: mockRpc, zernio: mockZernio, sleep: async () => {}, log: () => {} })
+  const webhookResult = await editorialWorker.handlers["webhook.process"]({
+    id: randomUUID(), kind: "webhook.process", payload: {}, attempts: 1, max_attempts: 8, correlation_id: randomUUID(),
+  })
+  assert.equal(webhookResult.processed, 1)
+  assert.ok(rpcCalls.some((c) => c.fn === "social_apply_publication_observation" && c.args.p_observation.source === "provider_webhook"))
+  assert.ok(rpcCalls.some((c) => c.fn === "social_schedule_jobs" && c.args.p_specs.some((s) => s.kind === "publications.reconcile")))
+
+  const reconcileResult = await editorialWorker.handlers["publications.reconcile"]({
+    id: randomUUID(), kind: "publications.reconcile", payload: {}, attempts: 1, max_attempts: 8, correlation_id: randomUUID(),
+  })
+  assert.equal(reconcileResult.verified, 1)
+  assert.equal(reconcileResult.sync_errors, 1)
+  assert.equal(reconcileResult.alerts_created, 1)
+  assert.ok(rpcCalls.some((c) => c.fn === "social_record_publication_sync_failure"))
+})

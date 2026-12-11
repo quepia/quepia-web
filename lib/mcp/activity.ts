@@ -11,6 +11,8 @@ export const MCP_ACTIVITY_KINDS = [
   "tasks.create_task",
   "tasks.create_tasks_batch",
   "tasks.update_task",
+  "tasks.apply_batch_update",
+  "tasks.link_publication",
   "tasks.create_subtasks",
   "tasks.update_subtask",
   "tasks.set_dependencies",
@@ -81,6 +83,12 @@ function taskDescription(
       const count = optionalCount(payload.task_count)
       return count === null ? null : `${count} tareas nuevas`
     }
+    case "tasks.apply_batch_update": {
+      const count = Array.isArray(payload.operations) ? payload.operations.length : null
+      return count === null ? "Actualización en lote" : `${count} tareas actualizadas`
+    }
+    case "tasks.link_publication":
+      return optionalString(entry.task_title) ?? "Publicación vinculada"
     case "tasks.create_subtasks": {
       const count = optionalCount(payload.subtask_count)
       return count === null ? null : `${count} subtareas`

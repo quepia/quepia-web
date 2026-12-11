@@ -29,6 +29,8 @@ const expectedMigrationSuffixes = [
   "_arca_credit_notes.sql",
   "_invoicing_settings.sql",
   "_mcp_social_publishing.sql",
+  "_mcp_editorial_schema_and_reconciliation.sql",
+  "_mcp_editorial_rpcs_and_allowlist.sql",
 ];
 // These migrations are already applied remotely and must remain byte-for-byte
 // immutable. Further fixes belong in a new forward-only migration.

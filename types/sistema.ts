@@ -59,6 +59,7 @@ export interface Project {
   owner_id: string;
   orden: number;
   logo_url?: string | null;
+  timezone?: string;
   resources: ProjectResource[];
   created_at: string;
   updated_at: string;
@@ -73,6 +74,7 @@ export interface ProjectInsert {
   owner_id: string;
   orden?: number;
   logo_url?: string | null;
+  timezone?: string;
   resources?: ProjectResource[];
 }
 
@@ -84,6 +86,7 @@ export interface ProjectUpdate {
   parent_id?: string | null;
   orden?: number;
   logo_url?: string | null;
+  timezone?: string;
   resources?: ProjectResource[];
 }
 
@@ -138,6 +141,7 @@ export interface Task {
   // Legacy mirror for older calendar/RPC surfaces. Use deadline as the canonical task date.
   due_date: string | null;
   deadline: string | null;
+  planned_publish_at?: string | null;
   labels: string[];
   orden: number;
   completed: boolean;
@@ -165,6 +169,7 @@ export interface TaskInsert {
   // Legacy mirror for older calendar/RPC surfaces. Prefer deadline for new writes.
   due_date?: string | null;
   deadline?: string | null;
+  planned_publish_at?: string | null;
   labels?: string[];
   orden?: number;
   task_type?: TaskType | null;
@@ -184,6 +189,7 @@ export interface TaskUpdate {
   // Legacy mirror for older calendar/RPC surfaces. Prefer deadline for new writes.
   due_date?: string | null;
   deadline?: string | null;
+  planned_publish_at?: string | null;
   labels?: string[];
   orden?: number;
   completed?: boolean;

@@ -6,12 +6,15 @@ import { OAuthConsentCard } from "@/components/sistema/mcp/oauth-consent-card"
 import { StatusCard } from "@/components/sistema/mcp/status-card"
 import {
   buildOAuthConsentPath,
+  canSkipOAuthConsent,
   isOAuthAuthorizationId,
   oauthConsentErrorMessage,
 } from "@/lib/mcp/oauth"
 import {
   getOAuthAuthorization,
+  provisionMcpOAuthClient,
   requireMcpOAuthAdmin,
+  resolveOAuthDecisionRedirect,
 } from "@/lib/mcp/oauth-server"
 import { McpWebError } from "@/lib/mcp/errors"
 import { getMcpWebSession } from "@/lib/mcp/server"
@@ -68,7 +71,7 @@ export default async function OAuthConsentPage({
   }
 
   try {
-    await requireMcpOAuthAdmin(session)
+    const lifecycle = await requireMcpOAuthAdmin(session)
     const authorization = await getOAuthAuthorization(
       session,
       authorizationId,
@@ -79,6 +82,23 @@ export default async function OAuthConsentPage({
       // de manera independiente del consentimiento OAuth; si fue revocado, el
       // access-token hook no emite la audiencia MCP y el servicio lo rechaza.
       redirect(authorization.redirectUrl)
+    }
+
+    // Reconexión de un cliente de IA ya aprobado (Claude, Claude Code): se
+    // aprueba sin mostrar la pantalla. Mismo orden que /api/oauth/decision:
+    // primero se registra el consentimiento y después se provisiona el grant.
+    if (!params.error && canSkipOAuthConsent(authorization.details, lifecycle)) {
+      const redirectUrl = await resolveOAuthDecisionRedirect(
+        session,
+        authorizationId,
+        "approve",
+      )
+      await provisionMcpOAuthClient(session, authorization.details.client.id)
+      console.info(
+        "[OAuth consent] Aprobación automática de cliente ya autorizado",
+        JSON.stringify({ clientId: authorization.details.client.id }),
+      )
+      redirect(redirectUrl)
     }
 
     const cookieStore = await cookies()

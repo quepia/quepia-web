@@ -153,10 +153,12 @@ async function getMcpOAuthDatabaseLifecycle(
   return lifecycle
 }
 
+// Devuelve el lifecycle del control plane: además de exigir administrador,
+// permite saber qué clientes MCP ya aprobó esta persona.
 export async function requireMcpOAuthAdmin(
   session: McpWebSession,
-): Promise<void> {
-  await getMcpOAuthDatabaseLifecycle(session)
+): Promise<Omit<McpOAuthLifecycleSnapshot, "oauthGrantStateAvailable">> {
+  return getMcpOAuthDatabaseLifecycle(session)
 }
 
 export async function getMcpOAuthLifecycle(
