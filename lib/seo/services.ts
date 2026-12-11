@@ -118,6 +118,10 @@ export const services = [
         "text": "Si tenés un comercio, un restaurante, un hotel o un alojamiento en Villa Carlos Paz o en el Valle de Punilla, el video suele ser la forma más rápida de mostrar lo que ofrecés. Grabamos reels para Instagram y otras redes, recorridos por habitaciones y espacios comunes, platos y momentos del servicio, o una presentación del equipo y del local. Como estamos en Carlos Paz, podemos organizar la jornada según la luz, el movimiento de cada lugar y los días de mayor actividad de la temporada. Con una misma grabación planificada se pueden preparar varias piezas cortas para publicar durante semanas. Si además trabajamos tus redes, el video se piensa junto con el calendario de contenidos."
       },
       {
+        "title": "Videos infográficos y explicativos animados para redes",
+        "text": "Los videos infográficos y explicativos animados son piezas cortas que ordenan una idea con texto, íconos, gráficos y movimiento. Sirven para explicar datos, procesos, servicios, novedades o preguntas frecuentes de una marca de forma clara, sin depender de mostrar personas, productos o espacios reales. Los pensamos para redes sociales: formato vertical 9:16 para reels e historias y 4:5 para el feed, con textos legibles en pantalla para que se entiendan también sin sonido. Los motion graphics y los reels animados se adaptan a la identidad de cada marca, y se combinan con reels grabados cuando conviene mostrar un lugar, un producto o al equipo. Tenemos base en Villa Carlos Paz y trabajamos con marcas y empresas de Córdoba; también coordinamos a distancia con marcas de toda Argentina."
+      },
+      {
         "title": "Para quién trabajamos",
         "text": "La producción resulta útil para turismo, gastronomía, inmobiliarias y marcas que necesitan mostrar algo que una descripción escrita no alcanza a explicar. Un recorrido por un alojamiento, una preparación gastronómica o la presentación de un producto requieren decisiones diferentes. Revisamos qué detalles conviene registrar y cuáles aportan información al espectador. Cuando aparecen personas, coordinamos su participación y los permisos correspondientes antes de grabar, para cuidar tanto el proceso como el uso posterior del material."
       },
@@ -142,6 +146,14 @@ export const services = [
       {
         "q": "¿Qué tipos de video hacen?",
         "a": "Reels y videos verticales para redes, spots de campaña y videos institucionales. También recorridos por espacios, presentaciones de producto o del equipo y cobertura de eventos, según el objetivo y el canal donde se va a publicar."
+      },
+      {
+        "q": "¿Hacen videos infográficos o explicativos animados para redes?",
+        "a": "Sí. Hacemos videos infográficos, motion graphics y reels animados adaptados a la identidad de cada marca, para explicar datos, procesos, servicios o novedades en formatos pensados para redes. Trabajamos en Villa Carlos Paz y Córdoba, y también a distancia con marcas de toda Argentina."
+      },
+      {
+        "q": "¿Los videos animados reemplazan a los reels grabados?",
+        "a": "No, se complementan. Las piezas animadas e infográficas sirven para explicar ideas, procesos o datos que no se pueden filmar; los reels grabados muestran espacios, productos o personas reales. Según lo que necesite tu marca, se pueden combinar en el mismo calendario de contenidos."
       },
       {
         "q": "¿Hacen videos y reels para negocios de Villa Carlos Paz?",

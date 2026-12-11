@@ -961,3 +961,13 @@
 - Archivos: `app/trabajos/[slug]/page.tsx`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint del archivo sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (variables de entorno del mock por encima de `.env.local`). Con el mock vacío no se prerenderizan casos; la regla se comprobó contra los 16 titles en vivo (solo cambian los 2 de arriba).
 - Publicación: pendiente de verificar tras el push.
+
+## 2026-12-11 — Grokbot — bloque de videos infográficos y explicativos animados en /servicios/produccion-audiovisual + enlace desde redes
+
+- Autor: Grokbot. Fecha: 2026-12-11 (hora de Córdoba, ART).
+- Alcance: nueva sección de texto (H2 «Videos infográficos y explicativos animados para redes», ancla `#detalle-videos-infograficos-y-explicativos-animados-para-redes`) y 2 FAQs nuevas en `/servicios/produccion-audiovisual`; enlace interno desde `/servicios/gestion-de-redes-sociales` (sección «Contenido para redes: reels, fotos y publicaciones»). `title`, `meta description`, URLs, galerías y demás contenido sin cambios.
+- Motivo: la usuaria hace piezas infográficas animadas para redes y quiere ser encontrada por esas búsquedas (videos infográficos, videos explicativos animados, motion graphics, reels animados, videos animados para empresas) con foco Villa Carlos Paz / Córdoba y remoto para toda Argentina. Paso 1: bloque dentro del servicio existente; Paso 2 (página propia `/servicios/videos-infograficos-animados`) queda pendiente, condicional a piezas, demanda y Search Console.
+- Criterio de contenido (indicación de la usuaria): solo formato y resultado para las marcas (qué son, para qué sirven, formatos 9:16 y 4:5, lectura sin sonido, combinación con reels grabados, cobertura). Sin mención de IA, herramientas ni proceso de producción. Sin precios, clientes, cifras ni promesas. Sin galería de videos por ahora.
+- Archivos: `lib/seo/services.ts`, `app/servicios/[slug]/page.tsx` (enlace inline en la sección de redes, mismo patrón de Fragment/condición por slug que las galerías).
+- Validación: eslint de los 2 archivos sin advertencias, `tsc --noEmit` correcto, `npm run build` correcto con mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado: H2 con id exacto, 2 FAQs en HTML y JSON-LD FAQPage, enlace con ancla correcta en redes; 0 menciones de IA/inteligencia artificial en ambas páginas. `npm run lint` global tiene 1 error previo ajeno (`services/mcp/src/http-app.ts`, no-namespace).
+- Publicación: pendiente de verificar tras el push.
