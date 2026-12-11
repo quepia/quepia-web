@@ -21,7 +21,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const labels = getProjectCategoryLabels(project);
   const primaryLabel = publicServiceTitle(labels[0] ?? 'diseño');
   const caseTitle = `${project.titulo} | Caso de ${primaryLabel}`;
-  const pageTitle = caseTitle.length > 60 ? project.titulo : caseTitle;
+  // El layout agrega " | Quepia" (9 caracteres): medir el title completo para no pasar de 60.
+  const pageTitle = caseTitle.length + ' | Quepia'.length > 60 ? project.titulo : caseTitle;
   const description = project.descripcion?.slice(0, 160) || `${project.titulo}: proyecto de ${labels.join(', ')} realizado por Quepia, Villa Carlos Paz, Córdoba, Argentina.`;
   const socialTitle = `${project.titulo} | Quepia`;
   const image = getProjectGalleryImages(project)[0] || '/og-image.jpg';

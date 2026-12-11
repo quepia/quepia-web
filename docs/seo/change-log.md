@@ -944,4 +944,20 @@
 - Cambio: `seoTitle` en los dos rubros: «Comunicación para turismo y hotelería en Córdoba» → title de 57 caracteres; «Diseño y contenido para gastronomía en Córdoba» → title de 55. Se quita solo la redundancia «, Argentina»; mismas palabras clave. Ajuste de tipos en `generateMetadata`: con los tres rubros con `seoTitle`, el chequeo `'seoTitle' in item` dejaba la rama alternativa como `never` y `tsc` fallaba; ahora se lee como `item as { seoTitle?: string }` con `item.title` de respaldo (mismo comportamiento, código propio de Grokbot del 09/12).
 - Archivos: `lib/seo/landing-pages.ts`, `app/rubros/[slug]/page.tsx`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de los 2 archivos sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (variables de entorno del mock por encima de `.env.local`; solo advertencias previas de otros archivos). HTML generado: turismo y gastronomía con title = og:title = twitter:title nuevos y H1 sin cambios; inmobiliarias sin cambios (64).
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `bc835f5`. Vercel: "Vercel – quepia-web" success (10/12, 10:32 ART).
+- 10/12, 10:36 ART: `/rubros/turismo-y-hoteleria` y `/rubros/gastronomia` HTTP 200 index,follow con title = og:title = twitter:title nuevos (57 y 55) y H1 sin cambios; `/rubros/inmobiliarias`, `/` y `/cordoba` 200 sin cambios.
+- Resultado: publicado y vigente; sin revert. Se registra en el commit de los titles de casos del 11/12 (SEO-34).
+
+## 2026-12-11 — Grokbot — titles de casos largos en /trabajos/[slug] medidos con el sufijo de marca (SEO-34)
+
+- Autor: Grokbot. Fecha: 2026-12-11 (hora de Córdoba, ART).
+- Alcance: solo el title de búsqueda de las fichas `/trabajos/[slug]`. Cambia en la práctica en 2 casos (Aristos y Hotel Bahía Norte); los otros 14 del sitemap quedan iguales. og:title, twitter:title, description, H1, JSON-LD, contenido y URLs sin cambios. Sin escrituras en Supabase.
+- Evidencia / motivo: último pendiente de SEO-34. En vivo (11/12, 10:23 ART) «Aristos - Logo y Carpetas Institucionales | Caso de Branding | Quepia» medía 69 y «Hotel Bahía Norte - Social Media | Caso de Redes Sociales | Quepia» 66. `generateMetadata` ya caía al título solo cuando `«título | Caso de X»` pasaba de 60, pero no contaba el « | Quepia» (9) que agrega la plantilla del layout. Los commits feat(web) nuevos (`fc84f39`, `3247071`) no tocan este archivo.
+- Cambio: el límite de 60 se mide sobre el title completo (`caseTitle.length + ' | Quepia'.length > 60`). Titles nuevos: «Aristos - Logo y Carpetas Institucionales | Quepia» (50) y «Hotel Bahía Norte - Social Media | Quepia» (41). El caso más largo que conserva «Caso de …» queda en 59 (Mike Donas).
+- Archivos: `app/trabajos/[slug]/page.tsx`.
+- Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint del archivo sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (variables de entorno del mock por encima de `.env.local`). Con el mock vacío no se prerenderizan casos; la regla se comprobó contra los 16 titles en vivo (solo cambian los 2 de arriba).
 - Publicación: pendiente de verificar tras el push.
