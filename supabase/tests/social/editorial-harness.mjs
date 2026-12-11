@@ -28,6 +28,8 @@ const EDITORIAL_MIGRATIONS = [
   "20261210180000_mcp_editorial_schema_and_reconciliation.sql",
   "20261210181000_mcp_editorial_rpcs_and_allowlist.sql",
   "20261210182000_social_list_publications_read_access.sql",
+  "20261210183000_fix_mcp_tasks_get_task_links.sql",
+  "20261210184000_mcp_capability_denials_by_redirect.sql",
 ]
 
 export async function createEditorialDb() {
@@ -52,6 +54,7 @@ export async function createEditorialDb() {
     CREATE TABLE IF NOT EXISTS auth.oauth_clients (
       id UUID PRIMARY KEY,
       name TEXT NOT NULL DEFAULT 'Test MCP Client',
+      redirect_uris TEXT NOT NULL DEFAULT 'https://claude.ai/api/mcp/auth_callback',
       deleted_at TIMESTAMPTZ
     );
 
@@ -134,7 +137,6 @@ export async function createEditorialDb() {
       task_id UUID NOT NULL REFERENCES public.sistema_tasks(id) ON DELETE CASCADE,
       titulo TEXT NOT NULL DEFAULT '',
       url TEXT NOT NULL,
-      tipo TEXT NOT NULL DEFAULT 'link',
       created_at TIMESTAMPTZ DEFAULT now()
     );
 
@@ -547,6 +549,13 @@ export async function createEditorialDb() {
     RETURNS VOID LANGUAGE SQL VOLATILE SECURITY DEFINER SET search_path = '' AS $$
       UPDATE private.mcp_operations SET status = 'failed', failure_code = p_failure_code WHERE id = p_operation_id;
     $$;
+  `)
+
+  // Capacidad que en producción crea 20261123120000_mcp_social_publishing.
+  await db.exec(`
+    INSERT INTO private.mcp_capabilities(capability, description, granted_by_default)
+    VALUES ('social.publish.write', 'Publicar en redes vía Zernio.', true)
+    ON CONFLICT (capability) DO NOTHING;
   `)
 
   for (const name of [...ZERNIO_BASE_MIGRATIONS, ...SOCIAL_MIGRATIONS, ...EDITORIAL_MIGRATIONS]) {
