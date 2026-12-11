@@ -30,6 +30,8 @@ const EDITORIAL_MIGRATIONS = [
   "20261210182000_social_list_publications_read_access.sql",
   "20261210183000_fix_mcp_tasks_get_task_links.sql",
   "20261210184000_mcp_capability_denials_by_redirect.sql",
+  "20261211231616_mcp_task_publications_summary.sql",
+  "20261211231722_mcp_tasks_get_task_publications.sql",
 ]
 
 export async function createEditorialDb() {

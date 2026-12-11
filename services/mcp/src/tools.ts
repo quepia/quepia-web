@@ -566,7 +566,7 @@ export const TASK_TOOLS = [
     rpc: "mcp_tasks_get_task",
     title: "Get a task",
     purpose:
-      "Returns one task with its subtasks, links, blocking tasks and latest comments.",
+      "Returns one task with its subtasks, links, blocking tasks, latest comments and a publications summary of the posts Quepia has linked to it: network and account, status, scheduled time, actual time, URL and last verification. status unverifiable with reason no_linked_record ('sin verificar') means Quepia has no linked record, not that the piece is unscheduled; a null published_at or public_url means the provider did not report it. It reads stored data only.",
     inputSchema: getTaskInputSchema,
     writes: false,
     destructive: false,

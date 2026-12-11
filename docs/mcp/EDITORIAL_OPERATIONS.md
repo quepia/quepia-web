@@ -130,6 +130,17 @@ Y para ver tarjetas activas con fallos, cobertura `unverifiable`, bloqueo o camb
    - **Suscripción de webhooks:** el webhook de operaciones en Zernio debe incluir `post.platform.failed` además de `post.platform.published`, `post.published`, `post.partial` y `post.failed` (actualizado en `scripts/social/zernio-webhooks.mjs`).
    - **Cobertura y permisos:** cuentas desconectadas (`needs_reconnection`, `is_active = false`, `provider_removed_at IS NOT NULL`) quedan en `unverifiable`; la vinculación manual y detalles de cuenta requieren administrador social global y capacidades sociales en el grant OAuth; ninguna lectura/monitoreo dispara publicaciones automáticas.
 
+## `tasks_get_task`: resumen de publicaciones vinculadas
+
+La respuesta incluye `publications`, calculado con `private.editorial_build_card_item` (la misma lógica de `editorial_get_task_publications`). Los parámetros y el permiso (`tasks.read`) no cambian, y sin permiso social los datos de cuenta y enlace salen enmascarados igual que en las herramientas editoriales.
+
+- `status` / `status_label`: estado general. `linked_count`: destinos con un registro vinculado. `last_verified_at`: última verificación.
+- `items[]`: red, cuenta, estado, hora programada (`scheduled_for`), hora real (`published_at`), enlace (`public_url`), error y última verificación por destino.
+- **Sin registro vinculado** devuelve `unverifiable` («sin verificar») con `reason: "no_linked_record"`, nunca «sin programar»: la pieza puede estar programada por fuera de Quepia. «Sin programar» queda para borradores vinculados.
+- Una publicación cancelada sin otro intento posterior figura como `cancelled` («cancelado»).
+- `published_at` o `public_url` en `null` con estado `published` indica que el proveedor confirmó la salida sin informar ese dato; no se completa con la hora programada.
+- Lee datos guardados: no consulta a Zernio. Para refrescar antes de leer, usar `social_list_publications`.
+
 ## `social_list_publications`: verificación por tarjeta (herramienta existente)
 
 Antes de sumar herramientas nuevas, la verificación por tarjeta reutiliza `social_list_publications` (`/api/social/mcp/publications`):
