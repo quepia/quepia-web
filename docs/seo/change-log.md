@@ -960,7 +960,7 @@
 - Cambio: el límite de 60 se mide sobre el title completo (`caseTitle.length + ' | Quepia'.length > 60`). Titles nuevos: «Aristos - Logo y Carpetas Institucionales | Quepia» (50) y «Hotel Bahía Norte - Social Media | Quepia» (41). El caso más largo que conserva «Caso de …» queda en 59 (Mike Donas).
 - Archivos: `app/trabajos/[slug]/page.tsx`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint del archivo sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (variables de entorno del mock por encima de `.env.local`). Con el mock vacío no se prerenderizan casos; la regla se comprobó contra los 16 titles en vivo (solo cambian los 2 de arriba).
-- Publicación: pendiente de verificar tras el push.
+- Publicación: commit `cd1ae80`; Vercel «quepia-web» success (11/12, ~14:10 ART); en producción `/servicios/produccion-audiovisual` y `/servicios/gestion-de-redes-sociales` HTTP 200 con H2, ancla, 2 FAQs (HTML y JSON-LD), enlace y title/description sin cambios; 0 menciones de IA.
 
 ## 2026-12-11 — Grokbot — bloque de videos infográficos y explicativos animados en /servicios/produccion-audiovisual + enlace desde redes
 
@@ -970,4 +970,4 @@
 - Criterio de contenido (indicación de la usuaria): solo formato y resultado para las marcas (qué son, para qué sirven, formatos 9:16 y 4:5, lectura sin sonido, combinación con reels grabados, cobertura). Sin mención de IA, herramientas ni proceso de producción. Sin precios, clientes, cifras ni promesas. Sin galería de videos por ahora.
 - Archivos: `lib/seo/services.ts`, `app/servicios/[slug]/page.tsx` (enlace inline en la sección de redes, mismo patrón de Fragment/condición por slug que las galerías).
 - Validación: eslint de los 2 archivos sin advertencias, `tsc --noEmit` correcto, `npm run build` correcto con mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado: H2 con id exacto, 2 FAQs en HTML y JSON-LD FAQPage, enlace con ancla correcta en redes; 0 menciones de IA/inteligencia artificial en ambas páginas. `npm run lint` global tiene 1 error previo ajeno (`services/mcp/src/http-app.ts`, no-namespace).
-- Publicación: pendiente de verificar tras el push.
+- Publicación: commit `cd1ae80`; Vercel «quepia-web» success (11/12, ~14:10 ART); en producción `/servicios/produccion-audiovisual` y `/servicios/gestion-de-redes-sociales` HTTP 200 con H2, ancla, 2 FAQs (HTML y JSON-LD), enlace y title/description sin cambios; 0 menciones de IA.
