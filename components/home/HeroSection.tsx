@@ -1,81 +1,252 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import HeroVideoBackground from './HeroVideoBackground';
+import { useEffect, useRef } from 'react';
+import { ArrowDown, ArrowUpRight } from 'lucide-react';
+import { createOrbit } from './orbit';
+import styles from './HeroSection.module.css';
+
+const clamp = (v: number) => Math.max(0, Math.min(1, v));
+const smooth = (v: number) => clamp(v) ** 2 * (3 - 2 * clamp(v));
 
 export default function HeroSection() {
-  const sectionRef = useRef<HTMLElement>(null);
-  const [isHeroInView, setIsHeroInView] = useState(true);
-
+  const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const section = sectionRef.current;
-    if (!section || typeof IntersectionObserver === 'undefined') return;
-
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        setIsHeroInView(entry.isIntersecting);
+    const track = root.current!;
+    const element = (name: string) =>
+      track.querySelector<HTMLElement>('.' + styles[name])!;
+    const stage = element('stage'),
+      copy = element('copy'),
+      art = element('art'),
+      depth = element('depth'),
+      button = element('explore');
+    const label = button.querySelector('span')!;
+    const canvas = art.querySelector('canvas')!,
+      clip = art.querySelector('video')!;
+    const ctx = canvas.getContext('2d');
+    if (
+      !ctx ||
+      !window.Path2D ||
+      !window.IntersectionObserver ||
+      !window.ResizeObserver
+    )
+      return;
+    const render = createOrbit(ctx);
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const device = navigator as Navigator & {
+      deviceMemory?: number;
+      connection?: { saveData?: boolean };
+    };
+    const staticMode = !!device.connection?.saveData;
+    const videoMode =
+      (device.deviceMemory ?? Infinity) <= 4 ||
+      navigator.hardwareConcurrency <= 4;
+    let disposed = false,
+      visible = false,
+      frame = 0,
+      last = 0,
+      time = 0,
+      x = 0,
+      y = 0,
+      tx = 0,
+      ty = 0;
+    let progress = 0,
+      previousRun = 0,
+      focusIntro = false,
+      stacked = false,
+      scale = 1;
+    const animate = (now: number) => {
+      if (now - last >= 33) {
+        time += Math.min(now - last, 50) / 1000;
+        last = now;
+        x += (tx - x) * 0.09;
+        y += (ty - y) * 0.09;
+        render(time, x, y);
+      }
+      frame = requestAnimationFrame(animate);
+    };
+    function sync() {
+      cancelAnimationFrame(frame);
+      const active =
+        visible && !document.hidden && !reduced.matches && !staticMode;
+      stage.classList.toggle(styles.sleep, !active);
+      if (!active) {
+        clip.pause();
+        if (reduced.matches) art.classList.remove(styles.playing);
+      } else if (videoMode) {
+        clip.muted = true;
+        if (!clip.hasAttribute('src')) clip.src = '/orbit/orbit.mp4';
+        clip.play().catch(() => {
+          if (!disposed && clip.paused) art.classList.remove(styles.playing);
+        });
+      } else frame = requestAnimationFrame(animate);
+    }
+    function layout() {
+      if (disposed) return;
+      const run = track.offsetHeight - stage.offsetHeight;
+      const distance = -track.getBoundingClientRect().top;
+      if (
+        run > 0 &&
+        previousRun > 0 &&
+        run !== previousRun &&
+        distance > 0 &&
+        distance <= previousRun + 1
+      ) {
+        window.scrollBy({
+          top: run * clamp(distance / previousRun) - distance,
+          behavior: 'instant',
+        });
+      }
+      previousRun = run;
+      progress = run > 0 ? clamp(-track.getBoundingClientRect().top / run) : 1;
+      const f = smooth(progress);
+      copy.inert = progress < 0.5;
+      if (focusIntro && progress > 0.93) {
+        focusIntro = false;
+        if (document.activeElement === button)
+          copy.focus({ preventScroll: true });
+      }
+      copy.style.opacity = String(smooth((progress - 0.34) / 0.56));
+      copy.style.transform = 'translateY(' + (1 - f) * 45 + 'px)';
+      art.style.left = 50 + (stacked ? 0 : 27) * f + '%';
+      art.style.transform =
+        'translate(-50%,-50%) scale(' + (1 + (scale - 1) * f) + ')';
+      depth.style.opacity = String(1 - f * (stacked ? 0.65 : 0.75));
+      depth.style.transform =
+        'scale(' + (1 + 0.18 * f) + ') translateY(' + -5 * f + '%)';
+      art.style.opacity = String(stacked ? 1 - 0.83 * f : 1);
+      const text = progress > 0.93 ? 'Seguí explorando' : 'Descubrí Quepia';
+      if (label.textContent !== text) label.textContent = text;
+    }
+    function resize() {
+      const width = track.clientWidth;
+      stacked =
+        width <= 640 &&
+        !(width >= 540 && matchMedia('(max-height:549px)').matches);
+      scale = stacked ? 1 : Math.min(1, (width * 0.44) / art.offsetWidth);
+      const line = copy.querySelector('h1 span')!;
+      copy.style.setProperty(
+        '--fit',
+        String(
+          Math.min(1.35, ((stacked ? 0.87 : 0.49) * width) / line.clientWidth),
+        ),
+      );
+      layout();
+    }
+    function explore() {
+      const behavior = reduced.matches ? 'instant' : 'smooth';
+      if (progress > 0.93)
+        document
+          .getElementById('trabajos-recientes')
+          ?.scrollIntoView({ behavior });
+      else {
+        focusIntro = true;
+        window.scrollBy({
+          top: track.getBoundingClientRect().bottom - stage.offsetHeight,
+          behavior,
+        });
+      }
+    }
+    function pointer(e: PointerEvent) {
+      if (e.pointerType === 'touch' || videoMode) return;
+      const box = stage.getBoundingClientRect();
+      tx = ((e.clientX - box.left) / box.width - 0.5) * 0.85;
+      ty = ((e.clientY - box.top) / box.height - 0.5) * 0.8;
+    }
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    stage.addEventListener('pointermove', pointer, options);
+    stage.addEventListener(
+      'pointerleave',
+      () => {
+        tx = ty = 0;
       },
-      { threshold: 0.2 },
+      options,
     );
-
-    observer.observe(section);
-
-    return () => observer.disconnect();
+    clip.addEventListener(
+      'playing',
+      () => art.classList.add(styles.playing),
+      options,
+    );
+    clip.addEventListener(
+      'error',
+      () => art.classList.remove(styles.playing),
+      options,
+    );
+    reduced.addEventListener(
+      'change',
+      () => {
+        sync();
+        resize();
+      },
+      options,
+    );
+    document.addEventListener('visibilitychange', sync, options);
+    window.addEventListener('scroll', layout, { ...options, passive: true });
+    window.addEventListener('pageshow', resize, options);
+    button.addEventListener('click', explore, options);
+    render(0, 0, 0);
+    track.classList.add(styles.ready);
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      sync();
+    }, { rootMargin: '-1px 0px' });
+    observer.observe(stage);
+    const sizes = new ResizeObserver(resize);
+    sizes.observe(stage);
+    sizes.observe(copy.querySelector('h1 span')!);
+    resize();
+    return () => {
+      disposed = true;
+      events.abort();
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      sizes.disconnect();
+      clip.pause();
+    };
   }, []);
-
   return (
-    <section
-      ref={sectionRef}
-      className="relative isolate flex min-h-[82svh] items-center overflow-hidden pb-20 pt-28 md:pb-24 md:pt-32"
-    >
-      <div className="absolute inset-0 -z-30">
-        <HeroVideoBackground active={isHeroInView} />
-      </div>
-
-      {/* Dark layers tuned so the background orb stays visible */}
-      <div className="absolute inset-0 -z-20 bg-[#0a0a0a]/52" />
-      <div className="absolute inset-0 -z-10 bg-[linear-gradient(112deg,rgba(10,10,10,0.92)_0%,rgba(10,10,10,0.76)_42%,rgba(10,10,10,0.58)_100%)]" />
-      <div className="absolute inset-x-0 bottom-0 -z-10 h-40 bg-gradient-to-t from-[#0a0a0a] via-[#0a0a0a]/80 to-transparent" />
-
-      <div className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
-        <div className="hero-ambient-glow hero-ambient-glow-purple" />
-        <div className="hero-ambient-glow hero-ambient-glow-cyan" />
-        <div className="hero-ambient-glow-center" />
-      </div>
-
-      <div className="mx-auto w-full max-w-[1400px] px-6 md:px-12 lg:px-20">
-        <div className="max-w-3xl">
-          <p className="mb-6 text-xs uppercase tracking-[0.24em] text-[rgb(var(--text-white-soft-rgb)/0.55)]">
-            Quepia Consultora Creativa
-          </p>
-
-          <h1 className="mb-6 font-display text-[clamp(2.5rem,7vw,5.9rem)] font-black uppercase leading-[0.95] tracking-[-0.04em] text-[color:var(--text-primary)]">
-            <span className="block">(RE)INVENTÁ</span>
-            <span className="block">TU MARCA.</span>
-          </h1>
-
-          <h2 className="mb-4 text-lg text-white/80">Branding, redes sociales y producción audiovisual para marcas de Córdoba.</h2>
-
-          <p className="mb-10 max-w-xl text-base leading-relaxed text-[#a1a1aa] md:text-lg">
-            Somos Quepia, una consultora creativa con sede en Villa Carlos Paz. Trabajamos con empresas de toda la provincia, combinando diseño, estrategia y producción de contenido.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-5">
-            <Link
-              href="/contacto"
-              className="inline-flex h-12 items-center justify-center rounded-full border border-[#2ae7e4]/35 bg-gradient-to-br from-[#2ae7e4] to-[#7cf2ef] px-7 text-sm font-semibold uppercase tracking-[0.08em] text-[#0a0a0a] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_0_0_1px_rgba(42,231,228,0.38),0_14px_42px_rgba(42,231,228,0.42)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2ae7e4] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0a0a0a]"
-            >
-              Iniciar un proyecto
-            </Link>
-
-            <Link href="/trabajos" className="text-sm text-white/80 underline underline-offset-4">Ver trabajos reales</Link>
-            <span className="text-sm text-[rgb(var(--text-white-soft-rgb)/0.55)]">
-              Villa Carlos Paz, Córdoba, Argentina
-            </span>
+    <div className={styles.track} ref={root}>
+      <div className={styles.stage}>
+        <div className={styles.depth} aria-hidden="true">
+          {['far', 'middle', 'near'].map((plane) => (
+            <div key={plane} className={styles.plane + ' ' + styles[plane]} />
+          ))}
+        </div>
+        <div className={styles.scene}>
+          <div className={styles.copy} tabIndex={-1}>
+            <h1>
+              <span>(RE)INVENTÁ</span>{' '}
+              <span>
+                TU MARCA<em>.</em>
+              </span>
+            </h1>
+            <p>
+              Branding, redes sociales y producción audiovisual para marcas de
+              Córdoba.
+            </p>
+            <div className={styles.actions}>
+              <Link href="/contacto">
+                Iniciar un proyecto <ArrowUpRight aria-hidden size={19} />
+              </Link>
+              <a href="#trabajos-recientes">
+                Ver trabajos <ArrowDown aria-hidden size={19} />
+              </a>
+            </div>
+          </div>
+          <div className={styles.art} aria-hidden="true">
+            <canvas width="880" height="880" />
+            <video muted playsInline loop preload="none" />
           </div>
         </div>
+        <div className={styles.bar}>
+          Villa Carlos Paz · Córdoba
+          <button type="button" className={styles.explore}>
+            <span>Descubrí Quepia</span>
+            <ArrowDown aria-hidden size={34} />
+          </button>
+        </div>
       </div>
-    </section>
+    </div>
   );
 }

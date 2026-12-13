@@ -117,6 +117,11 @@ body {
   overflow-x: hidden;
 }
 
+/* The home intro sticks to the viewport, not an overflow container on body. */
+body:has(#hero) {
+  overflow-x: clip;
+}
+
 body {
   font-family: var(--font-sans);
   font-weight: 400;

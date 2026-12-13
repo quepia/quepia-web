@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Menu, X, Settings } from 'lucide-react';
+import { Settings } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 
 const navLinks = [
@@ -51,6 +51,17 @@ const Header: React.FC = () => {
 
     useEffect(() => {
         setIsMobileMenuOpen(false);
+        const desktop = window.matchMedia('(min-width: 768px)');
+        const close = () => setIsMobileMenuOpen(false);
+        const onKey = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') close();
+        };
+        desktop.addEventListener('change', close);
+        document.addEventListener('keydown', onKey);
+        return () => {
+            desktop.removeEventListener('change', close);
+            document.removeEventListener('keydown', onKey);
+        };
     }, [pathname]);
 
     useEffect(() => {
@@ -162,6 +173,7 @@ const Header: React.FC = () => {
                     <button
                         className="md:hidden relative z-[9999] flex items-center gap-2 text-[rgb(var(--text-white-soft-rgb)/0.8)] hover:text-[color:var(--text-primary)] transition-colors"
                         onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+                        aria-expanded={isMobileMenuOpen}
                         aria-label={isMobileMenuOpen ? 'Cerrar menú' : 'Abrir menú'}
                     >
                         <span className="text-nav">
@@ -179,7 +191,7 @@ const Header: React.FC = () => {
                     <div
                         className="md:hidden fixed inset-0 z-[9998] bg-[#0a0a0a]"
                     >
-                        <nav className="h-full flex flex-col items-start justify-center px-8 gap-6">
+                        <nav className="h-full overflow-y-auto flex flex-col items-start px-6 pt-24 pb-8 gap-5">
                             {navLinks.map((link, index) => (
                                 <motion.div
                                     key={link.name}
@@ -190,7 +202,7 @@ const Header: React.FC = () => {
                                 >
                                     <Link
                                         href={link.path}
-                                        className={`font-display text-4xl font-light tracking-tight transition-colors ${pathname === link.path
+                                        className={`font-display text-[clamp(1.4rem,7vw,2.25rem)] font-light tracking-tight transition-colors ${pathname === link.path
                                             ? 'text-[color:var(--text-primary)]'
                                             : 'text-[rgb(var(--text-white-soft-rgb)/0.4)] hover:text-[color:var(--text-primary)]'
                                             }`}
@@ -210,7 +222,7 @@ const Header: React.FC = () => {
                                     >
                                         <Link
                                             href="/sistema"
-                                            className="font-display text-4xl font-light tracking-tight text-quepia-cyan/70 hover:text-quepia-cyan transition-colors flex items-center gap-3"
+                                            className="font-display text-[clamp(1.4rem,7vw,2.25rem)] font-light tracking-tight text-quepia-cyan/70 hover:text-quepia-cyan transition-colors flex items-center gap-3"
                                         >
                                             <Settings size={28} strokeWidth={1.5} />
                                             Sistema
@@ -222,7 +234,7 @@ const Header: React.FC = () => {
 
                             {/* Contact info at bottom */}
                             <motion.div
-                                className="absolute bottom-12 left-8 right-8"
+                                className="mt-auto pt-6"
                                 initial={{ opacity: 0 }}
                                 animate={{ opacity: 1 }}
                                 exit={{ opacity: 0 }}

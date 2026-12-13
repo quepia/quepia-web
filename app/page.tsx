@@ -57,7 +57,7 @@ export default async function Home() {
   ]);
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-[#0a0a0a] text-[color:var(--text-primary)]">
+    <main className="relative min-h-screen overflow-clip bg-[#0a0a0a] text-[color:var(--text-primary)]">
       <BrandDepthBackground variant="subtle" />
       <div className="pointer-events-none absolute inset-0 z-0 bg-[linear-gradient(180deg,#0a0a0a_0%,#101010_42%,#0d0d0d_100%)]" />
 
@@ -65,6 +65,8 @@ export default async function Home() {
         <section id="hero">
           <HeroSection />
         </section>
+
+        <RecentWorkSection />
 
         <section
           id="social-proof"
@@ -82,8 +84,6 @@ export default async function Home() {
             <HomeCarousel proyectos={proyectos.map(correctProjectCopy)} />
           )}
         </section>
-
-        <RecentWorkSection />
 
         <section
           id="expertise"

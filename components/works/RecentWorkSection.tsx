@@ -42,17 +42,14 @@ export default function RecentWorkSection() {
     <section id="trabajos-recientes" aria-labelledby="recent-work-title" className="relative py-20 text-white md:py-28">
       <div className="mx-auto w-full max-w-[1400px] px-6 md:px-12 lg:px-20">
         <div className="mb-10 flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
-          <div>
-            <p className="mb-4 text-xs uppercase tracking-[0.24em] text-[#2ae7e4]">Últimos trabajos</p>
-            <h2 id="recent-work-title" className="max-w-3xl font-display text-[clamp(2rem,4vw,3.5rem)] font-medium leading-[1.1] tracking-tight">
-              Marcas y experiencias en movimiento.
-            </h2>
-          </div>
-          <Link href="/contacto" className="inline-flex min-h-12 shrink-0 items-center gap-2 rounded-full border border-white/20 px-5 py-3 text-sm transition-colors hover:border-[#2ae7e4] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2ae7e4]">
-            Contanos tu próximo proyecto <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+          <h2 id="recent-work-title" className="font-display text-[clamp(1.6rem,3.25vw,3.5rem)] font-bold leading-tight tracking-tight">
+            Trabajos recientes<span className="text-[#2ae7e4]">.</span>
+          </h2>
+          <Link href="/trabajos" className="inline-flex min-h-11 shrink-0 items-center gap-2 text-sm hover:text-[#2ae7e4]">
+            Ver todos <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </div>
-        <div className="grid items-start gap-6 md:grid-cols-2 xl:grid-cols-4">
+        <div className="grid items-start gap-6 md:grid-cols-2 xl:grid-cols-4 [&>article]:min-w-0 [&>article]:break-words">
           {recentWorks.map((work) => (
             <article id={`trabajo-${work.id}`} key={work.id} className="scroll-mt-28 overflow-hidden rounded-3xl border border-white/10 bg-[#101010]">
               <div className={`flex items-center bg-black ${work.shape}`}>

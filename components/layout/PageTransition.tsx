@@ -19,7 +19,7 @@ export default function PageTransition({ children }: PageTransitionProps) {
   const isServicesRoute = pathname?.startsWith('/servicios');
   const isAboutRoute = pathname?.startsWith('/sobre-nosotros');
   const isContactRoute = pathname?.startsWith('/contacto');
-  const skipAnimation = isAdminRoute || isAuthRoute || isSistemaRoute || isServicesRoute || isAboutRoute || isContactRoute;
+  const skipAnimation = pathname === '/' || isAdminRoute || isAuthRoute || isSistemaRoute || isServicesRoute || isAboutRoute || isContactRoute;
 
   if (skipAnimation || prefersReducedMotion) {
     return <>{children}</>;
