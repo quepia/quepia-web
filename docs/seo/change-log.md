@@ -960,7 +960,13 @@
 - Cambio: el límite de 60 se mide sobre el title completo (`caseTitle.length + ' | Quepia'.length > 60`). Titles nuevos: «Aristos - Logo y Carpetas Institucionales | Quepia» (50) y «Hotel Bahía Norte - Social Media | Quepia» (41). El caso más largo que conserva «Caso de …» queda en 59 (Mike Donas).
 - Archivos: `app/trabajos/[slug]/page.tsx`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint del archivo sin advertencias, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (variables de entorno del mock por encima de `.env.local`). Con el mock vacío no se prerenderizan casos; la regla se comprobó contra los 16 titles en vivo (solo cambian los 2 de arriba).
-- Publicación: commit `cd1ae80`; Vercel «quepia-web» success (11/12, ~14:10 ART); en producción `/servicios/produccion-audiovisual` y `/servicios/gestion-de-redes-sociales` HTTP 200 con H2, ancla, 2 FAQs (HTML y JSON-LD), enlace y title/description sin cambios; 0 menciones de IA.
+- Publicación: verificada (ver abajo). Corrección del 15/12: esta línea decía por error la verificación de `cd1ae80` (bloque de videos infográficos, entrada siguiente).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `ef6626d`. Vercel: «Vercel – quepia-web» success (11/12, 10:28 ART) y «Vercel – quepia-mcp» success (11/12, 10:29 ART).
+- 15/12, ~10:40 ART (cache-buster y User-Agent de navegador): Aristos HTTP 200 con title «Aristos - Logo y Carpetas Institucionales | Quepia» (50) y Hotel Bahía Norte HTTP 200 con «Hotel Bahía Norte - Social Media | Quepia» (41). Auditoría de las 36 URLs del sitemap: todas 200, un solo H1, canonical propio y og:image; ningún title por encima de 65 salvo `/villa-carlos-paz` (74, texto aprobado el 20/10).
+- Resultado: publicado y vigente; sin revert.
 
 ## 2026-12-11 — Grokbot — bloque de videos infográficos y explicativos animados en /servicios/produccion-audiovisual + enlace desde redes
 
@@ -971,3 +977,13 @@
 - Archivos: `lib/seo/services.ts`, `app/servicios/[slug]/page.tsx` (enlace inline en la sección de redes, mismo patrón de Fragment/condición por slug que las galerías).
 - Validación: eslint de los 2 archivos sin advertencias, `tsc --noEmit` correcto, `npm run build` correcto con mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado: H2 con id exacto, 2 FAQs en HTML y JSON-LD FAQPage, enlace con ancla correcta en redes; 0 menciones de IA/inteligencia artificial en ambas páginas. `npm run lint` global tiene 1 error previo ajeno (`services/mcp/src/http-app.ts`, no-namespace).
 - Publicación: commit `cd1ae80`; Vercel «quepia-web» success (11/12, ~14:10 ART); en producción `/servicios/produccion-audiovisual` y `/servicios/gestion-de-redes-sociales` HTTP 200 con H2, ancla, 2 FAQs (HTML y JSON-LD), enlace y title/description sin cambios; 0 menciones de IA.
+
+## 2026-12-15 — Grokbot — llms.txt: videos infográficos y explicativos animados en producción audiovisual
+
+- Autor: Grokbot. Fecha: 2026-12-15 (hora de Córdoba, ART).
+- Alcance: una sola línea de `public/llms.txt` (la de Producción audiovisual en «Servicios»). Resto del archivo, páginas, metadata y URLs sin cambios.
+- Evidencia / motivo: el 11/12 se publicó en `/servicios/produccion-audiovisual` la sección «Videos infográficos y explicativos animados para redes» (`cd1ae80`), pero en vivo (15/12, 10:30 ART) `/llms.txt` no mencionaba «infográficos» ni «animados»: la línea seguía en «video y reels para marcas». Los buscadores y asistentes con IA que leen llms.txt no veían esa oferta. Últimos cambios en el archivo: Codex (`c4d1db0`, 20/10), no se toca su contenido.
+- Cambio: la línea suma un enlace con ancla a la sección (`#detalle-videos-infograficos-y-explicativos-animados-para-redes`) y un resumen fiel a la copy publicada: motion graphics y reels animados en 9:16 y 4:5, legibles sin sonido, también a distancia para marcas de toda Argentina. Sin mención de IA, herramientas, precios, clientes ni cifras.
+- Archivos: `public/llms.txt`.
+- Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). Archivo de texto: eslint no aplica. Enlace y ancla comprobados contra el HTML en vivo.
+- Publicación: pendiente de verificación (próximo commit de Grokbot).

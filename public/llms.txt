@@ -5,7 +5,7 @@
 ## Servicios (en orden de prioridad)
 
 - [Gestión de redes sociales](https://quepia.com/servicios/gestion-de-redes-sociales): planificación y calendario de contenidos, estrategia de contenido orgánico, diseño de publicaciones e historias, redacción de textos y reels. La respuesta a comentarios y mensajes no está incluida por defecto; puede sumarse como opción con automatizaciones.
-- [Producción audiovisual](https://quepia.com/servicios/produccion-audiovisual): video y reels para marcas.
+- [Producción audiovisual](https://quepia.com/servicios/produccion-audiovisual): video y reels para marcas, incluidos [videos infográficos y explicativos animados para redes](https://quepia.com/servicios/produccion-audiovisual#detalle-videos-infograficos-y-explicativos-animados-para-redes) (motion graphics y reels animados en formato 9:16 y 4:5, legibles sin sonido), también a distancia para marcas de toda Argentina.
 - [Filmación con dron](https://quepia.com/servicios/filmacion-con-dron-cordoba): tomas aéreas evaluadas según cada locación.
 - [Fotografía de producto e inmobiliaria](https://quepia.com/servicios/fotografia-de-producto)
 - [Diseño gráfico](https://quepia.com/servicios/diseno-grafico)
