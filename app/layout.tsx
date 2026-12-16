@@ -1,6 +1,7 @@
 import { CONTACT_PHONE } from '@/lib/contact';
 import JsonLd from "@/components/seo/JsonLd";
 import type { Metadata } from 'next';
+import { Work_Sans } from 'next/font/google';
 import { Suspense } from 'react';
 import './globals.css';
 import MarketingAnalytics from '@/components/analytics/MarketingAnalytics';
@@ -8,6 +9,13 @@ import ClientLayout from '@/components/layout/ClientLayout';
 import { getSiteConfigServer } from '@/lib/fetchConfigServer';
 import { OFFICIAL_INSTAGRAM_URL } from '@/lib/instagram';
 import { services } from '@/lib/seo/services';
+
+// Work Sans autohospedada con next/font (SEO-12): sin hoja externa de Google Fonts que bloquee el render.
+const workSans = Work_Sans({
+  subsets: ['latin'],
+  display: 'swap',
+  variable: '--font-work-sans',
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://quepia.com'),
@@ -159,14 +167,8 @@ export default async function RootLayout({
   };
 
   return (
-    <html lang="es-AR">
+    <html lang="es-AR" className={workSans.variable}>
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@300;400;500;600;700&display=swap"
-        />
         <link rel="stylesheet" href="https://use.typekit.net/egc1iei.css" />
         <JsonLd data={jsonLd} />
       </head>

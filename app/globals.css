@@ -8,7 +8,7 @@
    ═══════════════════════════════════════════════════════════ */
 
 :root {
-  --font-sans: "Work Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-sans: var(--font-work-sans, "Work Sans"), "Helvetica Neue", Arial, sans-serif;
   --font-display: "eurostile-extended", "Helvetica Neue", Arial, sans-serif;
   --font-editorial: "eurostile-extended", "Helvetica Neue", Arial, sans-serif;
 

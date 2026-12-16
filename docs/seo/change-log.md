@@ -986,4 +986,20 @@
 - Cambio: la línea suma un enlace con ancla a la sección (`#detalle-videos-infograficos-y-explicativos-animados-para-redes`) y un resumen fiel a la copy publicada: motion graphics y reels animados en 9:16 y 4:5, legibles sin sonido, también a distancia para marcas de toda Argentina. Sin mención de IA, herramientas, precios, clientes ni cifras.
 - Archivos: `public/llms.txt`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). Archivo de texto: eslint no aplica. Enlace y ancla comprobados contra el HTML en vivo.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `31759c5`. Vercel: «Vercel – quepia-web» success (15/12, 10:28 ART) y «Vercel – quepia-mcp» success (15/12, 10:25 ART).
+- 16/12, ~10:30 ART: `/llms.txt` HTTP 200 con la línea de Producción audiovisual que enlaza `#detalle-videos-infograficos-y-explicativos-animados-para-redes`.
+- Resultado: publicado y vigente; sin revert.
+
+## 2026-12-16 — Grokbot — Work Sans autohospedada con next/font (SEO-12, parte Google Fonts)
+
+- Autor: Grokbot. Fecha: 2026-12-16 (hora de Córdoba, ART).
+- Alcance: carga de la tipografía Work Sans en todo el sitio (layout raíz). Typekit (eurostile-extended) sigue igual: su licencia de Adobe no permite autohospedarla y se deja para otra decisión. Textos, metadata, URLs, CSP y config de Vercel sin cambios.
+- Evidencia / motivo: en vivo (16/12, 10:30 ART) el `<head>` de todas las páginas cargaba `https://fonts.googleapis.com/css2?family=Work+Sans…` como hoja de estilos externa (bloquea el render, con preconnect a dos dominios más). La auditoría del 6/10 estimó 1,7 a 2,0 s de ahorro en mobile por las fuentes que bloquean el render. eslint marcaba además la advertencia `no-page-custom-font` en `app/layout.tsx`.
+- Cambio: `next/font/google` con `Work_Sans` (subset latin, `display: swap`, fuente variable que cubre los pesos 300 a 700 que se pedían) expuesta como `--font-work-sans` en `<html>`; `--font-sans` de `globals.css` la usa primero, con "Work Sans" como respaldo. Next sirve el woff2 desde `/_next/static/media/` con `preload` y una fuente de respaldo con métricas ajustadas (menos salto de layout). Se quitaron los dos preconnect y el `<link>` a Google Fonts.
+- Archivos: `app/layout.tsx`, `app/globals.css`.
+- Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de `app/layout.tsx` sin advertencias (desaparece la de fuentes), `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado: `<html lang="es-AR" class="__variable_…">`, `preload` del woff2 propio y 0 referencias a fonts.googleapis.com; CSS con `--font-work-sans:"Work Sans","Work Sans Fallback"`.
 - Publicación: pendiente de verificación (próximo commit de Grokbot).
