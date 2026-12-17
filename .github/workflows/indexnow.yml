@@ -1,0 +1,77 @@
+name: IndexNow (aviso del sitemap)
+
+# Después de cada deploy de producción del proyecto web en Vercel, avisa a
+# IndexNow (Bing, Yandex, Seznam, Naver y otros) las URLs del sitemap.
+# La clave es pública por diseño: se sirve en https://quepia.com/1b4911e43a8c9af2547636eeadaab137.txt
+# (public/1b4911e43a8c9af2547636eeadaab137.txt). No usa secretos y corre aparte del deploy.
+# Vercel crea un deployment por proyecto con environment
+# "Production – quepia-web" y "Production – quepia-mcp": solo corre con el web.
+
+on:
+  deployment_status:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: indexnow
+  cancel-in-progress: false
+
+env:
+  INDEXNOW_HOST: quepia.com
+  INDEXNOW_KEY: 1b4911e43a8c9af2547636eeadaab137
+  SITEMAP_URL: https://quepia.com/sitemap.xml
+
+jobs:
+  notify:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' &&
+      startsWith(github.event.deployment.environment, 'Production') &&
+      endsWith(github.event.deployment.environment, 'quepia-web'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Comprobar el archivo de clave en producción
+        run: |
+          key_url="https://${INDEXNOW_HOST}/${INDEXNOW_KEY}.txt"
+          for i in 1 2 3 4 5 6; do
+            body=$(curl -sS --max-time 20 "$key_url" || true)
+            if [ "$body" = "$INDEXNOW_KEY" ]; then
+              echo "Clave publicada en $key_url"
+              exit 0
+            fi
+            echo "Intento $i: la clave todavía no responde; reintento en 20 s."
+            sleep 20
+          done
+          echo "::error::$key_url no devuelve la clave."
+          exit 1
+
+      - name: Enviar las URLs del sitemap a IndexNow
+        run: |
+          curl -sSf --max-time 30 "$SITEMAP_URL" -o sitemap.xml
+          grep -o '<loc>[^<]*</loc>' sitemap.xml \
+            | sed -e 's#<loc>##' -e 's#</loc>##' \
+            | grep -E '^https://quepia\.com(/|$)' \
+            | sort -u > urls.txt
+          count=$(wc -l < urls.txt)
+          echo "URLs del sitemap: $count"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::El sitemap no tiene URLs de ${INDEXNOW_HOST}."
+            exit 1
+          fi
+          jq -R . urls.txt | jq -s \
+            --arg host "$INDEXNOW_HOST" \
+            --arg key "$INDEXNOW_KEY" \
+            --arg keyLocation "https://${INDEXNOW_HOST}/${INDEXNOW_KEY}.txt" \
+            '{host: $host, key: $key, keyLocation: $keyLocation, urlList: .}' > payload.json
+          status=$(curl -sS -o response.txt -w "%{http_code}" --max-time 30 \
+            -X POST -H "Content-Type: application/json; charset=utf-8" \
+            --data @payload.json https://api.indexnow.org/indexnow)
+          echo "IndexNow HTTP $status"
+          head -c 2000 response.txt; echo
+          case "$status" in
+            200|202) ;;
+            *) echo "::error::IndexNow respondió HTTP $status"; exit 1 ;;
+          esac

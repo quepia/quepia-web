@@ -1002,4 +1002,20 @@
 - Cambio: `next/font/google` con `Work_Sans` (subset latin, `display: swap`, fuente variable que cubre los pesos 300 a 700 que se pedían) expuesta como `--font-work-sans` en `<html>`; `--font-sans` de `globals.css` la usa primero, con "Work Sans" como respaldo. Next sirve el woff2 desde `/_next/static/media/` con `preload` y una fuente de respaldo con métricas ajustadas (menos salto de layout). Se quitaron los dos preconnect y el `<link>` a Google Fonts.
 - Archivos: `app/layout.tsx`, `app/globals.css`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, eslint de `app/layout.tsx` sin advertencias (desaparece la de fuentes), `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado: `<html lang="es-AR" class="__variable_…">`, `preload` del woff2 propio y 0 referencias a fonts.googleapis.com; CSS con `--font-work-sans:"Work Sans","Work Sans Fallback"`.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `8b22c9d`. Vercel: «Vercel – quepia-web» success (16/12, 10:28 ART) y «Vercel – quepia-mcp» success (16/12, 10:25 ART).
+- 17/12, ~10:30 ART: `https://quepia.com/` HTTP 200 con `<link rel="preload" href="/_next/static/media/c9e6921c7fc300d8-s.p.woff2" as="font" type="font/woff2">` y 0 referencias a fonts.googleapis.com.
+- Resultado: publicado y vigente; sin revert.
+
+## 2026-12-17 — Grokbot — IndexNow: archivo de clave y aviso del sitemap tras cada deploy de producción (IA-10b)
+
+- Autor: Grokbot. Fecha: 2026-12-17 (hora de Córdoba, ART).
+- Alcance: un archivo de texto nuevo en `public/` y un workflow nuevo de GitHub Actions que corre aparte del deploy. Páginas, metadata, sitemap, robots, middleware, CSP, variables de entorno y config de Vercel sin cambios; `mcp-ci.yml` y `social-worker.yml` sin tocar.
+- Evidencia / motivo: el repo no tenía nada de IndexNow ni de Bing Webmaster Tools (backlog IA-10). Bing alimenta Copilot y otras búsquedas con IA, y con IndexNow (Bing, Yandex, Seznam, Naver, etc.) los cambios se avisan al publicar en vez de esperar al rastreo. En la API de deployments de GitHub, Vercel crea dos por commit: environment «Production – quepia-web» y «Production – quepia-mcp» (comprobado con los de `8b22c9d`, `31759c5`, `f5f2c17` y `0c3ccad`).
+- Cambio: clave hex de 32 caracteres (pública por diseño en IndexNow) servida como `/1b4911e43a8c9af2547636eeadaab137.txt` (no pasa por el middleware). `.github/workflows/indexnow.yml` se dispara con `deployment_status` solo si el estado es `success` y el environment empieza con «Production» y termina en «quepia-web» (así no corre con el deploy de quepia-mcp ni con previews), y también a mano (`workflow_dispatch`). Comprueba que la clave responda en producción, lee `https://quepia.com/sitemap.xml`, toma las `<loc>` de quepia.com y hace un POST JSON a `https://api.indexnow.org/indexnow` con `host`, `key`, `keyLocation` y `urlList`. Sin secretos, `permissions: contents: read`; si IndexNow no responde 200/202 el job queda en rojo, pero el deploy no depende de él.
+- Archivos: `public/1b4911e43a8c9af2547636eeadaab137.txt`, `.github/workflows/indexnow.yml`.
+- Validación: Node 22.24.0, `pnpm install --frozen-lockfile`, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). YAML validado con PyYAML y actionlint 1.7.7 sin avisos. Extracción del sitemap probada contra el sitemap en vivo: 36 URLs de quepia.com.
 - Publicación: pendiente de verificación (próximo commit de Grokbot).
