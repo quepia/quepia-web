@@ -3,6 +3,7 @@ import { ASSET_BUCKET, isStoragePath } from "@/lib/sistema/assets-storage"
 import { extractGoogleDriveFileId, fetchDriveFile } from "@/lib/sistema/google-drive-backup"
 
 type Job = {
+  project_id: string; project_name: string; account_id: string
   notice_id: string; position: number; total: number; lease: string; attempts: number; title?: string
   version?: { storage_path?: string; file_url: string; file_type: string; file_size: number
     original_filename?: string; drive_file_id?: string }
@@ -13,11 +14,13 @@ const maxBytes = 50_000_000
 export async function prepareDocument(admin: Admin, job: Job, chat: string) {
   const v = job.version
   if (!v || !/^\d+$/.test(chat)) throw Error("Adjunto o chat privado inválido")
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(job.project_id) ||
+      !job.project_name?.trim() || !job.account_id) throw Error("Proyecto o cuenta sin identificar")
   const path = v.storage_path || (isStoragePath(v.file_url) ? v.file_url : null)
   const drive = v.drive_file_id || extractGoogleDriveFileId(v.file_url || "")
-  if (path && (!path.startsWith("b7b89fb5-82e9-4dc8-9965-39254251c0fc/") || path.includes(".."))) throw Error("Ruta inválida")
+  if (path && (!path.startsWith(job.project_id + "/") || path.includes("..") || /%2e|%2f|%5c|\\/i.test(path))) throw Error("Ruta inválida")
   if (!path && !drive) throw Error("Sin origen")
-  const label = ["Camping La Ribera", job.title?.slice(0, 300), job.position + "/" + job.total].filter(Boolean).join(" · ")
+  const label = [job.project_name.trim().slice(0, 150), job.title?.slice(0, 300), job.position + "/" + job.total].filter(Boolean).join(" · ")
   const body = new FormData()
   body.set("chat_id", chat)
   const storage = admin.storage.from(ASSET_BUCKET)
