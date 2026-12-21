@@ -1,3 +1,4 @@
+import { dispatchTelegramFiles } from "./telegram-files"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { sendTelegramTextNotice } from "@/lib/sistema/telegram-service"
 import { syncPendingPublications } from "./sync-publications"
@@ -21,7 +22,7 @@ export function publicationTelegramMessage(notice: Pick<Notice, "platform" | "pa
   }
 }
 
-export async function dispatchPublicationTelegramNotices() {
+export async function dispatchPublicationTelegramNotices(deadline = Date.now() + 45000) {
   if (!process.env.TELEGRAM_BOT_TOKEN || !process.env.TELEGRAM_CHAT_ID) throw new Error("Telegram no configurado")
   const admin = createAdminClient()
   const { data, error } = await admin.rpc("claim_publication_telegram_notices", { p_limit: 3 })
@@ -40,11 +41,14 @@ export async function dispatchPublicationTelegramNotices() {
     if (updateError) throw updateError
     counts[sent ? "sent" : "failed"]++
   }))
+  try { await dispatchTelegramFiles(admin, deadline) }
+  catch { console.error("[Telegram] No se pudo procesar la cola de adjuntos") }
   return counts
 }
 
 export async function processPublicationTelegramNotifications() {
+  const deadline = Date.now() + 50000
   const sync = await syncPendingPublications()
-  const delivery = await dispatchPublicationTelegramNotices()
+  const delivery = await dispatchPublicationTelegramNotices(deadline)
   return { checked: sync.checked, unverified: sync.failed, ...delivery }
 }
