@@ -54,7 +54,7 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
   const labels = getProjectCategoryLabels(project);
   const study = caseStudy(project);
   const relatedIndustries = industries.filter(industry => industry.names.some(name => normalizedName(project.titulo).includes(normalizedName(name))));
-  return <PublicShell title={project.titulo} path={`/trabajos/${slug}`}>
+  return <PublicShell title={project.titulo} path={`/trabajos/${slug}`} parents={[{ name: 'Trabajos', path: '/trabajos' }]}>
     <JsonLd data={{ '@context': 'https://schema.org', '@type': 'CreativeWork', name: project.titulo, description: project.descripcion || undefined, url: `https://quepia.com/trabajos/${slug}`, creator: { '@id': 'https://quepia.com/#organization' }, image: getProjectGalleryImages(project), dateModified: project.updated_at || project.fecha_actualizacion || undefined }} />
     <ContentSection title="El proyecto"><p className="whitespace-pre-line">{project.descripcion || 'Explorá los servicios realizados y las imágenes del proyecto.'}</p></ContentSection>
     {study?.map(section => <ContentSection key={section.title} title={section.title}><p>{section.text}</p></ContentSection>)}

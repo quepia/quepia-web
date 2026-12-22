@@ -52,7 +52,7 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
   const featuredProjects = projects.slice(0, 3);
   const serviceUrl = `https://quepia.com/servicios/${slug}`;
   const sections = service.sections.map(section => ({ ...section, id: `detalle-${section.title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}` }));
-  return <PublicShell title={service.title} intro={service.description} path={`/servicios/${slug}`}>
+  return <PublicShell title={service.title} intro={service.description} path={`/servicios/${slug}`} parents={[{ name: 'Servicios', path: '/servicios' }]}>
     <JsonLd data={{ '@context': 'https://schema.org', '@type': 'Service', '@id': `${serviceUrl}#service`, name: service.name, description: service.description, url: serviceUrl, provider: { '@id': 'https://quepia.com/#organization' }, areaServed: { '@type': 'AdministrativeArea', name: 'Provincia de Córdoba, Argentina' }, ...(slug === 'gestion-de-redes-sociales' && featuredProjects.length > 0 ? { subjectOf: featuredProjects.map(project => ({ '@type': 'WebPage', name: project.titulo, url: `https://quepia.com/trabajos/${projectSlug(project)}` })) } : {}) }} />
     <ContactCta service={service.name} />
     <Link href="#consulta" className="inline-flex min-h-11 items-center text-[#2ae7e4] underline underline-offset-4">Ir al formulario de este servicio →</Link>

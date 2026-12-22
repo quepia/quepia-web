@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import JsonLd, { breadcrumbs } from './JsonLd';
@@ -7,10 +8,10 @@ import { getProjectCoverImage } from '@/lib/project-images';
 import { getProjectCategoryLabels } from '@/lib/project-categories';
 import { whatsappUrl } from '@/lib/contact';
 export { whatsappUrl } from '@/lib/contact';
-export function PublicShell({ title, intro, path, children }: { title: string; intro?: string; path: string; children: React.ReactNode }) {
+export function PublicShell({ title, intro, path, parents = [], children }: { title: string; intro?: string; path: string; parents?: { name: string; path: string }[]; children: React.ReactNode }) {
   return <section className="mx-auto max-w-[1200px] px-6 pb-28 pt-28 text-white md:px-12">
-    <JsonLd data={breadcrumbs([{ name: title, path }])} />
-    <nav aria-label="Ruta de navegación" className="mb-8 text-sm text-white/60"><Link href="/">Inicio</Link> / <span>{title}</span></nav>
+    <JsonLd data={breadcrumbs([...parents, { name: title, path }])} />
+    <nav aria-label="Ruta de navegación" className="mb-8 text-sm text-white/60"><Link href="/">Inicio</Link>{parents.map(parent => <Fragment key={parent.path}> / <Link href={parent.path}>{parent.name}</Link></Fragment>)} / <span>{title}</span></nav>
     <h1 className="font-display text-[clamp(2rem,5vw,3.7rem)] leading-tight">{title}</h1>
     {intro && <p className="mt-6 max-w-3xl text-lg leading-relaxed text-[#a1a1aa]">{intro}</p>}
     <div className="mt-12 space-y-12">{children}</div>

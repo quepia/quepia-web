@@ -1019,3 +1019,21 @@
 - Archivos: `public/1b4911e43a8c9af2547636eeadaab137.txt`, `.github/workflows/indexnow.yml`.
 - Validación: Node 22.24.0, `pnpm install --frozen-lockfile`, `tsc --noEmit` y `pnpm build` correctos con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). YAML validado con PyYAML y actionlint 1.7.7 sin avisos. Extracción del sitemap probada contra el sitemap en vivo: 36 URLs de quepia.com.
 - Publicación: pendiente de verificación (próximo commit de Grokbot).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `fd9d8ca`. Vercel: «Vercel – quepia-web» success (17/12, 10:28 ART) y «Vercel – quepia-mcp» success (17/12, 10:26 ART).
+- Workflow IndexNow: run 50063558827 (deploy de quepia-mcp) skipped como se esperaba; run 50064046139 (deploy de quepia-web, disparo automático 17/12, 10:28 ART) success, con IndexNow HTTP 202 y 36 URLs.
+- 21/12: tras los deploys de producción de `4754448`, `fabfc4f` y `bbea3ad`, el workflow volvió a correr solo con «Production … quepia-web» (runs 50766775425, 50775082984 y 50775597162 success; los de quepia-mcp skipped). Run 50775597162 (21/12, 07:00 ART): «Clave publicada», 36 URLs del sitemap, «IndexNow HTTP 200».
+- 22/12, ~10:30 ART: `https://quepia.com/1b4911e43a8c9af2547636eeadaab137.txt` HTTP 200 `text/plain` con la clave.
+- Resultado: publicado y vigente; sin revert.
+
+## 2026-12-22 — Grokbot — Migas de pan con el nivel intermedio en servicios y casos
+
+- Autor: Grokbot. Fecha: 2026-12-22 (hora de Córdoba, ART). El cambio quedó preparado sin commitear en el working tree el 18/12 (archivos con fecha 18/12, 10:30 ART) y se retoma, revisa y publica hoy.
+- Alcance: ruta de navegación visible y `BreadcrumbList` (JSON-LD) de las 7 páginas `/servicios/<slug>` y de las páginas `/trabajos/<slug>`. Rubros, zonas, `/gracias` y el resto de las páginas siguen con «Inicio / página», porque `/rubros` responde 404 y las zonas son de primer nivel. Textos, titles, descriptions, URLs, sitemap y estilos sin cambios.
+- Evidencia / motivo: en vivo (22/12, ~10:25 ART) `/servicios/gestion-de-redes-sociales` mostraba «Inicio / Gestión de redes sociales en Carlos Paz y Córdoba» y su `BreadcrumbList` tenía solo 2 niveles, aunque `/servicios` y `/trabajos` existen, responden 200 y están en el sitemap. Google usa las migas para mostrar la jerarquía en el snippet y para entender la estructura del sitio; el enlace intermedio además suma enlaces internos hacia `/servicios` y `/trabajos`.
+- Cambio: `PublicShell` acepta `parents` opcional (por defecto `[]`, así las demás páginas no cambian) y lo inserta entre «Inicio» y la página actual, tanto en el `<nav aria-label="Ruta de navegación">` como en el `BreadcrumbList`. `/servicios/[slug]` pasa `[{ name: 'Servicios', path: '/servicios' }]` y `/trabajos/[slug]` pasa `[{ name: 'Trabajos', path: '/trabajos' }]`.
+- Archivos: `components/seo/PublicContent.tsx`, `app/servicios/[slug]/page.tsx`, `app/trabajos/[slug]/page.tsx`.
+- Validación: Node 22.24.0, `pnpm install --frozen-lockfile`, `tsc --noEmit` y eslint de los 3 archivos sin errores, `pnpm build` correcto con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado: `/servicios/gestion-de-redes-sociales` con «Inicio / Servicios / Gestión de redes sociales en Carlos Paz y Córdoba» y `BreadcrumbList` de 3 posiciones (Inicio, Servicios → `/servicios`, la página); `/rubros/gastronomia` y `/gracias` sin cambios. Las páginas de casos no se prerenderizan con el mock vacío: se verifican en producción.
+- Publicación: pendiente de verificación (próximo commit de Grokbot).
