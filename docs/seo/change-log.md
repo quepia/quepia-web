@@ -1036,4 +1036,21 @@
 - Cambio: `PublicShell` acepta `parents` opcional (por defecto `[]`, así las demás páginas no cambian) y lo inserta entre «Inicio» y la página actual, tanto en el `<nav aria-label="Ruta de navegación">` como en el `BreadcrumbList`. `/servicios/[slug]` pasa `[{ name: 'Servicios', path: '/servicios' }]` y `/trabajos/[slug]` pasa `[{ name: 'Trabajos', path: '/trabajos' }]`.
 - Archivos: `components/seo/PublicContent.tsx`, `app/servicios/[slug]/page.tsx`, `app/trabajos/[slug]/page.tsx`.
 - Validación: Node 22.24.0, `pnpm install --frozen-lockfile`, `tsc --noEmit` y eslint de los 3 archivos sin errores, `pnpm build` correcto con NODE_USE_ENV_PROXY=1 contra un mock vacío de Supabase en 127.0.0.1 (sin credenciales). HTML generado: `/servicios/gestion-de-redes-sociales` con «Inicio / Servicios / Gestión de redes sociales en Carlos Paz y Córdoba» y `BreadcrumbList` de 3 posiciones (Inicio, Servicios → `/servicios`, la página); `/rubros/gastronomia` y `/gracias` sin cambios. Las páginas de casos no se prerenderizan con el mock vacío: se verifican en producción.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `bc0c2b2`. Vercel: «Vercel – quepia-web» success (22/12, 10:24 ART) y «Vercel – quepia-mcp» success (22/12, 10:22 ART).
+- Workflow IndexNow: run 51068797000 (deploy de quepia-web, 22/12, 10:24 ART) success; run 51068233586 (quepia-mcp) skipped.
+- 23/12, ~10:27 ART: `/servicios/gestion-de-redes-sociales` HTTP 200 con `BreadcrumbList` de 3 niveles (Inicio / Servicios → `/servicios` / página) y `/trabajos/hotel-bahia-norte-social-media-6aea1c25-87db-4cc6-be7c-896f9df366c5` HTTP 200 con `BreadcrumbList` de 3 niveles (Inicio / Trabajos → `/trabajos` / página).
+- Resultado: publicado y vigente; sin revert.
+
+## 2026-12-23 — Grokbot — Datos estructurados WebSite en la home para nombre de sitio y grafo de entidad
+
+- Autor: Grokbot. Fecha: 2026-12-23 (hora de Córdoba, ART).
+- Alcance: nuevo bloque JSON-LD `WebSite` en la página de inicio (`https://quepia.com`). Metadatos, textos visibles, diseño, URLs, sitemap y demás páginas sin cambios.
+- Evidencia / motivo: en vivo (23/12, ~10:28 ART) la home emitía únicamente el bloque `LocalBusiness` / `ProfessionalService` del layout raíz y no incluía datos estructurados `WebSite` en la raíz del dominio (solo aparecía una referencia parcial dentro de `isPartOf` en `/privacidad`). Google Search Central recomienda declarar `WebSite` en la página de inicio con `name`, `alternateName` y `url` para mostrar de forma consistente el nombre de marca en los resultados de búsqueda, y conectar la entidad del sitio con `#organization` ayuda a buscadores y asistentes de IA.
+- Cambio: se agrega `JsonLd` en `app/page.tsx` con `@type: 'WebSite'`, `@id: 'https://quepia.com/#website'`, `url: 'https://quepia.com'`, `name: 'Quepia - Consultora Creativa'`, `alternateName: ['Quepia', 'Quepia Consultora']`, `inLanguage: 'es-AR'` y `publisher: { '@id': 'https://quepia.com/#organization' }`.
+- Archivos: `app/page.tsx`.
+- Validación: Node 22.24.0, `pnpm install --frozen-lockfile`, `eslint app/page.tsx` sin errores ni advertencias, `tsc --noEmit` y `pnpm build` correctos con `NODE_USE_ENV_PROXY=1` contra un mock vacío de Supabase en `127.0.0.1` (sin credenciales). HTML generado (`.next/server/app/index.html`): contiene `"@type":"WebSite"`, `"@id":"https://quepia.com/#website"` y referencia a `https://quepia.com/#organization`.
 - Publicación: pendiente de verificación (próximo commit de Grokbot).

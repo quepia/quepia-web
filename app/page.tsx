@@ -1,3 +1,4 @@
+import JsonLd from '@/components/seo/JsonLd';
 import { correctProjectCopy } from '@/lib/seo/public-copy';
 import SocialProof from '@/components/seo/SocialProof';
 import type { Metadata } from 'next';
@@ -40,6 +41,19 @@ export const metadata: Metadata = {
   },
 };
 
+const websiteJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'WebSite',
+  '@id': 'https://quepia.com/#website',
+  url: 'https://quepia.com',
+  name: 'Quepia - Consultora Creativa',
+  alternateName: ['Quepia', 'Quepia Consultora'],
+  inLanguage: 'es-AR',
+  publisher: {
+    '@id': 'https://quepia.com/#organization',
+  },
+};
+
 export default async function Home() {
   const supabase = createPublicClient();
   const config = await getSiteConfigServer();
@@ -57,7 +71,9 @@ export default async function Home() {
   ]);
 
   return (
-    <main className="relative min-h-screen overflow-clip bg-[#0a0a0a] text-[color:var(--text-primary)]">
+    <>
+      <JsonLd data={websiteJsonLd} />
+      <main className="relative min-h-screen overflow-clip bg-[#0a0a0a] text-[color:var(--text-primary)]">
       <BrandDepthBackground variant="subtle" />
       <div className="pointer-events-none absolute inset-0 z-0 bg-[linear-gradient(180deg,#0a0a0a_0%,#101010_42%,#0d0d0d_100%)]" />
 
@@ -114,6 +130,7 @@ export default async function Home() {
         </section>
         <SocialProof />
       </div>
-    </main>
+      </main>
+    </>
   );
 }
