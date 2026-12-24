@@ -14,7 +14,7 @@ export default async function LocationPage({ slug }: { slug: string }) {
     if (!city) return false;
     if (slug === 'villa-carlos-paz') return city.includes('carlos paz');
     if (slug === 'cordoba') return /cordoba|capital/.test(city);
-    return /punilla|cosquin|la falda|capilla del monte|tanti|biaulet|huerta grande|valle hermoso/.test(city);
+    return /punilla|cosquin|la falda|capilla del monte|tanti|bialet|huerta grande|valle hermoso/.test(city);
   });
   return <PublicShell title={item.title} path={`/${slug}`} intro={local?.summary}>
     {local ? <JsonLd data={{ '@context': 'https://schema.org', '@type': 'Service', '@id': `https://quepia.com/${slug}#services`, name: item.title, description: local.summary, url: `https://quepia.com/${slug}`, provider: { '@id': 'https://quepia.com/#organization' }, areaServed: local.area, serviceType: services.map(service => service.name) }} /> : null}

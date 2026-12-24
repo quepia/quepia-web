@@ -1053,4 +1053,21 @@
 - Cambio: se agrega `JsonLd` en `app/page.tsx` con `@type: 'WebSite'`, `@id: 'https://quepia.com/#website'`, `url: 'https://quepia.com'`, `name: 'Quepia - Consultora Creativa'`, `alternateName: ['Quepia', 'Quepia Consultora']`, `inLanguage: 'es-AR'` y `publisher: { '@id': 'https://quepia.com/#organization' }`.
 - Archivos: `app/page.tsx`.
 - Validación: Node 22.24.0, `pnpm install --frozen-lockfile`, `eslint app/page.tsx` sin errores ni advertencias, `tsc --noEmit` y `pnpm build` correctos con `NODE_USE_ENV_PROXY=1` contra un mock vacío de Supabase en `127.0.0.1` (sin credenciales). HTML generado (`.next/server/app/index.html`): contiene `"@type":"WebSite"`, `"@id":"https://quepia.com/#website"` y referencia a `https://quepia.com/#organization`.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `f282380`. Vercel: «Vercel – quepia-web» success (23/12, 10:34 ART) y «Vercel – quepia-mcp» success (23/12, 10:32 ART).
+- Workflow IndexNow: run 51345236865 (deploy de quepia-web, 23/12, 10:34 ART) success; run 51344731529 (quepia-mcp) skipped.
+- 24/12, ~10:20 ART: `https://quepia.com/` HTTP 200 con ambos bloques JSON-LD (`LocalBusiness`/`ProfessionalService` `@id: https://quepia.com/#organization` y `WebSite` `@id: https://quepia.com/#website`).
+- Resultado: publicado y vigente; sin revert.
+
+## 2026-12-24 — Grokbot — Datos estructurados Service y FAQPage, resumen local y enlaces por rubro en /valle-de-punilla
+
+- Autor: Grokbot. Fecha: 2026-12-24 (hora de Córdoba, ART).
+- Alcance: página local `/valle-de-punilla` (metadatos alineados con `localMetadata`, resumen introductorio, datos estructurados `Service` con `areaServed` y `FAQPage` con 4 preguntas frecuentes, enlaces internos a los 3 rubros y corrección del filtro de ciudad `bialet` en `LocationPage`). URLs, H1, title, sitemap y el resto de las páginas sin cambios.
+- Evidencia / motivo: en vivo (24/12, ~10:20 ART) `/valle-de-punilla` emitía solo `LocalBusiness` y `BreadcrumbList`, mientras `/villa-carlos-paz` y `/cordoba` ya contaban con resumen local, `Service` JSON-LD con área cubierta, sección «Contenido según tu rubro» (turismo y hotelería, inmobiliarias, gastronomía) y 4 preguntas frecuentes con `FAQPage` JSON-LD vía `lib/seo/local-search.ts`. Además, la meta description anterior de `/valle-de-punilla` omitía el servicio principal (gestión de redes sociales) y `LocationPage` tenía el typo `biaulet` en el matcher de localidades de Punilla.
+- Cambio: se suma la entrada `valle-de-punilla` en `lib/seo/local-search.ts` (description de 146 caracteres con gestión de redes sociales, summary con localidades del valle, `area` `AdministrativeArea` «Valle de Punilla» dentro de Provincia de Córdoba y 4 FAQs sin precios ni clientes), se actualiza `getLocalSearch` para devolverla, se migra `app/valle-de-punilla/page.tsx` a `localMetadata('valle-de-punilla', item.title)` (manteniendo el mismo title de 58 caracteres con marca y canonical) y se corrige `biaulet` → `bialet` en `components/seo/LocationPage.tsx`.
+- Archivos: `lib/seo/local-search.ts`, `app/valle-de-punilla/page.tsx`, `components/seo/LocationPage.tsx`.
+- Validación: Node 22.24.0, `pnpm exec eslint` sobre los 3 archivos sin errores ni advertencias, `pnpm exec tsc --noEmit` y `pnpm build` correctos con `NODE_USE_ENV_PROXY=1` contra un mock vacío de Supabase en `127.0.0.1` (sin credenciales). HTML generado (`.next/server/app/valle-de-punilla.html`): title de 58 caracteres, description de 146 caracteres, bloques JSON-LD `LocalBusiness+ProfessionalService`, `BreadcrumbList`, `Service` (`@id: https://quepia.com/valle-de-punilla#services`) y `FAQPage` (4 preguntas), sección «Contenido según tu rubro» y «Preguntas frecuentes».
 - Publicación: pendiente de verificación (próximo commit de Grokbot).

@@ -23,10 +23,21 @@ export const localSearch = {
       { q: '¿Qué información necesita Quepia para cotizar un proyecto en Córdoba?', a: 'Indicá la ciudad, el rubro, el objetivo, los canales o piezas que necesitás, los materiales disponibles y una fecha orientativa. Quepia prepara una propuesta según los entregables, las revisiones y la producción necesaria; no hay un precio único para todos los proyectos.' },
     ],
   },
+  'valle-de-punilla': {
+    description: 'Gestión de redes sociales, diseño, fotografía y video para marcas del Valle de Punilla, Córdoba. Quepia coordina proyectos desde Villa Carlos Paz.',
+    summary: 'Quepia trabaja con alojamientos, comercios y marcas del Valle de Punilla desde su base en Villa Carlos Paz. Ofrecemos gestión de redes sociales y contenido orgánico, branding, diseño gráfico, fotografía, producción audiovisual y packaging. La planificación y las revisiones se coordinan por videollamada; las jornadas presenciales en Cosquín, La Falda, Tanti, Bialet Massé, Capilla del Monte y localidades cercanas se organizan según el proyecto.',
+    area: { '@type': 'AdministrativeArea', name: 'Valle de Punilla', containedInPlace: { '@type': 'AdministrativeArea', name: 'Provincia de Córdoba, Argentina' } },
+    faq: [
+      { q: '¿Quepia trabaja con negocios y alojamientos de todo el Valle de Punilla?', a: 'Sí. Desde nuestra base en Villa Carlos Paz trabajamos con marcas, comercios y alojamientos de Cosquín, La Falda, Tanti, Bialet Massé, Huerta Grande, Valle Hermoso, Capilla del Monte y otras localidades del Valle de Punilla.' },
+      { q: '¿Qué servicios se pueden coordinar a distancia en el Valle de Punilla?', a: 'La gestión de redes sociales y contenido orgánico, el branding, el diseño gráfico, el packaging y la estrategia de marca se coordinan a distancia con reuniones por videollamada. La respuesta a comentarios y mensajes en redes no está incluida por defecto y puede sumarse como opcional con automatizaciones.' },
+      { q: '¿Cómo se organizan las jornadas de fotografía, video y dron en Punilla?', a: 'Antes de confirmar una fecha definimos la locación, los accesos, los horarios de luz y los entregables. Los traslados y viáticos se acuerdan en la propuesta según la distancia desde Villa Carlos Paz, y la viabilidad de tomas con dron se evalúa para cada lugar.' },
+      { q: '¿Cómo pedir un presupuesto para un proyecto en el Valle de Punilla?', a: 'Podés escribirnos por WhatsApp o desde el formulario de contacto indicando tu localidad, rubro, objetivo, canales actuales y una fecha orientativa. Cada propuesta se cotiza a medida según el alcance y la producción necesaria.' },
+    ],
+  },
 } as const;
 
 export function getLocalSearch(slug: string) {
-  return slug === 'villa-carlos-paz' || slug === 'cordoba' ? localSearch[slug] : undefined;
+  return slug in localSearch ? localSearch[slug as keyof typeof localSearch] : undefined;
 }
 
 export function localMetadata(slug: keyof typeof localSearch, title: string): Metadata {
