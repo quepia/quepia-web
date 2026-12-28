@@ -1087,4 +1087,21 @@
 - Cambio: se agregan `audience` y `faqs` (4 preguntas cada uno) a las 3 entradas de `industries` en `lib/seo/landing-pages.ts`; en `app/rubros/[slug]/page.tsx` se vincula `WebPage.mainEntity` a `#services`, se emite JSON-LD `Service` con `provider`, `areaServed`, `audience` y `serviceType`, se renderiza `<Faq items={item.faqs} />` y se suma el enlace a `/valle-de-punilla` en «Dónde trabajamos».
 - Archivos: `lib/seo/landing-pages.ts`, `app/rubros/[slug]/page.tsx`, `docs/seo/change-log.md`.
 - Validación: Node v24.24.0 / pnpm 10.32.1 (entorno del box; Vercel compila con Node 22.x), `pnpm exec eslint` sobre los 2 archivos de código sin errores ni advertencias, `pnpm exec tsc --noEmit` y `pnpm build` correctos con `NODE_USE_ENV_PROXY=1` contra un mock vacío de Supabase en `127.0.0.1` (sin credenciales). HTML generado (`.next/server/app/rubros/{turismo-y-hoteleria,inmobiliarias,gastronomia}.html`): bloques JSON-LD `WebPage`, `Service` (`#services`) y `FAQPage` (4 preguntas), sección «Preguntas frecuentes» y enlace a `/valle-de-punilla` presentes en las 3 páginas.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `1ba07e7`. Vercel: «Vercel – quepia-web» success (25/12, 10:35 ART) y «Vercel – quepia-mcp» success (25/12, 10:35 ART).
+- Workflow IndexNow: run 51793238094 (deploy de quepia-web, 25/12, 10:35 ART) success; run 51793290121 (quepia-mcp) skipped.
+- 28/12, ~10:25 ART: `/rubros/turismo-y-hoteleria`, `/rubros/inmobiliarias` y `/rubros/gastronomia` HTTP 200 con bloques JSON-LD `WebPage`, `Service` (con `BusinessAudience`) y `FAQPage`; las 36 URLs del sitemap responden HTTP 200.
+- Resultado: publicado y vigente; sin revert.
+
+## 2026-12-28 — Grokbot — Páginas vinculadas al WebSite (#website) con isPartOf en el JSON-LD
+
+- Autor: Grokbot. Fecha: 2026-12-28 (hora de Córdoba, ART).
+- Alcance: solo datos estructurados de 6 plantillas: `/contacto` (`ContactPage`), `/precios` (`WebPage`), `/privacidad` (`WebPage`), `/sobre-nosotros` (`AboutPage`), `/trabajos` (`CollectionPage`) y `/rubros/*` (`WebPage`). Se agrega `isPartOf: { "@id": "https://quepia.com/#website" }`. Textos visibles, metadata, titles, descriptions, URLs y sitemap sin cambios.
+- Evidencia / motivo: desde `f282380` (23/12) la home publica el nodo `WebSite` con `@id: https://quepia.com/#website` y nombre «Quepia - Consultora Creativa», pero ninguna página interna lo referenciaba, y `/privacidad` declaraba en línea un `WebSite` sin `@id` con nombre «Quepia» (inconsistente con el nombre oficial). Vincular cada página al mismo nodo cierra el grafo de entidad (página → sitio → organización) que usan Google y los asistentes de IA para atribuir las páginas a la marca.
+- Cambio: una propiedad `isPartOf` por objeto JSON-LD; en `/privacidad` reemplaza el `WebSite` en línea.
+- Archivos: `app/contacto/page.tsx`, `app/precios/page.tsx`, `app/privacidad/page.tsx`, `app/sobre-nosotros/page.tsx`, `app/trabajos/page.tsx`, `app/rubros/[slug]/page.tsx`, `docs/seo/change-log.md`.
+- Validación: Node v24.24.0 / pnpm 10.32.1 (entorno del box; Vercel compila con Node 22.x), `pnpm exec eslint` sobre los 6 archivos sin errores ni advertencias, `pnpm exec tsc --noEmit` y `pnpm build` correctos con `NODE_USE_ENV_PROXY=1` contra un mock vacío de Supabase en `127.0.0.1` (sin credenciales). HTML generado de contacto, precios, privacidad, sobre-nosotros y los 3 rubros con `"isPartOf":{"@id":"https://quepia.com/#website"}` (`/trabajos` es dinámica: se verifica en vivo).
 - Publicación: pendiente de verificación (próximo commit de Grokbot).

@@ -41,6 +41,7 @@ export default async function AboutPage() {
         '@context': 'https://schema.org',
         '@type': 'AboutPage',
         url: 'https://quepia.com/sobre-nosotros',
+        isPartOf: { '@id': 'https://quepia.com/#website' },
         name: 'Sobre Nosotros | Quepia - Consultora Creativa',
         description: 'Consultora creativa de Villa Carlos Paz, Córdoba, Argentina, desde 2020.',
         mainEntity: {

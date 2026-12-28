@@ -30,6 +30,7 @@ const contactJsonLd = {
     '@context': 'https://schema.org',
     '@type': 'ContactPage',
     url: 'https://quepia.com/contacto',
+    isPartOf: { '@id': 'https://quepia.com/#website' },
     name: 'Contacto | Quepia',
     description: 'Ponete en contacto con Quepia, consultora creativa de Villa Carlos Paz, Córdoba.',
     mainEntity: {

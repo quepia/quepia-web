@@ -36,11 +36,7 @@ const privacyJsonLd = {
   name: 'Política de Privacidad | Quepia',
   description:
     'Política de Privacidad de Quepia conforme a la Ley 25.326 de Protección de los Datos Personales.',
-  isPartOf: {
-    '@type': 'WebSite',
-    name: 'Quepia',
-    url: 'https://quepia.com',
-  },
+  isPartOf: { '@id': 'https://quepia.com/#website' },
   about: {
     '@type': 'Thing',
     name: 'Protección de datos personales',

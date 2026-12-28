@@ -36,6 +36,7 @@ const portfolioJsonLd = {
   '@context': 'https://schema.org',
   '@type': 'CollectionPage',
   url: 'https://quepia.com/trabajos',
+  isPartOf: { '@id': 'https://quepia.com/#website' },
   name: 'Portfolio de Proyectos | Quepia',
   description: 'Proyectos de branding, diseño, producción audiovisual y filmación con dron realizados por Quepia.',
   provider: {

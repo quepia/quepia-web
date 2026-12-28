@@ -34,6 +34,7 @@ const pricingJsonLd = {
   '@context': 'https://schema.org',
   '@type': 'WebPage',
   url: 'https://quepia.com/precios',
+  isPartOf: { '@id': 'https://quepia.com/#website' },
   name: `${pageTitle} | Quepia`,
   description: pageDescription,
 };
