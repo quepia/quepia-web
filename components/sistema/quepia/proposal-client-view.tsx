@@ -10,77 +10,74 @@ import {
   Send,
 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
-import { submitProposalDecision, postProposalComment } from "@/lib/sistema/actions/proposals"
-import type {
-  ProposalComment,
-  ProposalItem,
-  ProposalSection,
-  ProposalStatus,
-  ProposalWithDetails,
-} from "@/types/sistema"
+import { submitProposalDecision, type PublicProposal } from "@/lib/sistema/actions/proposals"
+import { formatMoney } from "@/lib/sistema/money"
+import type { ProposalStatus } from "@/types/sistema"
 
-type MoodboardLink = { label?: string | null; url: string }
-type ProposalClientSection = Omit<ProposalSection, "moodboard_links"> & { moodboard_links?: MoodboardLink[] | null }
-type ProposalClientData = Omit<ProposalWithDetails, "sections"> & { sections?: ProposalClientSection[] }
+type Decision = "accepted" | "rejected" | "changes_requested"
 
-interface ProposalClientViewProps {
-  proposal: ProposalClientData
+const DONE_MESSAGES: Record<Decision, string> = {
+  accepted: "Listo, aceptaste la propuesta.",
+  rejected: "Registramos que no vas a avanzar con esta propuesta.",
+  changes_requested: "Recibimos tu pedido de cambios.",
 }
 
-export function ProposalClientView({ proposal: initialProposal }: ProposalClientViewProps) {
-  const [proposal, setProposal] = useState<ProposalClientData>(initialProposal)
-  const [status, setStatus] = useState<ProposalStatus>(initialProposal.status)
+const isWebLink = (url: string) => /^https?:\/\//i.test(url)
+
+export function ProposalClientView({ proposal }: { proposal: PublicProposal }) {
+  const [status, setStatus] = useState<ProposalStatus>(proposal.status)
+  const [comments, setComments] = useState(proposal.comments)
   const [comment, setComment] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [warning, setWarning] = useState<string | null>(null)
+  const [pending, setPending] = useState<"accepted" | "rejected" | null>(null)
+  const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null)
 
-  const sections: ProposalClientSection[] = proposal.sections || []
-  const items: ProposalItem[] = proposal.items || []
-  const comments: ProposalComment[] = proposal.comments || []
+  const { sections, items } = proposal
+  const accepted = status === "accepted"
+  const money = (amount: number | null) => formatMoney(amount, proposal.currency)
 
-  const handleDecision = async (decision: "accepted" | "rejected") => {
-    if (!confirm(decision === "accepted" ? "¿Aceptar esta propuesta?" : "¿Rechazar esta propuesta?")) return
+  const respond = async (decision: Decision) => {
     setIsSubmitting(true)
-    const result = await submitProposalDecision(proposal.public_token, decision)
-    if (result.success) {
-      setStatus(decision)
-      setWarning(result.warning || null)
-    }
-    setIsSubmitting(false)
-  }
-
-  const handleRequestChanges = async () => {
-    if (!comment.trim()) return
-    setIsSubmitting(true)
-    await postProposalComment(proposal.public_token, comment, proposal.client_name || "Cliente", true)
-    const result = await submitProposalDecision(proposal.public_token, "changes_requested")
-    if (result.success) {
-      setStatus("changes_requested")
-      const optimisticComment: ProposalComment = {
-        id: crypto.randomUUID(),
-        proposal_id: proposal.id,
-        content: comment,
-        author_name: proposal.client_name || "Cliente",
-        is_client: true,
-        created_at: new Date().toISOString(),
+    setMessage(null)
+    try {
+      const result = await submitProposalDecision(proposal.public_token, decision, decision === "changes_requested" ? comment : undefined)
+      if (!result.success) {
+        setMessage({ text: result.error, failed: true })
+        return
       }
-      setProposal({
-        ...proposal,
-        comments: [...comments, optimisticComment],
-      })
-      setComment("")
+      setStatus(result.status)
+      setMessage({ text: DONE_MESSAGES[decision], failed: false })
+      if (decision === "changes_requested") {
+        setComments((current) => [
+          ...current,
+          { id: crypto.randomUUID(), content: comment.trim(), author_name: proposal.client_name || "Cliente" },
+        ])
+        setComment("")
+      }
+    } catch {
+      setMessage({ text: "No pudimos registrar tu respuesta. Revisá la conexión y probá de nuevo.", failed: true })
+    } finally {
+      setPending(null)
+      setIsSubmitting(false)
     }
-    setIsSubmitting(false)
   }
 
   const groupedItems = sections.map((section) => ({
     section,
     items: items.filter((item) => item.section_id === section.id),
   }))
+  // Sin sección igual suman en el total: el cliente tiene que verlos.
+  const looseItems = items.filter((item) => !sections.some((section) => section.id === item.section_id))
+  if (looseItems.length > 0) {
+    groupedItems.push({
+      section: { id: "otros", title: "Otros", description: null, moodboard_links: null },
+      items: looseItems,
+    })
+  }
 
   const proposalDate = proposal.created_at ? new Date(proposal.created_at) : null
-  const formattedDate = proposalDate ? proposalDate.toLocaleDateString("es-AR") : "-"
-  const proposalNumber = proposal.proposal_number ? `#${proposal.proposal_number}` : proposal.id?.slice(0, 8)
+  const formattedDate = proposalDate ? proposalDate.toLocaleDateString("es-AR", { timeZone: "America/Argentina/Cordoba" }) : "-"
+  const proposalNumber = proposal.proposal_number ? `#${proposal.proposal_number}` : ""
 
   return (
     <div className="relative min-h-screen bg-[#070707] text-white">
@@ -156,7 +153,7 @@ export function ProposalClientView({ proposal: initialProposal }: ProposalClient
                 <div className="bg-[#0c0c0c]/75 border border-white/15 rounded-2xl p-4 backdrop-blur-3xl">
                   <p className="text-[11px] uppercase tracking-[0.3em] text-white/40">Moneda</p>
                   <p className="text-sm text-white/80 mt-2">{proposal.currency}</p>
-                  <p className="text-xs text-white/40">Total: {proposal.currency} {Number(proposal.total_amount || 0).toFixed(2)}</p>
+                  <p className="text-xs text-white/40">Total: {money(proposal.total_amount)}</p>
                 </div>
               </div>
             </div>
@@ -171,11 +168,11 @@ export function ProposalClientView({ proposal: initialProposal }: ProposalClient
                   {section.description && (
                     <p className="text-sm text-white/50 mb-5">{section.description}</p>
                   )}
-                  {section.moodboard_links && section.moodboard_links.length > 0 && (
+                  {(section.moodboard_links || []).some((link) => isWebLink(link.url)) && (
                     <div className="mb-5">
                       <p className="text-xs uppercase tracking-[0.3em] text-white/40 mb-3">Moodboard / Referencias</p>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {(section.moodboard_links || []).map((link, index) => (
+                        {(section.moodboard_links || []).filter((link) => isWebLink(link.url)).map((link, index) => (
                           <a
                             key={`${section.id}-${index}`}
                             href={link.url}
@@ -200,9 +197,9 @@ export function ProposalClientView({ proposal: initialProposal }: ProposalClient
                           {item.description && <p className="text-xs text-white/40 mt-1">{item.description}</p>}
                         </div>
                         <div className="text-sm text-white/70 md:text-right flex flex-col gap-1">
-                          <span className="text-xs text-white/40">Cantidad {item.quantity}</span>
-                          <span>{proposal.currency} {Number(item.unit_price || 0).toFixed(2)} c/u</span>
-                          <span className="text-white font-semibold">{proposal.currency} {Number(item.total_price || 0).toFixed(2)}</span>
+                          <span className="text-xs text-white/40">Cantidad {Number(item.quantity).toLocaleString("es-AR")}</span>
+                          <span>{money(item.unit_price)} c/u</span>
+                          <span className="text-white font-semibold">{money(item.total_price)}</span>
                         </div>
                       </div>
                     ))}
@@ -214,7 +211,7 @@ export function ProposalClientView({ proposal: initialProposal }: ProposalClient
             <div className="bg-gradient-to-r from-quepia-cyan/25 to-quepia-magenta/25 border border-white/15 rounded-3xl p-6 md:p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-4 backdrop-blur-3xl">
               <div>
                 <p className="text-xs uppercase tracking-[0.3em] text-white/50">Total final</p>
-                <p className="text-3xl font-semibold">{proposal.currency} {Number(proposal.total_amount || 0).toFixed(2)}</p>
+                <p className="text-3xl font-semibold">{money(proposal.total_amount)}</p>
               </div>
               <div className="flex items-center gap-3 text-white/60 text-sm">
                 <FileText className="w-5 h-5 text-quepia-cyan" />
@@ -245,32 +242,64 @@ export function ProposalClientView({ proposal: initialProposal }: ProposalClient
 
             <div className="rounded-3xl border border-white/15 bg-[#0c0c0c]/80 p-6 backdrop-blur-3xl">
               <h2 className="text-xs uppercase tracking-[0.3em] text-white/50 mb-4">Tu decisión</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button
-                  onClick={() => handleDecision("accepted")}
-                  disabled={isSubmitting || status === "accepted"}
-                  className={cn(
-                    "h-12 rounded-xl border border-green-500/20 text-green-500 bg-green-500/10 transition-all",
-                    status === "accepted" && "bg-green-500 text-black"
-                  )}
-                >
-                  <CheckCircle2 className="inline-block mr-2 w-5 h-5" />
-                  Aceptar
-                </button>
-                <button
-                  onClick={() => handleDecision("rejected")}
-                  disabled={isSubmitting || status === "rejected"}
-                  className={cn(
-                    "h-12 rounded-xl border border-red-500/20 text-red-500 bg-red-500/10 transition-all",
-                    status === "rejected" && "bg-red-500 text-white"
-                  )}
-                >
-                  <XCircle className="inline-block mr-2 w-5 h-5" />
-                  Rechazar
-                </button>
-              </div>
-              {warning && (
-                <p className="text-xs text-yellow-400 mt-3">{warning}</p>
+              {accepted ? (
+                <p className="text-sm text-green-500 flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 shrink-0" />
+                  Aceptaste esta propuesta. Si necesitás cambiar algo, escribinos a hola@quepia.com.
+                </p>
+              ) : pending ? (
+                <div className="space-y-3">
+                  <p className="text-sm text-white/80">
+                    {pending === "accepted"
+                      ? `¿Aceptás la propuesta por ${money(proposal.total_amount)}?`
+                      : "¿Confirmás que no vas a avanzar con esta propuesta?"}
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setPending(null)}
+                      disabled={isSubmitting}
+                      className="h-12 rounded-xl border border-white/15 text-white/70 disabled:opacity-50"
+                    >
+                      Volver
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => respond(pending)}
+                      disabled={isSubmitting}
+                      className={cn(
+                        "h-12 rounded-xl font-semibold disabled:opacity-50",
+                        pending === "accepted" ? "bg-green-500 text-black" : "bg-red-500 text-white"
+                      )}
+                    >
+                      {isSubmitting ? "Enviando…" : pending === "accepted" ? "Sí, aceptar" : "Sí, rechazar"}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setPending("accepted")}
+                    disabled={isSubmitting}
+                    className="h-12 rounded-xl border border-green-500/20 text-green-500 bg-green-500/10 transition-all disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="inline-block mr-2 w-5 h-5" />
+                    Aceptar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPending("rejected")}
+                    disabled={isSubmitting || status === "rejected"}
+                    className="h-12 rounded-xl border border-red-500/20 text-red-500 bg-red-500/10 transition-all disabled:opacity-50"
+                  >
+                    <XCircle className="inline-block mr-2 w-5 h-5" />
+                    {status === "rejected" ? "Rechazada" : "Rechazar"}
+                  </button>
+                </div>
+              )}
+              {message && (
+                <p role="status" className={cn("text-sm mt-3", message.failed ? "text-red-400" : "text-white/70")}>{message.text}</p>
               )}
             </div>
 
@@ -290,23 +319,26 @@ export function ProposalClientView({ proposal: initialProposal }: ProposalClient
                   </div>
                 )}
               </div>
+              {!accepted && (
               <div>
                 <h3 className="text-xs uppercase tracking-[0.3em] text-white/50 mb-3">Solicitar cambios</h3>
                 <textarea
                   value={comment}
+                  maxLength={5000}
                   onChange={(e) => setComment(e.target.value)}
                   className="w-full bg-white/5 border border-white/10 rounded-lg p-3 text-white text-sm min-h-[120px]"
                   placeholder="Escribí los cambios que necesitás"
                 />
                 <button
-                  onClick={handleRequestChanges}
+                  onClick={() => respond("changes_requested")}
                   disabled={isSubmitting || !comment.trim()}
-                  className="mt-3 w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-quepia-cyan text-black font-semibold"
+                  className="mt-3 w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-quepia-cyan text-black font-semibold disabled:opacity-50"
                 >
                   <Send className="w-4 h-4" />
                   Enviar cambios
                 </button>
               </div>
+              )}
             </div>
           </div>
         </div>

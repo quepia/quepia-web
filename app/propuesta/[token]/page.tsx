@@ -10,9 +10,9 @@ interface PageProps {
 
 export default async function ProposalPage({ params }: PageProps) {
   const { token } = await params
-  const { data: proposal, success } = await getProposalByToken(token)
+  const proposal = await getProposalByToken(token)
 
-  if (!success || !proposal) {
+  if (!proposal) {
     notFound()
   }
 

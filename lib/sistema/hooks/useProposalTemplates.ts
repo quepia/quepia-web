@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/sistema/supabase/client'
+import { describeError, UserError } from '@/lib/sistema/describe-error'
 import type {
   ProposalTemplate,
   ProposalTemplateSection,
@@ -20,7 +21,6 @@ export function useProposalTemplates() {
 
   const fetchTemplates = useCallback(async () => {
     try {
-      setLoading(true)
       const supabase = createClient()
       const { data, error: fetchError } = await supabase
         .from('sistema_proposal_templates')
@@ -32,7 +32,7 @@ export function useProposalTemplates() {
       setError(null)
     } catch (err) {
       console.error('Error fetching proposal templates:', err)
-      setError(err instanceof Error ? err.message : 'Error fetching templates')
+      setError(describeError(err))
     } finally {
       setLoading(false)
     }
@@ -42,37 +42,21 @@ export function useProposalTemplates() {
     fetchTemplates()
   }, [fetchTemplates])
 
-  const fetchTemplateDetails = useCallback(async (templateId: string): Promise<ProposalTemplateDetails | null> => {
-    try {
-      const supabase = createClient()
-      const { data: template, error: templateError } = await supabase
-        .from('sistema_proposal_templates')
-        .select('*')
-        .eq('id', templateId)
-        .single()
+  const fetchTemplateDetails = useCallback(async (templateId: string): Promise<ProposalTemplateDetails> => {
+    const supabase = createClient()
+    const [template, sections, items] = await Promise.all([
+      supabase.from('sistema_proposal_templates').select('*').eq('id', templateId).maybeSingle(),
+      supabase.from('sistema_proposal_template_sections').select('*').eq('template_id', templateId).order('position', { ascending: true }),
+      supabase.from('sistema_proposal_template_items').select('*').eq('template_id', templateId).order('position', { ascending: true }),
+    ])
+    const failed = template.error || sections.error || items.error
+    if (failed) throw failed
+    if (!template.data) throw new UserError('Esta plantilla ya no existe.')
 
-      if (templateError || !template) throw templateError
-
-      const { data: sections } = await supabase
-        .from('sistema_proposal_template_sections')
-        .select('*')
-        .eq('template_id', templateId)
-        .order('position', { ascending: true })
-
-      const { data: items } = await supabase
-        .from('sistema_proposal_template_items')
-        .select('*')
-        .eq('template_id', templateId)
-        .order('position', { ascending: true })
-
-      return {
-        ...(template as ProposalTemplateDetails),
-        sections: sections || [],
-        items: items || [],
-      }
-    } catch (err) {
-      console.error('Error fetching proposal template details:', err)
-      return null
+    return {
+      ...(template.data as ProposalTemplateDetails),
+      sections: sections.data || [],
+      items: items.data || [],
     }
   }, [])
 

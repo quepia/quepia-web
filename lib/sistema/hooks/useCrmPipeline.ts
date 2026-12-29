@@ -2,126 +2,88 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/sistema/supabase/client'
+import { describeError, UserError } from '@/lib/sistema/describe-error'
 import type { CrmStage, CrmLead, CrmLeadInsert, CrmLeadUpdate } from '@/types/sistema'
 
-export interface CrmLeadWithStage extends CrmLead {
-  stage?: CrmStage | null
-}
-
+/**
+ * Las escrituras lanzan el error para que la vista lo muestre y no cierre el
+ * formulario; `error` es solo para la carga.
+ */
 export function useCrmPipeline() {
   const [stages, setStages] = useState<CrmStage[]>([])
-  const [leads, setLeads] = useState<CrmLeadWithStage[]>([])
+  const [leads, setLeads] = useState<CrmLead[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const fetchStages = useCallback(async () => {
-    const supabase = createClient()
-    const { data, error: fetchError } = await supabase
-      .from('sistema_crm_stages')
-      .select('*')
-      .order('position', { ascending: true })
-
-    if (fetchError) throw fetchError
-    return (data || []) as CrmStage[]
-  }, [])
-
-  const fetchLeads = useCallback(async () => {
-    const supabase = createClient()
-    const { data, error: fetchError } = await supabase
-      .from('sistema_crm_leads')
-      .select('*')
-      .order('created_at', { ascending: false })
-
-    if (fetchError) throw fetchError
-    return (data || []) as CrmLead[]
-  }, [])
-
   const refresh = useCallback(async () => {
     try {
-      setLoading(true)
-      const [stageData, leadData] = await Promise.all([fetchStages(), fetchLeads()])
-      setStages(stageData)
-      setLeads(
-        leadData.map((lead) => ({
-          ...lead,
-          stage: stageData.find((s) => s.id === lead.status_id) || null,
-        }))
-      )
+      const supabase = createClient()
+      const [stageResult, leadResult] = await Promise.all([
+        supabase.from('sistema_crm_stages').select('*').order('position', { ascending: true }),
+        supabase.from('sistema_crm_leads').select('*').order('created_at', { ascending: false }),
+      ])
+      const failed = stageResult.error || leadResult.error
+      if (failed) throw failed
+      setStages((stageResult.data || []) as CrmStage[])
+      setLeads((leadResult.data || []) as CrmLead[])
+      setError(null)
     } catch (err) {
-      console.error('Error fetching CRM data:', err)
-      setError(err instanceof Error ? err.message : 'Error fetching CRM data')
+      console.error('[crm] cargar:', err)
+      setError(describeError(err))
     } finally {
       setLoading(false)
     }
-  }, [fetchStages, fetchLeads])
+  }, [])
 
   useEffect(() => {
     refresh()
   }, [refresh])
 
-  const createLead = async (lead: CrmLeadInsert): Promise<CrmLead | null> => {
+  const createLead = useCallback(async (lead: CrmLeadInsert): Promise<void> => {
+    const { data, error: insertError } = await createClient()
+      .from('sistema_crm_leads')
+      .insert(lead)
+      .select()
+      .single()
+    if (insertError) throw insertError
+    setLeads((current) => [data as CrmLead, ...current])
+  }, [])
+
+  const updateLead = useCallback(async (id: string, updates: CrmLeadUpdate): Promise<void> => {
+    const { data, error: updateError } = await createClient()
+      .from('sistema_crm_leads')
+      .update(updates)
+      .eq('id', id)
+      .select()
+      .maybeSingle()
+    if (updateError) throw updateError
+    if (!data) throw new UserError('El contacto ya no existe o no tenés permiso para editarlo.')
+    setLeads((current) => current.map((lead) => (lead.id === id ? (data as CrmLead) : lead)))
+  }, [])
+
+  /** Mueve la tarjeta al instante y la devuelve a su lugar si no se guardó. */
+  const moveLead = useCallback(async (lead: CrmLead, stageId: string): Promise<void> => {
+    const place = (statusId: string | null) =>
+      setLeads((current) => current.map((item) => (item.id === lead.id ? { ...item, status_id: statusId } : item)))
+    place(stageId)
     try {
-      const supabase = createClient()
-      const { data, error: insertError } = await supabase
-        .from('sistema_crm_leads')
-        .insert(lead)
-        .select()
-        .single()
-
-      if (insertError) throw insertError
-      await refresh()
-      return data as CrmLead
+      await updateLead(lead.id, { status_id: stageId })
     } catch (err) {
-      console.error('Error creating lead:', err)
-      setError(err instanceof Error ? err.message : 'Error creating lead')
-      return null
+      place(lead.status_id ?? null)
+      throw err
     }
-  }
+  }, [updateLead])
 
-  const updateLead = async (id: string, updates: CrmLeadUpdate): Promise<boolean> => {
-    try {
-      const supabase = createClient()
-      const { error: updateError } = await supabase
-        .from('sistema_crm_leads')
-        .update(updates)
-        .eq('id', id)
+  const deleteLead = useCallback(async (id: string): Promise<void> => {
+    const { data, error: deleteError } = await createClient()
+      .from('sistema_crm_leads')
+      .delete()
+      .eq('id', id)
+      .select('id')
+    if (deleteError) throw deleteError
+    if (!data?.length) throw new UserError('El contacto ya no existe o no tenés permiso para eliminarlo.')
+    setLeads((current) => current.filter((lead) => lead.id !== id))
+  }, [])
 
-      if (updateError) throw updateError
-      await refresh()
-      return true
-    } catch (err) {
-      console.error('Error updating lead:', err)
-      setError(err instanceof Error ? err.message : 'Error updating lead')
-      return false
-    }
-  }
-
-  const deleteLead = async (id: string): Promise<boolean> => {
-    try {
-      const supabase = createClient()
-      const { error: deleteError } = await supabase
-        .from('sistema_crm_leads')
-        .delete()
-        .eq('id', id)
-
-      if (deleteError) throw deleteError
-      await refresh()
-      return true
-    } catch (err) {
-      console.error('Error deleting lead:', err)
-      setError(err instanceof Error ? err.message : 'Error deleting lead')
-      return false
-    }
-  }
-
-  return {
-    stages,
-    leads,
-    loading,
-    error,
-    refresh,
-    createLead,
-    updateLead,
-    deleteLead,
-  }
+  return { stages, leads, loading, error, refresh, createLead, updateLead, moveLead, deleteLead }
 }

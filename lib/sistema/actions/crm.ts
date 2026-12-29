@@ -3,95 +3,50 @@
 import { createClient } from '@/lib/sistema/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { ensureDriveProjectFolders } from '@/lib/sistema/google-drive-backup'
+import { describeError } from '@/lib/sistema/describe-error'
 
-export async function createProjectFromLead(leadId: string, ownerId: string) {
-  const supabase = await createClient()
+type Failure = { success: false; error: string }
+
+/** Crea el proyecto del contacto, o devuelve el que ya tenía. */
+export async function createProjectFromLead(
+  leadId: string,
+): Promise<{ success: true; projectId: string; created: boolean; warning?: string } | Failure> {
   try {
-    const { data: lead, error: leadError } = await supabase
-      .from('sistema_crm_leads')
-      .select('*')
-      .eq('id', leadId)
-      .single()
+    const supabase = await createClient()
+    const { data, error } = await supabase.rpc('sistema_create_project_from_lead', { p_lead_id: leadId })
+    if (error) throw error
 
-    if (leadError || !lead) throw leadError
-
-    const { data: project, error: projectError } = await supabase
-      .from('sistema_projects')
-      .insert({
-        nombre: lead.company_name,
-        color: '#2AE7E4',
-        icon: 'hash',
-        owner_id: ownerId,
-        logo_url: null,
-        parent_id: null,
-      })
-      .select('id')
-      .single()
-
-    if (projectError) throw projectError
-
-    try {
-      await ensureDriveProjectFolders({ projectName: lead.company_name })
-    } catch (driveError) {
-      console.error('Error ensuring Drive folders for CRM project:', driveError)
+    let warning: string | undefined
+    if (data.created) {
+      try {
+        await ensureDriveProjectFolders({ projectName: data.name })
+      } catch (driveError) {
+        console.error('[crm] carpetas de Drive:', driveError)
+        warning = 'No se pudieron crear sus carpetas en Drive.'
+      }
     }
 
-    await supabase
-      .from('sistema_crm_leads')
-      .update({ project_id: project?.id ?? null })
-      .eq('id', leadId)
-
     revalidatePath('/sistema')
-    return { success: true, projectId: project?.id }
+    return { success: true, projectId: data.id, created: data.created, warning }
   } catch (error) {
-    console.error('Error creating project from lead:', error)
-    return { success: false, error }
+    console.error('[crm] crear proyecto:', error)
+    return { success: false, error: describeError(error) }
   }
 }
 
-export async function createDraftProposalFromLead(leadId: string) {
-  const supabase = await createClient()
+/** Crea el borrador de propuesta del contacto, o devuelve la que ya tenía. */
+export async function createDraftProposalFromLead(
+  leadId: string,
+): Promise<{ success: true; proposalId: string; created: boolean } | Failure> {
   try {
-    const { data: dbAuth, error: dbAuthErr } = await supabase.auth.getUser()
-    if (dbAuthErr || !dbAuth?.user) {
-      throw new Error("No estás autenticado para crear una propuesta.")
-    }
-
-    const { data: lead, error: leadError } = await supabase
-      .from('sistema_crm_leads')
-      .select('*')
-      .eq('id', leadId)
-      .single()
-
-    if (leadError || !lead) throw leadError
-
-    const proposalId = crypto.randomUUID()
-
-    const { error: proposalError } = await supabase
-      .from('sistema_proposals')
-      .insert({
-        id: proposalId,
-        title: `Propuesta - ${lead.company_name}`,
-        summary: lead.notes || null,
-        currency: 'USD',
-        status: 'draft',
-        total_amount: lead.estimated_budget || 0,
-        client_name: lead.contact_name || lead.company_name,
-        client_email: lead.email || null,
-        created_by: dbAuth.user.id,
-      })
-
-    if (proposalError) throw proposalError
-
-    await supabase
-      .from('sistema_crm_leads')
-      .update({ proposal_id: proposalId })
-      .eq('id', leadId)
+    const supabase = await createClient()
+    const { data, error } = await supabase.rpc('sistema_create_proposal_from_lead', { p_lead_id: leadId })
+    if (error) throw error
 
     revalidatePath('/sistema')
-    return { success: true, proposalId }
+    return { success: true, proposalId: data.id, created: data.created }
   } catch (error) {
-    console.error('Error creating proposal from lead:', error)
-    return { success: false, error }
+    console.error('[crm] crear propuesta:', error)
+    return { success: false, error: describeError(error) }
   }
 }

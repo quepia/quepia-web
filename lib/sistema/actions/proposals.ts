@@ -3,10 +3,18 @@
 import { createClient } from '@/lib/sistema/supabase/server'
 import { createAdminClient } from '@/lib/sistema/supabase/admin'
 import { revalidatePath } from 'next/cache'
-import type { ProposalStatus, ProposalUpdate } from '@/types/sistema'
+import type { ProposalComment, ProposalCurrency, ProposalItem, ProposalStatus } from '@/types/sistema'
 import { sendEmail } from '@/lib/sistema/email-service'
+import { describeError, UserError } from '@/lib/sistema/describe-error'
 
-interface ProposalSectionPayload {
+type Result<T = object> = ({ success: true } & T) | { success: false; error: string }
+
+function failure(context: string, error: unknown): { success: false; error: string } {
+  console.error(`[propuestas] ${context}:`, error)
+  return { success: false, error: describeError(error) }
+}
+
+interface SectionPayload {
   temp_id: string
   title: string
   description?: string | null
@@ -14,14 +22,12 @@ interface ProposalSectionPayload {
   position: number
 }
 
-interface ProposalItemPayload {
-  temp_id: string
+interface ItemPayload {
   section_temp_id?: string | null
   title: string
   description?: string | null
   quantity: number
   unit_price: number
-  total_price: number
   position: number
 }
 
@@ -34,465 +40,222 @@ interface SaveProposalPayload {
     client_email?: string | null
     title: string
     summary?: string | null
-    currency?: 'ARS' | 'USD' | 'EUR'
-    status?: ProposalStatus
+    currency?: ProposalCurrency
+    /** Solo cuenta si no hay ítems: con ítems, el total sale de ellos. */
     total_amount?: number
     auto_create_payment?: boolean
-    created_by?: string | null
   }
-  sections: ProposalSectionPayload[]
-  items: ProposalItemPayload[]
+  sections: SectionPayload[]
+  items: ItemPayload[]
 }
 
-export async function saveProposal(payload: SaveProposalPayload) {
-  const supabase = await createClient()
-
+/** Guarda la propuesta entera o no guarda nada. No cambia su estado. */
+export async function saveProposal({ proposal, sections, items }: SaveProposalPayload): Promise<Result<{ id: string }>> {
   try {
-    const { proposal, sections, items } = payload
-
-    let proposalId = proposal.id
-
-    if (proposalId) {
-      const { error: updateError } = await supabase
-        .from('sistema_proposals')
-        .update({
-          project_id: proposal.project_id ?? null,
-          client_access_id: proposal.client_access_id ?? null,
-          client_name: proposal.client_name ?? null,
-          client_email: proposal.client_email ?? null,
-          title: proposal.title,
-          summary: proposal.summary ?? null,
-          currency: proposal.currency ?? 'ARS',
-          status: proposal.status ?? 'draft',
-          total_amount: proposal.total_amount ?? 0,
-          auto_create_payment: proposal.auto_create_payment ?? false,
-        })
-        .eq('id', proposalId)
-
-      if (updateError) throw updateError
-    } else {
-      const { data: dbAuth, error: dbAuthErr } = await supabase.auth.getUser()
-      if (dbAuthErr || !dbAuth?.user) {
-        throw new Error("No estás autenticado para crear una propuesta.")
-      }
-
-      const newProposalId = crypto.randomUUID()
-
-      console.log("[saveProposal] inserting proposal. project_id:", proposal.project_id, "forced created_by:", dbAuth.user.id)
-
-      const { error: insertError } = await supabase
-        .from('sistema_proposals')
-        .insert({
-          id: newProposalId,
-          project_id: proposal.project_id ?? null,
-          client_access_id: proposal.client_access_id ?? null,
-          client_name: proposal.client_name ?? null,
-          client_email: proposal.client_email ?? null,
-          title: proposal.title,
-          summary: proposal.summary ?? null,
-          currency: proposal.currency ?? 'ARS',
-          status: proposal.status ?? 'draft',
-          total_amount: proposal.total_amount ?? 0,
-          auto_create_payment: proposal.auto_create_payment ?? false,
-          created_by: dbAuth.user.id,
-        })
-
-      if (insertError) throw insertError
-      proposalId = newProposalId
-    }
-
-    if (!proposalId) throw new Error('No se pudo guardar la propuesta')
-
-    // Clear existing sections/items
-    await supabase.from('sistema_proposal_items').delete().eq('proposal_id', proposalId)
-    await supabase.from('sistema_proposal_sections').delete().eq('proposal_id', proposalId)
-
-    // Insert sections with temp_id mapping
-    const sectionIdMap = new Map<string, string>()
-    for (const section of sections) {
-      const { data: insertedSection, error: sectionError } = await supabase
-        .from('sistema_proposal_sections')
-        .insert({
-          proposal_id: proposalId,
-          title: section.title,
-          description: section.description ?? null,
-          moodboard_links: section.moodboard_links ?? [],
-          position: section.position,
-        })
-        .select('id')
-        .single()
-
-      if (sectionError) throw sectionError
-      if (insertedSection?.id) sectionIdMap.set(section.temp_id, insertedSection.id)
-    }
-
-    // Insert items
-    for (const item of items) {
-      const sectionId = item.section_temp_id ? sectionIdMap.get(item.section_temp_id) : null
-      const { error: itemError } = await supabase
-        .from('sistema_proposal_items')
-        .insert({
-          proposal_id: proposalId,
-          section_id: sectionId ?? null,
-          title: item.title,
-          description: item.description ?? null,
-          quantity: item.quantity,
-          unit_price: item.unit_price,
-          total_price: item.total_price,
-          position: item.position,
-        })
-
-      if (itemError) throw itemError
-    }
+    const supabase = await createClient()
+    const { data, error } = await supabase.rpc('sistema_save_proposal', {
+      p_proposal: proposal,
+      p_sections: sections,
+      p_items: items,
+    })
+    if (error) throw error
 
     revalidatePath('/sistema')
-    return { success: true, id: proposalId }
-  } catch (error: any) {
-    console.error('Error saving proposal:', error?.message || error)
-    return { success: false, error }
+    return { success: true, id: data as string }
+  } catch (error) {
+    return failure('guardar', error)
   }
 }
 
-export async function getProposalByToken(token: string) {
+export interface PublicProposal {
+  proposal_number: number | null
+  client_name: string | null
+  client_email: string | null
+  title: string
+  summary: string | null
+  currency: ProposalCurrency
+  status: ProposalStatus
+  public_token: string
+  total_amount: number | null
+  created_at: string | null
+  project: { nombre: string } | null
+  sections: { id: string; title: string; description: string | null; moodboard_links: { label?: string | null; url: string }[] | null }[]
+  items: Pick<ProposalItem, 'id' | 'section_id' | 'title' | 'description' | 'quantity' | 'unit_price' | 'total_price'>[]
+  comments: Pick<ProposalComment, 'id' | 'author_name' | 'content'>[]
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+/** Lo que ve el cliente en el enlace. Devuelve null si el enlace no existe. */
+export async function getProposalByToken(token: string): Promise<PublicProposal | null> {
+  if (!UUID_PATTERN.test(token)) return null
   const supabase = createAdminClient()
 
-  try {
-    const { data: proposal, error } = await supabase
-      .from('sistema_proposals')
-      .select(`
-        *,
-        project:sistema_projects(*)
-      `)
-      .eq('public_token', token)
-      .single()
+  const { data: proposal, error } = await supabase
+    .from('sistema_proposals')
+    .select(`
+      id, proposal_number, client_name, client_email, title, summary, currency, status,
+      public_token, total_amount, created_at, project:sistema_projects(nombre)
+    `)
+    .eq('public_token', token)
+    .maybeSingle()
+  if (error) throw error
+  if (!proposal) return null
 
-    if (error) throw error
-
-    const { data: sections } = await supabase
+  const [sections, items, comments] = await Promise.all([
+    supabase
       .from('sistema_proposal_sections')
-      .select('*')
+      .select('id, title, description, moodboard_links')
       .eq('proposal_id', proposal.id)
-      .order('position', { ascending: true })
-
-    const { data: items } = await supabase
+      .order('position', { ascending: true }),
+    supabase
       .from('sistema_proposal_items')
-      .select('*')
+      .select('id, section_id, title, description, quantity, unit_price, total_price')
       .eq('proposal_id', proposal.id)
-      .order('position', { ascending: true })
-
-    const { data: comments } = await supabase
+      .order('position', { ascending: true }),
+    supabase
       .from('sistema_proposal_comments')
-      .select('*')
+      .select('id, author_name, content')
       .eq('proposal_id', proposal.id)
-      .order('created_at', { ascending: true })
+      .order('created_at', { ascending: true }),
+  ])
+  // Una propuesta a medias podría aceptarse sin haber visto todo.
+  const failed = sections.error || items.error || comments.error
+  if (failed) throw failed
 
-    return { success: true, data: { ...proposal, sections: sections || [], items: items || [], comments: comments || [] } }
-  } catch (error) {
-    console.error('Error fetching proposal by token:', error)
-    return { success: false, error }
-  }
+  const project = Array.isArray(proposal.project) ? proposal.project[0] : proposal.project
+  return {
+    ...proposal,
+    project: project ?? null,
+    sections: sections.data,
+    items: items.data,
+    comments: comments.data,
+  } as PublicProposal
 }
 
-export async function postProposalComment(token: string, content: string, authorName: string, isClient = true) {
-  const supabase = createAdminClient()
-
-  try {
-    const { data: proposal, error: proposalError } = await supabase
-      .from('sistema_proposals')
-      .select('id')
-      .eq('public_token', token)
-      .single()
-
-    if (proposalError || !proposal) throw proposalError || new Error('Propuesta no encontrada')
-
-    const { data, error } = await supabase
-      .from('sistema_proposal_comments')
-      .insert({
-        proposal_id: proposal.id,
-        content,
-        author_name: authorName,
-        is_client: isClient,
-      })
-      .select()
-
-    if (error) throw error
-    return { success: true, data }
-  } catch (error) {
-    console.error('Error posting proposal comment:', error)
-    return { success: false, error }
+/** Respuesta del cliente desde el enlace público. Repetirla no duplica nada. */
+export async function submitProposalDecision(
+  token: string,
+  decision: 'accepted' | 'rejected' | 'changes_requested',
+  comment?: string,
+): Promise<Result<{ status: ProposalStatus }>> {
+  if (typeof token !== 'string' || !UUID_PATTERN.test(token)) {
+    return { success: false, error: 'No encontramos esta propuesta.' }
   }
-}
-
-export async function submitProposalDecision(token: string, status: ProposalStatus) {
-  // El token del cliente solo habilita su decisión, no cualquier estado interno.
-  if (!['accepted', 'rejected', 'changes_requested'].includes(status)) {
-    return { success: false, error: 'La respuesta no es válida.' }
-  }
-  const supabase = createAdminClient()
-
   try {
-    const updates: Pick<ProposalUpdate, 'status' | 'accepted_at' | 'rejected_at' | 'changes_requested_at'> = { status }
-    const now = new Date().toISOString()
-
-    if (status === 'accepted') updates.accepted_at = now
-    if (status === 'rejected') updates.rejected_at = now
-    if (status === 'changes_requested') updates.changes_requested_at = now
-
-    const { data: proposal, error } = await supabase
-      .from('sistema_proposals')
-      .update(updates)
-      .eq('public_token', token)
-      .select()
-      .single()
-
+    const { data, error } = await createAdminClient().rpc('sistema_submit_proposal_decision', {
+      p_token: token,
+      p_decision: decision,
+      p_comment: comment ?? null,
+    })
     if (error) throw error
 
-    let warning: string | null = null
-
-    if (status === 'accepted' && proposal?.auto_create_payment && proposal?.project_id) {
-      if (proposal.currency === 'EUR') {
-        warning = 'La contabilidad aún no soporta EUR. Creá el pago manualmente.'
-      } else {
-        const month = new Date().getMonth() + 1
-        const year = new Date().getFullYear()
-        const { data: payment, error: paymentError } = await supabase
-          .from('accounting_client_payments')
-          .insert({
-            project_id: proposal.project_id,
-            month,
-            year,
-            amount: proposal.total_amount || 0,
-            currency: proposal.currency,
-            status: 'pending',
-            notes: `Propuesta aceptada #${proposal.proposal_number ?? proposal.id}`,
-          })
-          .select('id')
-          .single()
-
-        if (paymentError) {
-          console.error('Error creating payment from proposal:', paymentError)
-          warning = 'La propuesta fue aceptada, pero no se pudo crear el pago automáticamente.'
-        } else if (payment?.id) {
-          await supabase
-            .from('sistema_proposals')
-            .update({ accounting_payment_id: payment.id })
-            .eq('id', proposal.id)
-        }
-      }
+    const result = data as { status: ProposalStatus; payment_failed: boolean }
+    if (result.payment_failed) {
+      console.error('[propuestas] aceptada sin poder crear el cobro automático')
     }
-
     revalidatePath(`/propuesta/${token}`)
-    return { success: true, data: proposal, warning }
+    return { success: true, status: result.status }
   } catch (error) {
-    console.error('Error submitting proposal decision:', error)
-    return { success: false, error }
+    return failure('responder', error)
   }
 }
 
-export async function sendProposalEmail(proposalId: string) {
-  const supabase = await createClient()
-
+/**
+ * Manda la propuesta por correo. `confirmedEmail` es la dirección que vio la
+ * persona al confirmar: si cambió mientras tanto, no se envía.
+ */
+export async function sendProposalEmail(proposalId: string, confirmedEmail?: string): Promise<Result<{ warning?: string }>> {
   try {
+    const supabase = await createClient()
     const { data: proposal, error } = await supabase
       .from('sistema_proposals')
-      .select('*, project:sistema_projects(nombre)')
+      .select('title, summary, status, currency, total_amount, public_token, client_name, client_email, project:sistema_projects(nombre)')
       .eq('id', proposalId)
-      .single()
+      .maybeSingle()
+    if (error) throw error
+    if (!proposal) throw new UserError('La propuesta ya no existe o no tenés permiso para enviarla.')
+    if (proposal.status === 'accepted') throw new UserError('El cliente ya aceptó esta propuesta.')
 
-    if (error || !proposal) throw error
-
-    const toEmail = proposal.client_email
-    const clientName = proposal.client_name || 'Cliente'
-
-    if (!toEmail) {
-      return { success: false, error: 'La propuesta no tiene email de cliente.' }
+    const email = proposal.client_email?.trim()
+    if (!email) throw new UserError('La propuesta no tiene el correo del cliente.')
+    if (confirmedEmail !== undefined && confirmedEmail.trim() !== email) {
+      throw new UserError('El correo del cliente cambió. Revisalo y volvé a enviar.')
     }
 
+    const project = Array.isArray(proposal.project) ? proposal.project[0] : proposal.project
     const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://quepia.com'
-    const link = `${baseUrl}/propuesta/${proposal.public_token}`
-
-    await sendEmail({
+    const sent = await sendEmail({
       type: 'proposal',
-      to: toEmail,
+      to: email,
       data: {
-        clientName,
+        clientName: proposal.client_name || 'Cliente',
         proposalTitle: proposal.title,
         proposalSummary: proposal.summary || '',
-        totalAmount: Number(proposal.total_amount || 0).toFixed(2),
+        totalAmount: Number(proposal.total_amount || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 }),
         currency: proposal.currency,
-        projectName: proposal.project?.nombre || '',
-        actionUrl: link,
+        projectName: project?.nombre || '',
+        actionUrl: `${baseUrl}/propuesta/${proposal.public_token}`,
       },
     })
+    if (!sent.success) {
+      console.error('[propuestas] el correo no salió:', sent.error)
+      throw new UserError('El correo no salió. Revisá la dirección y probá de nuevo.')
+    }
+    if (sent.dev) throw new UserError('El envío de correos no está configurado: no se mandó nada.')
 
-    await supabase
+    // El cliente pudo aceptar mientras salía el correo: eso no se pisa.
+    const { data: updated, error: updateError } = await supabase
       .from('sistema_proposals')
       .update({ status: 'sent', sent_at: new Date().toISOString() })
       .eq('id', proposalId)
+      .neq('status', 'accepted')
+      .select('id')
 
     revalidatePath('/sistema')
+    if (updateError || updated.length === 0) {
+      console.error('[propuestas] enviada sin marcar:', updateError)
+      return { success: true, warning: 'El correo salió, pero la propuesta no se pudo marcar como enviada. No la mandes de nuevo.' }
+    }
     return { success: true }
   } catch (error) {
-    console.error('Error sending proposal email:', error)
-    return { success: false, error }
+    return failure('enviar', error)
   }
 }
 
-interface ProposalTemplateSectionPayload {
-  temp_id: string
-  title: string
-  description?: string | null
-  moodboard_links?: { label: string; url: string }[]
-  position: number
-}
-
-interface ProposalTemplateItemPayload {
-  temp_id: string
-  section_temp_id?: string | null
-  title: string
-  description?: string | null
-  quantity: number
-  unit_price: number
-  total_price: number
-  position: number
-}
-
-export async function saveProposalTemplate(payload: {
+export async function saveProposalTemplate({ sections, items, ...template }: {
   name: string
   description?: string | null
-  currency?: 'ARS' | 'USD' | 'EUR'
-  created_by?: string | null
-  sections: ProposalTemplateSectionPayload[]
-  items: ProposalTemplateItemPayload[]
-}) {
-  const supabase = await createClient()
-
+  currency?: ProposalCurrency
+  sections: SectionPayload[]
+  items: ItemPayload[]
+}): Promise<Result<{ id: string }>> {
   try {
-    const { data: template, error: templateError } = await supabase
-      .from('sistema_proposal_templates')
-      .insert({
-        name: payload.name,
-        description: payload.description ?? null,
-        currency: payload.currency ?? 'ARS',
-        created_by: payload.created_by ?? null,
-      })
-      .select('id')
-      .single()
-
-    if (templateError) throw templateError
-
-    const templateId = template?.id
-    if (!templateId) throw new Error('No se pudo crear la plantilla')
-
-    const sectionIdMap = new Map<string, string>()
-    for (const section of payload.sections) {
-      const { data: insertedSection, error: sectionError } = await supabase
-        .from('sistema_proposal_template_sections')
-        .insert({
-          template_id: templateId,
-          title: section.title,
-          description: section.description ?? null,
-          moodboard_links: section.moodboard_links ?? [],
-          position: section.position,
-        })
-        .select('id')
-        .single()
-
-      if (sectionError) throw sectionError
-      if (insertedSection?.id) sectionIdMap.set(section.temp_id, insertedSection.id)
-    }
-
-    for (const item of payload.items) {
-      const sectionId = item.section_temp_id ? sectionIdMap.get(item.section_temp_id) : null
-      const { error: itemError } = await supabase
-        .from('sistema_proposal_template_items')
-        .insert({
-          template_id: templateId,
-          section_id: sectionId ?? null,
-          title: item.title,
-          description: item.description ?? null,
-          quantity: item.quantity,
-          unit_price: item.unit_price,
-          total_price: item.total_price,
-          position: item.position,
-        })
-
-      if (itemError) throw itemError
-    }
-
-    revalidatePath('/sistema')
-    return { success: true, id: templateId }
-  } catch (error) {
-    console.error('Error saving proposal template:', error)
-    return { success: false, error }
-  }
-}
-
-export async function deleteProposalTemplate(templateId: string) {
-  const supabase = await createClient()
-  try {
-    const { error } = await supabase
-      .from('sistema_proposal_templates')
-      .delete()
-      .eq('id', templateId)
-
+    const supabase = await createClient()
+    const { data, error } = await supabase.rpc('sistema_save_proposal_template', {
+      p_template: template,
+      p_sections: sections,
+      p_items: items,
+    })
     if (error) throw error
+
     revalidatePath('/sistema')
-    return { success: true }
+    return { success: true, id: data as string }
   } catch (error) {
-    console.error('Error deleting proposal template:', error)
-    return { success: false, error }
+    return failure('guardar plantilla', error)
   }
 }
 
-export async function createPaymentFromProposal(proposalId: string) {
-  const supabase = await createClient()
-
+/** Crea el cobro pendiente de una propuesta aceptada, una sola vez. */
+export async function createPaymentFromProposal(proposalId: string): Promise<Result<{ created: boolean }>> {
   try {
-    const { data: proposal, error } = await supabase
-      .from('sistema_proposals')
-      .select('*')
-      .eq('id', proposalId)
-      .single()
-
-    if (error || !proposal) throw error
-
-    if (!proposal.project_id) {
-      return { success: false, error: 'La propuesta no tiene proyecto asociado.' }
-    }
-
-    if (proposal.currency === 'EUR') {
-      return { success: false, error: 'La contabilidad aún no soporta EUR.' }
-    }
-
-    const month = new Date().getMonth() + 1
-    const year = new Date().getFullYear()
-
-    const { data: payment, error: paymentError } = await supabase
-      .from('accounting_client_payments')
-      .insert({
-        project_id: proposal.project_id,
-        month,
-        year,
-        amount: proposal.total_amount || 0,
-        currency: proposal.currency,
-        status: 'pending',
-        notes: `Pago generado desde propuesta #${proposal.proposal_number ?? proposal.id}`,
-      })
-      .select('id')
-      .single()
-
-    if (paymentError) throw paymentError
-
-    await supabase
-      .from('sistema_proposals')
-      .update({ accounting_payment_id: payment?.id ?? null })
-      .eq('id', proposalId)
+    const supabase = await createClient()
+    const { data, error } = await supabase.rpc('sistema_create_proposal_payment', { p_proposal_id: proposalId })
+    if (error) throw error
 
     revalidatePath('/sistema')
-    return { success: true, paymentId: payment?.id }
+    return { success: true, created: Boolean(data?.created) }
   } catch (error) {
-    console.error('Error creating payment from proposal:', error)
-    return { success: false, error }
+    return failure('crear cobro', error)
   }
 }

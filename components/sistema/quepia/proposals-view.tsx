@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { useSearchParams } from "next/navigation"
 import {
   FileText,
   Plus,
@@ -19,8 +20,14 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 import type { ProjectWithChildren, ProposalCurrency, ProposalStatus } from "@/types/sistema"
+import type { ProposalSummary } from "@/lib/sistema/hooks/useProposals"
 import { useProposals, useAllClientAccess, useProposalTemplates } from "@/lib/sistema/hooks"
 import { saveProposal, sendProposalEmail, createPaymentFromProposal, saveProposalTemplate } from "@/lib/sistema/actions/proposals"
+import { describeError } from "@/lib/sistema/describe-error"
+import { formatMoney, moneyToInput, parseMoney } from "@/lib/sistema/money"
+import { useToast } from "@/components/ui/toast-provider"
+import { useConfirm } from "@/components/ui/confirm-provider"
+import { MoneyInput } from "./money-input"
 
 interface ProposalsViewProps {
   projects: ProjectWithChildren[]
@@ -32,7 +39,6 @@ interface SectionDraft {
   title: string
   description: string
   moodboard_links: { label: string; url: string }[]
-  position: number
 }
 
 interface ItemDraft {
@@ -40,11 +46,12 @@ interface ItemDraft {
   section_temp_id: string
   title: string
   description: string
-  quantity: number
-  unit_price: number
-  total_price: number
-  position: number
+  // Tal como se escribieron: se convierten al sumar y al guardar.
+  quantity: string
+  unit_price: string
 }
+
+const lineTotal = (item: ItemDraft) => Math.round((parseMoney(item.quantity) ?? 0) * (parseMoney(item.unit_price) ?? 0) * 100) / 100
 
 const CURRENCIES: ProposalCurrency[] = ["ARS", "USD", "EUR"]
 
@@ -64,6 +71,45 @@ const STATUS_STYLES: Record<ProposalStatus, string> = {
   rejected: "text-red-400 bg-red-500/10",
 }
 
+const EMPTY_FORM = {
+  title: "",
+  summary: "",
+  project_id: "",
+  client_access_id: "",
+  client_name: "",
+  client_email: "",
+  currency: "ARS" as ProposalCurrency,
+  auto_create_payment: false,
+}
+
+type StoredSection = { id: string; title: string; description: string | null; moodboard_links?: { label: string; url: string }[] | null }
+type StoredItem = { id: string; section_id: string | null; title: string; description: string | null; quantity: number; unit_price: number }
+
+function toDrafts(storedSections: StoredSection[], storedItems: StoredItem[]): { sections: SectionDraft[]; items: ItemDraft[] } {
+  const sections = storedSections.map((section) => ({
+    temp_id: section.id,
+    title: section.title,
+    description: section.description || "",
+    moodboard_links: section.moodboard_links || [],
+  }))
+  const known = new Set(sections.map((section) => section.temp_id))
+  // Un ítem sin sección suma en el total: hay que poder verlo y editarlo.
+  if (storedItems.some((item) => !item.section_id || !known.has(item.section_id))) {
+    sections.push({ temp_id: "sin-seccion", title: "Otros", description: "", moodboard_links: [] })
+  }
+  return {
+    sections,
+    items: storedItems.map((item) => ({
+      temp_id: item.id,
+      section_temp_id: item.section_id && known.has(item.section_id) ? item.section_id : "sin-seccion",
+      title: item.title,
+      description: item.description || "",
+      quantity: moneyToInput(item.quantity),
+      unit_price: moneyToInput(item.unit_price),
+    })),
+  }
+}
+
 function flattenProjects(projects: ProjectWithChildren[]): { id: string; nombre: string; color: string }[] {
   const result: { id: string; nombre: string; color: string }[] = []
   const walk = (list: ProjectWithChildren[]) => {
@@ -78,10 +124,13 @@ function flattenProjects(projects: ProjectWithChildren[]): { id: string; nombre:
   return result
 }
 
-export function ProposalsView({ projects, userId }: ProposalsViewProps) {
-  const { proposals, loading, refresh, fetchProposalDetails, deleteProposal } = useProposals()
-  const { clients } = useAllClientAccess()
-  const { templates, fetchTemplateDetails } = useProposalTemplates()
+export function ProposalsView({ projects }: ProposalsViewProps) {
+  const { toast } = useToast()
+  const { confirm } = useConfirm()
+  const searchParams = useSearchParams()
+  const { proposals, loading, error, refresh, fetchProposalDetails, deleteProposal } = useProposals()
+  const { clients, error: clientsError } = useAllClientAccess()
+  const { templates, refresh: refreshTemplates, fetchTemplateDetails } = useProposalTemplates()
 
   const projectOptions = useMemo(() => flattenProjects(projects), [projects])
 
@@ -91,21 +140,16 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
 
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  // Propuesta con una acción en curso (abrir, enviar, cobrar o eliminar).
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const savedDraft = useRef("")
   const [editingId, setEditingId] = useState<string | null>(null)
   const [sourceMode, setSourceMode] = useState<"project" | "client">("project")
-  const [form, setForm] = useState({
-    title: "",
-    summary: "",
-    project_id: "",
-    client_access_id: "",
-    client_name: "",
-    client_email: "",
-    currency: "ARS" as ProposalCurrency,
-    auto_create_payment: false,
-  })
+  const [form, setForm] = useState(EMPTY_FORM)
 
   const [sections, setSections] = useState<SectionDraft[]>([])
   const [items, setItems] = useState<ItemDraft[]>([])
+  const [storedTotal, setStoredTotal] = useState(0)
   const [status, setStatus] = useState<ProposalStatus>("draft")
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("")
   const [templateName, setTemplateName] = useState("")
@@ -119,7 +163,7 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
     objetivos: "",
     funcionalidades: "",
     plazo: "",
-    moneda: "USD",
+    moneda: "ARS",
     rango: "",
   })
 
@@ -138,136 +182,186 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
   }, [proposals, filterProject, filterStatus, search])
 
   const totalAmount = useMemo(() => {
-    return items.reduce((sum, item) => sum + (item.total_price || 0), 0)
-  }, [items])
+    // Una propuesta vieja puede tener importe sin ítems: se conserva.
+    return items.length > 0 ? items.reduce((sum, item) => sum + lineTotal(item), 0) : storedTotal
+  }, [items, storedTotal])
 
-  const resetForm = () => {
-    setEditingId(null)
-    setStatus("draft")
-    setSourceMode("project")
-    setForm({
-      title: "",
-      summary: "",
-      project_id: "",
-      client_access_id: "",
-      client_name: "",
-      client_email: "",
-      currency: "ARS",
-      auto_create_payment: false,
-    })
-    setSections([])
-    setItems([])
+  const openForm = (draft: { form: typeof form; sections: SectionDraft[]; items: ItemDraft[] }) => {
+    setForm(draft.form)
+    setSections(draft.sections)
+    setItems(draft.items)
     setSelectedTemplateId("")
     setTemplateName("")
+    savedDraft.current = JSON.stringify([draft.form, draft.sections, draft.items])
+    setIsModalOpen(true)
   }
 
   const openNew = () => {
-    resetForm()
-    setIsModalOpen(true)
+    setEditingId(null)
+    setStatus("draft")
+    setStoredTotal(0)
+    setSourceMode("project")
+    openForm({ form: EMPTY_FORM, sections: [], items: [] })
+  }
+
+  const closeForm = async () => {
+    if (isSaving) return
+    if (JSON.stringify([form, sections, items]) !== savedDraft.current) {
+      const discard = await confirm({
+        title: "¿Cerrar sin guardar?",
+        description: "Se pierden los cambios de esta propuesta.",
+        confirmText: "Cerrar sin guardar",
+        cancelText: "Seguir editando",
+        tone: "danger",
+      })
+      if (!discard) return
+    }
+    setIsModalOpen(false)
   }
 
   const openEdit = async (proposalId: string) => {
-    const details = await fetchProposalDetails(proposalId)
-    if (!details) return
-
-    setEditingId(details.id)
-    setStatus(details.status)
-    setForm({
-      title: details.title,
-      summary: details.summary || "",
-      project_id: details.project_id || "",
-      client_access_id: details.client_access_id || "",
-      client_name: details.client_name || "",
-      client_email: details.client_email || "",
-      currency: details.currency || "ARS",
-      auto_create_payment: details.auto_create_payment || false,
-    })
-
-    setSections(
-      (details.sections || []).map((s, idx) => ({
-        temp_id: s.id,
-        title: s.title,
-        description: s.description || "",
-        moodboard_links: s.moodboard_links || [],
-        position: idx,
-      }))
-    )
-
-    setItems(
-      (details.items || []).map((i, idx) => ({
-        temp_id: i.id,
-        section_temp_id: i.section_id || (details.sections?.[0]?.id ?? ""),
-        title: i.title,
-        description: i.description || "",
-        quantity: Number(i.quantity || 0),
-        unit_price: Number(i.unit_price || 0),
-        total_price: Number(i.total_price || 0),
-        position: idx,
-      }))
-    )
-
-    setIsModalOpen(true)
+    setBusyId(proposalId)
+    try {
+      const details = await fetchProposalDetails(proposalId)
+      setEditingId(details.id)
+      setStatus(details.status)
+      setStoredTotal(Number(details.total_amount || 0))
+      openForm({
+        form: {
+          title: details.title,
+          summary: details.summary || "",
+          project_id: details.project_id || "",
+          client_access_id: details.client_access_id || "",
+          client_name: details.client_name || "",
+          client_email: details.client_email || "",
+          currency: details.currency || "ARS",
+          auto_create_payment: details.auto_create_payment || false,
+        },
+        ...toDrafts(details.sections || [], details.items || []),
+      })
+    } catch (err) {
+      toast({ title: "No se pudo abrir la propuesta", description: describeError(err), variant: "error" })
+    } finally {
+      setBusyId(null)
+    }
   }
+
+  // Enlace directo a una propuesta (por ejemplo, desde el CRM).
+  const linkedId = searchParams.get("proposal")
+  const openLinked = useRef(openEdit)
+  useEffect(() => {
+    openLinked.current = openEdit
+  })
+  useEffect(() => {
+    if (!linkedId) return
+    void openLinked.current(linkedId)
+    const url = new URL(window.location.href)
+    url.searchParams.delete("proposal")
+    window.history.replaceState({}, "", url)
+  }, [linkedId])
 
   const applyTemplate = async () => {
     if (!selectedTemplateId) return
-    const template = await fetchTemplateDetails(selectedTemplateId)
-    if (!template) return
-
-    setForm((prev) => ({
-      ...prev,
-      title: prev.title || template.name,
-      summary: prev.summary || template.description || "",
-      currency: template.currency || prev.currency,
-    }))
-
-    setSections(
-      (template.sections || []).map((section, idx) => ({
-        temp_id: section.id,
-        title: section.title,
-        description: section.description || "",
-        moodboard_links: section.moodboard_links || [],
-        position: idx,
+    if (sections.length > 0 || items.length > 0) {
+      const replace = await confirm({
+        title: "¿Reemplazar las secciones?",
+        description: "La plantilla reemplaza las secciones e ítems que ya cargaste.",
+        confirmText: "Reemplazar",
+      })
+      if (!replace) return
+    }
+    try {
+      const template = await fetchTemplateDetails(selectedTemplateId)
+      setForm((prev) => ({
+        ...prev,
+        title: prev.title || template.name,
+        summary: prev.summary || template.description || "",
+        currency: template.currency || prev.currency,
       }))
-    )
+      const draft = toDrafts(template.sections, template.items)
+      setSections(draft.sections)
+      setItems(draft.items)
+    } catch (err) {
+      toast({ title: "No se pudo aplicar la plantilla", description: describeError(err), variant: "error" })
+    }
+  }
 
-    setItems(
-      (template.items || []).map((item, idx) => ({
-        temp_id: item.id,
-        section_temp_id: item.section_id || (template.sections?.[0]?.id ?? ""),
-        title: item.title,
-        description: item.description || "",
-        quantity: Number(item.quantity || 0),
-        unit_price: Number(item.unit_price || 0),
-        total_price: Number(item.total_price || 0),
-        position: idx,
-      }))
-    )
+  /** Los datos listos para guardar, o null si hay algo para corregir. */
+  const readContent = () => {
+    const parsed = []
+    for (const [position, item] of items.entries()) {
+      const quantity = parseMoney(item.quantity)
+      const unitPrice = parseMoney(item.unit_price)
+      if (!item.title.trim() || quantity === null || quantity <= 0 || unitPrice === null || unitPrice < 0) {
+        toast({
+          title: `Revisá el ítem «${item.title.trim() || "sin título"}»`,
+          description: "Necesita un título, una cantidad mayor que cero y un precio.",
+          variant: "error",
+        })
+        return null
+      }
+      parsed.push({
+        section_temp_id: item.section_temp_id,
+        title: item.title.trim(),
+        description: item.description.trim() || null,
+        quantity,
+        unit_price: unitPrice,
+        position,
+      })
+    }
+    const untitled = sections.some((section) => !section.title.trim())
+    if (untitled) {
+      toast({ title: "Falta el título de una sección", variant: "error" })
+      return null
+    }
+    const badLink = sections.flatMap((section) => section.moodboard_links).find((link) => link.url.trim() && !/^https?:\/\//i.test(link.url.trim()))
+    if (badLink) {
+      toast({ title: "Revisá los enlaces", description: `«${badLink.url}» tiene que empezar con https://`, variant: "error" })
+      return null
+    }
+    return {
+      items: parsed,
+      sections: sections.map((section, position) => ({
+        ...section,
+        title: section.title.trim(),
+        moodboard_links: section.moodboard_links
+          .filter((link) => link.url.trim())
+          .map((link) => ({ label: link.label.trim(), url: link.url.trim() })),
+        position,
+      })),
+    }
   }
 
   const handleSaveTemplate = async () => {
-    if (!templateName.trim()) return
-    await saveProposalTemplate({
-      name: templateName.trim(),
-      description: form.summary.trim() || null,
-      currency: form.currency,
-      created_by: userId || null,
-      sections: sections.map((section, idx) => ({
-        ...section,
-        position: idx,
-      })),
-      items: items.map((item, idx) => ({
-        ...item,
-        position: idx,
-      })),
-    })
-    setTemplateName("")
+    if (!templateName.trim()) {
+      toast({ title: "Escribí un nombre para la plantilla", variant: "error" })
+      return
+    }
+    const content = readContent()
+    if (!content) return
+    try {
+      const result = await saveProposalTemplate({
+        name: templateName.trim(),
+        description: form.summary.trim() || null,
+        currency: form.currency,
+        ...content,
+      })
+      if (!result.success) {
+        toast({ title: "No se guardó la plantilla", description: result.error, variant: "error" })
+        return
+      }
+      toast({ title: "Plantilla guardada", variant: "success" })
+      setTemplateName("")
+      void refreshTemplates()
+    } catch (err) {
+      toast({ title: "No se guardó la plantilla", description: describeError(err), variant: "error" })
+    }
   }
 
   const applyAIProposal = (parsed: any) => {
     try {
       if (!parsed || !parsed.title || !Array.isArray(parsed.sections)) {
-        alert("El JSON no tiene el formato esperado.")
+        setAiError("La propuesta generada no tiene un formato válido.")
         return
       }
 
@@ -283,29 +377,18 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
           moodboard_links: Array.isArray(section.moodboard_links)
             ? section.moodboard_links.map((l: any) => ({ label: l.label || "Referencia", url: l.url || "" }))
             : [],
-          position: sectionIndex,
         })
 
         if (Array.isArray(section.items)) {
           section.items.forEach((item: any, itemIndex: number) => {
-            const parseNum = (val: any, fallback: number) => {
-              if (typeof val === 'number') return val
-              if (!val) return fallback
-              const stripped = String(val).replace(/[^0-9.-]+/g, '')
-              const n = parseFloat(stripped)
-              return isNaN(n) ? fallback : n
-            }
-            const qty = parseNum(item.quantity, 1)
-            const unit = parseNum(item.unit_price, 0)
             newItems.push({
               temp_id: crypto.randomUUID(),
               section_temp_id: sectionId,
               title: item.title || `Item ${itemIndex + 1}`,
               description: item.description || "",
-              quantity: qty,
-              unit_price: unit,
-              total_price: Number((qty * unit).toFixed(2)),
-              position: newItems.length,
+              // Un importe dudoso queda vacío para completarlo, no se adivina.
+              quantity: moneyToInput(parseMoney(item.quantity) ?? 1),
+              unit_price: moneyToInput(parseMoney(item.unit_price)),
             })
           })
         }
@@ -359,7 +442,6 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
         title: "Nueva sección",
         description: "",
         moodboard_links: [],
-        position: prev.length,
       },
     ])
   }
@@ -397,7 +479,17 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
     )
   }
 
-  const removeSection = (temp_id: string) => {
+  const removeSection = async (temp_id: string) => {
+    const count = items.filter((i) => i.section_temp_id === temp_id).length
+    if (count > 0) {
+      const accepted = await confirm({
+        title: "¿Quitar esta sección?",
+        description: `También se ${count === 1 ? "quita su ítem" : `quitan sus ${count} ítems`}.`,
+        confirmText: "Quitar",
+        tone: "danger",
+      })
+      if (!accepted) return
+    }
     setSections((prev) => prev.filter((s) => s.temp_id !== temp_id))
     setItems((prev) => prev.filter((i) => i.section_temp_id !== temp_id))
   }
@@ -408,12 +500,10 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
       {
         temp_id: crypto.randomUUID(),
         section_temp_id,
-        title: "Nuevo item",
+        title: "Nuevo ítem",
         description: "",
-        quantity: 1,
-        unit_price: 0,
-        total_price: 0,
-        position: prev.length,
+        quantity: "1",
+        unit_price: "",
       },
     ])
   }
@@ -422,11 +512,7 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
     setItems((prev) =>
       prev.map((i) => {
         if (i.temp_id !== temp_id) return i
-        const next = { ...i, ...patch }
-        const qty = Number(next.quantity) || 0
-        const price = Number(next.unit_price) || 0
-        next.total_price = Number((qty * price).toFixed(2))
-        return next
+        return { ...i, ...patch }
       })
     )
   }
@@ -455,20 +541,23 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
   }
 
   const save = async () => {
-    if (!form.title.trim()) return
+    if (!form.title.trim()) {
+      toast({ title: "Falta el título de la propuesta", variant: "error" })
+      return
+    }
+    const content = readContent()
+    if (!content) return
+    if (status === "accepted") {
+      const accepted = await confirm({
+        title: "El cliente ya aceptó esta propuesta",
+        description: "Si la guardás, va a ver los cambios en su enlace. El cobro que ya exista no se modifica.",
+        confirmText: "Guardar igual",
+      })
+      if (!accepted) return
+    }
 
     setIsSaving(true)
     try {
-      const normalizedSections = sections.map((section, index) => ({
-        ...section,
-        position: index,
-      }))
-
-      const groupedItems = items.map((item, index) => ({
-        ...item,
-        position: index,
-      }))
-
       const result = await saveProposal({
         proposal: {
           id: editingId || undefined,
@@ -479,46 +568,108 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
           client_name: form.client_name.trim() || null,
           client_email: form.client_email.trim() || null,
           currency: form.currency,
-          status,
           total_amount: totalAmount,
-          auto_create_payment: form.auto_create_payment,
-          created_by: userId || null,
+          auto_create_payment: form.auto_create_payment && form.currency !== "EUR",
         },
-        sections: normalizedSections,
-        items: groupedItems,
+        ...content,
       })
-
-      if (result.success) {
-        await refresh()
-        setIsModalOpen(false)
-        resetForm()
-      } else {
-        alert(result.error?.message || "Ocurrió un error al guardar la propuesta. Revisá que todos los campos sean válidos.")
+      if (!result.success) {
+        toast({ title: "No se guardó la propuesta", description: result.error, variant: "error" })
+        return
       }
+      toast({ title: "Propuesta guardada", variant: "success" })
+      setIsModalOpen(false)
+      void refresh()
+    } catch (err) {
+      toast({ title: "No se guardó la propuesta", description: describeError(err), variant: "error" })
     } finally {
       setIsSaving(false)
     }
   }
 
-  const handleSend = async (proposalId: string) => {
-    await sendProposalEmail(proposalId)
-    await refresh()
+  const handleSend = async (proposal: ProposalSummary) => {
+    const email = proposal.client_email?.trim()
+    if (!email) {
+      toast({ title: "Falta el correo del cliente", description: "Editá la propuesta y completalo para poder enviarla.", variant: "error" })
+      return
+    }
+    const accepted = await confirm({
+      title: proposal.sent_at ? "¿Volver a enviar la propuesta?" : "¿Enviar la propuesta?",
+      description: `«${proposal.title}», por ${formatMoney(proposal.total_amount, proposal.currency)}, va a ${email}.`,
+      confirmText: "Enviar",
+    })
+    if (!accepted) return
+
+    setBusyId(proposal.id)
+    try {
+      const result = await sendProposalEmail(proposal.id, email)
+      if (!result.success) {
+        toast({ title: "No se envió la propuesta", description: result.error, variant: "error" })
+      } else if (result.warning) {
+        toast({ title: "Propuesta enviada", description: result.warning, variant: "warning" })
+      } else {
+        toast({ title: "Propuesta enviada", description: `Salió para ${email}.`, variant: "success" })
+      }
+      await refresh()
+    } catch {
+      toast({ title: "No sabemos si el correo salió", description: "Se cortó la conexión. Fijate si figura como enviada antes de repetir.", variant: "warning" })
+      await refresh()
+    } finally {
+      setBusyId(null)
+    }
   }
 
-  const handleCopyLink = (token: string) => {
-    const baseUrl = window.location.origin
-    const link = `${baseUrl}/propuesta/${token}`
-    navigator.clipboard.writeText(link)
+  const handleCopyLink = async (token: string) => {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/propuesta/${token}`)
+      toast({ title: "Enlace copiado", variant: "success" })
+    } catch {
+      toast({ title: "No se pudo copiar el enlace", description: "Abrí la propuesta con «Ver» y copialo desde ahí.", variant: "error" })
+    }
   }
 
-  const handleCreatePayment = async (proposalId: string) => {
-    await createPaymentFromProposal(proposalId)
-    await refresh()
+  const handleCreatePayment = async (proposal: ProposalSummary) => {
+    const accepted = await confirm({
+      title: "¿Crear el cobro?",
+      description: `Queda pendiente en Contabilidad: ${formatMoney(proposal.total_amount, proposal.currency)} de ${proposal.project?.nombre || proposal.client_name || "este cliente"}.`,
+      confirmText: "Crear cobro",
+    })
+    if (!accepted) return
+
+    setBusyId(proposal.id)
+    try {
+      const result = await createPaymentFromProposal(proposal.id)
+      if (!result.success) {
+        toast({ title: "No se creó el cobro", description: result.error, variant: "error" })
+      } else {
+        toast({ title: result.created ? "Cobro creado" : "El cobro ya existía", description: "Lo encontrás en Contabilidad, en Pagos.", variant: "success" })
+      }
+      await refresh()
+    } catch (err) {
+      toast({ title: "No se creó el cobro", description: describeError(err), variant: "error" })
+    } finally {
+      setBusyId(null)
+    }
   }
 
-  const handleDelete = async (proposalId: string) => {
-    if (!confirm("¿Eliminar esta propuesta?")) return
-    await deleteProposal(proposalId)
+  const handleDelete = async (proposal: ProposalSummary) => {
+    const accepted = await confirm({
+      title: `¿Eliminar «${proposal.title}»?`,
+      description: `Se borran sus secciones, ítems y comentarios, y el enlace del cliente deja de funcionar. No se puede deshacer.${proposal.accounting_payment_id ? " El cobro en Contabilidad se conserva." : ""}`,
+      confirmText: "Eliminar",
+      tone: "danger",
+    })
+    if (!accepted) return
+
+    setBusyId(proposal.id)
+    try {
+      await deleteProposal(proposal.id)
+      toast({ title: "Propuesta eliminada", variant: "success" })
+    } catch (err) {
+      toast({ title: "No se eliminó la propuesta", description: describeError(err), variant: "error" })
+    } finally {
+      setBusyId(null)
+    }
   }
 
   const clientsForProject = form.project_id
@@ -570,12 +721,24 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
         </select>
       </div>
 
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-red-500/30 px-3 py-2 text-sm text-red-200">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span className="flex-1">No se pudieron cargar las propuestas. {error}</span>
+          <button type="button" onClick={() => void refresh()} className="rounded-md border border-white/10 px-2.5 py-1 text-xs text-white/80 hover:text-white hover:border-white/20">
+            Reintentar
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <div className="flex items-center justify-center py-10">
           <div className="w-6 h-6 border-2 border-quepia-cyan border-t-transparent rounded-full animate-spin" />
         </div>
-      ) : filtered.length === 0 ? (
-        <div className="text-center py-16 text-white/40">No hay propuestas todavía.</div>
+      ) : error && proposals.length === 0 ? null : filtered.length === 0 ? (
+        <div className="text-center py-16 text-white/40">
+          {proposals.length === 0 ? "No hay propuestas todavía." : "Ninguna propuesta coincide con los filtros."}
+        </div>
       ) : (
         <div className="space-y-3">
           {filtered.map((proposal) => (
@@ -597,38 +760,43 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
                 </div>
                 <div className="text-right">
                   <p className="text-sm text-white/60">Total</p>
-                  <p className="text-lg font-semibold text-white">{proposal.currency} {Number(proposal.total_amount || 0).toFixed(2)}</p>
+                  <p className="text-lg font-semibold text-white">{formatMoney(proposal.total_amount, proposal.currency)}</p>
                 </div>
               </div>
 
               <div className="flex flex-wrap gap-2">
                 <button
                   onClick={() => openEdit(proposal.id)}
-                  className="px-3 py-1.5 rounded-lg text-xs bg-white/[0.05] text-white/70 hover:text-white hover:bg-white/[0.08] flex items-center gap-1"
+                  disabled={busyId === proposal.id}
+                  className="disabled:opacity-50 px-3 py-1.5 rounded-lg text-xs bg-white/[0.05] text-white/70 hover:text-white hover:bg-white/[0.08] flex items-center gap-1"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                   Editar
                 </button>
-                <button
-                  onClick={() => handleSend(proposal.id)}
-                  className="px-3 py-1.5 rounded-lg text-xs bg-quepia-cyan/10 text-quepia-cyan hover:bg-quepia-cyan/20 flex items-center gap-1"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  Enviar
-                </button>
+                {proposal.status !== "accepted" && (
+                  <button
+                    onClick={() => handleSend(proposal)}
+                    disabled={busyId === proposal.id}
+                    className="px-3 py-1.5 rounded-lg text-xs bg-quepia-cyan/10 text-quepia-cyan hover:bg-quepia-cyan/20 disabled:opacity-50 flex items-center gap-1"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {proposal.sent_at ? "Volver a enviar" : "Enviar"}
+                  </button>
+                )}
                 {proposal.public_token && (
                   <button
                     onClick={() => handleCopyLink(proposal.public_token)}
                     className="px-3 py-1.5 rounded-lg text-xs bg-white/[0.05] text-white/60 hover:text-white flex items-center gap-1"
                   >
                     <Copy className="h-3.5 w-3.5" />
-                    Copiar link
+                    Copiar enlace
                   </button>
                 )}
                 {proposal.status === "accepted" && !proposal.accounting_payment_id && (
                   <button
-                    onClick={() => handleCreatePayment(proposal.id)}
-                    disabled={proposal.currency === "EUR"}
+                    onClick={() => handleCreatePayment(proposal)}
+                    disabled={proposal.currency === "EUR" || busyId === proposal.id}
+                    title={proposal.currency === "EUR" ? "Contabilidad no admite cobros en euros" : undefined}
                     className={cn(
                       "px-3 py-1.5 rounded-lg text-xs flex items-center gap-1",
                       proposal.currency === "EUR"
@@ -637,7 +805,7 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
                     )}
                   >
                     <DollarSign className="h-3.5 w-3.5" />
-                    Crear pago
+                    Crear cobro
                   </button>
                 )}
                 <button
@@ -648,8 +816,9 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
                   Ver
                 </button>
                 <button
-                  onClick={() => handleDelete(proposal.id)}
-                  className="px-3 py-1.5 rounded-lg text-xs bg-red-500/10 text-red-400 hover:bg-red-500/20 flex items-center gap-1"
+                  onClick={() => handleDelete(proposal)}
+                  disabled={busyId === proposal.id}
+                  className="disabled:opacity-50 px-3 py-1.5 rounded-lg text-xs bg-red-500/10 text-red-400 hover:bg-red-500/20 flex items-center gap-1"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   Eliminar
@@ -662,7 +831,7 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
 
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setIsModalOpen(false)} />
+          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={closeForm} />
           <div className="relative w-full h-[100svh] sm:h-auto sm:max-w-5xl bg-[#0a0a0a] border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-2xl shadow-2xl sm:max-h-[90vh] overflow-hidden flex flex-col">
             <div className="p-4 sm:p-5 border-b border-white/10 flex items-center justify-between">
               <div>
@@ -803,7 +972,7 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
                       onChange={(e) => handleClientSelect(e.target.value)}
                       className="mt-2 w-full bg-white/[0.04] border border-white/10 rounded-lg px-3 py-2 text-white"
                     >
-                      <option value="">Seleccionar cliente</option>
+                      <option value="">{clientsError ? "No se pudieron cargar los clientes" : "Seleccionar cliente"}</option>
                       {(sourceMode === "client" ? clients : clientsForProject).map((client) => (
                         <option key={client.id} value={client.id}>
                           {client.nombre} ({client.email})
@@ -855,18 +1024,21 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
                       className="h-4 w-4"
                     />
                     <span className={cn("text-sm", form.currency === "EUR" ? "text-white/30" : "text-white/60")}>
-                      Crear pago automáticamente al aceptar
+                      Crear el cobro pendiente al aceptar
                     </span>
                   </div>
+                  {form.auto_create_payment && form.currency !== "EUR" && !form.project_id && (
+                    <p className="text-xs text-amber-300">Elegí un proyecto: sin él no se puede crear el cobro.</p>
+                  )}
                   {form.currency === "EUR" && (
-                    <p className="text-xs text-white/30">Contabilidad aún no soporta EUR para pagos automáticos.</p>
+                    <p className="text-xs text-white/30">Contabilidad no admite cobros en euros.</p>
                   )}
                 </div>
               </div>
 
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-semibold text-white">Secciones e items</h4>
+                  <h4 className="text-sm font-semibold text-white">Secciones e ítems</h4>
                   <button
                     onClick={addSection}
                     className="text-xs px-3 py-1.5 rounded-lg bg-white/[0.05] text-white/70 hover:text-white"
@@ -948,27 +1120,34 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
                               <input
                                 value={item.title}
                                 onChange={(e) => updateItem(item.temp_id, { title: e.target.value })}
+                                aria-label="Título del ítem"
+                                placeholder="Título"
                                 className="lg:col-span-2 bg-white/[0.04] border border-white/10 rounded-lg px-2 py-1.5 text-white text-xs"
                               />
                               <input
                                 value={item.description}
                                 onChange={(e) => updateItem(item.temp_id, { description: e.target.value })}
+                                aria-label="Descripción del ítem"
+                                placeholder="Descripción"
                                 className="lg:col-span-2 bg-white/[0.04] border border-white/10 rounded-lg px-2 py-1.5 text-white text-xs"
                               />
-                              <input
-                                type="number"
+                              <MoneyInput
                                 value={item.quantity}
-                                onChange={(e) => updateItem(item.temp_id, { quantity: Number(e.target.value) })}
-                                className="bg-white/[0.04] border border-white/10 rounded-lg px-2 py-1.5 text-white text-xs"
+                                onValueChange={(quantity) => updateItem(item.temp_id, { quantity })}
+                                aria-label="Cantidad"
+                                placeholder="Cantidad"
+                                className="w-full bg-white/[0.04] border border-white/10 rounded-lg px-2 py-1.5 text-white text-xs"
                               />
-                              <input
-                                type="number"
+                              <MoneyInput
                                 value={item.unit_price}
-                                onChange={(e) => updateItem(item.temp_id, { unit_price: Number(e.target.value) })}
-                                className="bg-white/[0.04] border border-white/10 rounded-lg px-2 py-1.5 text-white text-xs"
+                                onValueChange={(unit_price) => updateItem(item.temp_id, { unit_price })}
+                                currency={form.currency}
+                                aria-label="Precio unitario"
+                                placeholder="Precio"
+                                className="w-full bg-white/[0.04] border border-white/10 rounded-lg px-2 py-1.5 text-white text-xs"
                               />
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs text-white/70">{form.currency} {Number(item.total_price || 0).toFixed(2)}</span>
+                                <span className="text-xs text-white/70">{formatMoney(lineTotal(item), form.currency)}</span>
                                 <button
                                   onClick={() => removeItem(item.temp_id)}
                                   className="text-xs text-red-400 hover:text-red-300"
@@ -982,7 +1161,7 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
                             onClick={() => addItem(section.temp_id)}
                             className="text-xs text-white/50 hover:text-white"
                           >
-                            + Agregar item
+                            + Agregar ítem
                           </button>
                         </div>
                       </div>
@@ -994,11 +1173,11 @@ export function ProposalsView({ projects, userId }: ProposalsViewProps) {
 
             <div className="p-5 border-t border-white/10 flex items-center justify-between">
               <div className="text-sm text-white/60">
-                Total: <span className="text-white font-semibold">{form.currency} {totalAmount.toFixed(2)}</span>
+                Total: <span className="text-white font-semibold">{formatMoney(totalAmount, form.currency)}</span>
               </div>
               <div className="flex gap-2">
                 <button
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={closeForm}
                   className="px-4 py-2 rounded-lg text-sm bg-white/5 text-white/60 hover:text-white"
                 >
                   Cancelar

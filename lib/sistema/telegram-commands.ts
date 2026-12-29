@@ -1099,7 +1099,7 @@ export async function handleLeadAProyecto(args: string): Promise<string> {
 
   if (!admin) return `❌ No encontré un usuario administrador para asignar el proyecto.`
 
-  const result = await createProjectFromLead(leadId, admin.id)
+  const result = await createProjectFromLead(leadId)
   if (!result.success) return `❌ Error: ${String((result as any).error ?? 'desconocido')}`
 
   return `✅ Proyecto creado desde lead "${lead.company_name}"\nID proyecto: ${shortId(result.projectId ?? '')}`

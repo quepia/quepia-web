@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/sistema/supabase/client'
+import { describeError, UserError } from '@/lib/sistema/describe-error'
 import type { Proposal, ProposalWithDetails, ProposalComment } from '@/types/sistema'
 import type { Project } from '@/types/sistema'
 
@@ -22,7 +23,6 @@ export function useProposals(projectId?: string) {
 
   const fetchProposals = useCallback(async () => {
     try {
-      setLoading(true)
       const supabase = createClient()
       let query = supabase
         .from('sistema_proposals')
@@ -44,7 +44,7 @@ export function useProposals(projectId?: string) {
       setError(null)
     } catch (err) {
       console.error('Error fetching proposals:', err)
-      setError(err instanceof Error ? err.message : 'Error fetching proposals')
+      setError(describeError(err))
     } finally {
       setLoading(false)
     }
@@ -54,67 +54,40 @@ export function useProposals(projectId?: string) {
     fetchProposals()
   }, [fetchProposals])
 
-  const fetchProposalDetails = useCallback(async (proposalId: string): Promise<ProposalDetails | null> => {
-    try {
-      const supabase = createClient()
-      const { data: proposal, error: proposalError } = await supabase
-        .from('sistema_proposals')
-        .select(`
-          *,
-          project:sistema_projects(*)
-        `)
-        .eq('id', proposalId)
-        .single()
+  // Si falta una parte, falla entera: editar una propuesta a medias y guardarla
+  // borraría lo que no se llegó a cargar.
+  const fetchProposalDetails = useCallback(async (proposalId: string): Promise<ProposalDetails> => {
+    const supabase = createClient()
+    const [proposal, sections, items, comments] = await Promise.all([
+      supabase.from('sistema_proposals').select('*, project:sistema_projects(*)').eq('id', proposalId).maybeSingle(),
+      supabase.from('sistema_proposal_sections').select('*').eq('proposal_id', proposalId).order('position', { ascending: true }),
+      supabase.from('sistema_proposal_items').select('*').eq('proposal_id', proposalId).order('position', { ascending: true }),
+      supabase.from('sistema_proposal_comments').select('*').eq('proposal_id', proposalId).order('created_at', { ascending: true }),
+    ])
+    const failed = proposal.error || sections.error || items.error || comments.error
+    if (failed) throw failed
+    if (!proposal.data) throw new UserError('Esta propuesta ya no existe.')
 
-      if (proposalError || !proposal) throw proposalError
-
-      const { data: sections } = await supabase
-        .from('sistema_proposal_sections')
-        .select('*')
-        .eq('proposal_id', proposalId)
-        .order('position', { ascending: true })
-
-      const { data: items } = await supabase
-        .from('sistema_proposal_items')
-        .select('*')
-        .eq('proposal_id', proposalId)
-        .order('position', { ascending: true })
-
-      const { data: comments } = await supabase
-        .from('sistema_proposal_comments')
-        .select('*')
-        .eq('proposal_id', proposalId)
-        .order('created_at', { ascending: true })
-
-      return {
-        ...(proposal as ProposalDetails),
-        sections: sections || [],
-        items: items || [],
-        comments: comments || [],
-      }
-    } catch (err) {
-      console.error('Error fetching proposal details:', err)
-      return null
+    return {
+      ...(proposal.data as ProposalDetails),
+      sections: sections.data || [],
+      items: items.data || [],
+      comments: comments.data || [],
     }
   }, [])
 
-  const deleteProposal = useCallback(async (proposalId: string): Promise<boolean> => {
-    try {
-      const supabase = createClient()
-      const { error: deleteError } = await supabase
-        .from('sistema_proposals')
-        .delete()
-        .eq('id', proposalId)
+  const deleteProposal = useCallback(async (proposalId: string): Promise<void> => {
+    const supabase = createClient()
+    const { data, error: deleteError } = await supabase
+      .from('sistema_proposals')
+      .delete()
+      .eq('id', proposalId)
+      .select('id')
 
-      if (deleteError) throw deleteError
-      await fetchProposals()
-      return true
-    } catch (err) {
-      console.error('Error deleting proposal:', err)
-      setError(err instanceof Error ? err.message : 'Error deleting proposal')
-      return false
-    }
-  }, [fetchProposals])
+    if (deleteError) throw deleteError
+    if (!data?.length) throw new UserError('La propuesta ya no existe o no tenés permiso para eliminarla.')
+    setProposals((current) => current.filter((proposal) => proposal.id !== proposalId))
+  }, [])
 
   return {
     proposals,
@@ -141,7 +114,6 @@ export function useAllClientAccess() {
 
   const fetchClients = useCallback(async () => {
     try {
-      setLoading(true)
       const supabase = createClient()
       const { data, error: fetchError } = await supabase
         .from('sistema_client_access')
@@ -153,7 +125,7 @@ export function useAllClientAccess() {
       setError(null)
     } catch (err) {
       console.error('Error fetching client access:', err)
-      setError(err instanceof Error ? err.message : 'Error fetching clients')
+      setError(describeError(err))
     } finally {
       setLoading(false)
     }
