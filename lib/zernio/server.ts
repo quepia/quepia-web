@@ -28,11 +28,13 @@ export type QuepiaSession = {
 
 export class ZernioRouteError extends Error {
   status: number
+  details?: Record<string, unknown>
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, details?: Record<string, unknown>) {
     super(message)
     this.name = "ZernioRouteError"
     this.status = status
+    if (details) this.details = details
   }
 }
 
@@ -243,7 +245,7 @@ export async function syncProjectAccounts(integration: Record<string, unknown>) 
 
 export function apiErrorResponse(error: unknown) {
   if (error instanceof ZernioRouteError) {
-    return { status: error.status, message: error.message }
+    return { status: error.status, message: error.message, ...(error.details ? { details: error.details } : {}) }
   }
   if (error instanceof ZernioApiError) {
     return {
@@ -256,4 +258,33 @@ export function apiErrorResponse(error: unknown) {
     status: 500,
     message: error instanceof Error ? error.message : "Error inesperado en la integración con Zernio",
   }
+}
+
+/**
+ * Detalles que se pueden mostrar fuera del servidor. De un error de Zernio solo
+ * pasan los campos que ayudan a decidir qué hacer; el resto del cuerpo no sale.
+ */
+export function publicErrorDetails(error: unknown): Record<string, unknown> | undefined {
+  if (error instanceof ZernioRouteError) return error.details
+  if (!(error instanceof ZernioApiError)) return undefined
+  const payload = error.payload || {}
+  const record = (value: unknown) => value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {}
+  const nested = record(payload.error)
+  const sources = [record(payload.details), record(nested.details), nested, payload]
+  const text = (key: string) => sources.map((source) => source[key])
+    .find((value): value is string => typeof value === "string" && value.length > 0 && value.length <= 200)
+  const seconds = error.retryAfterSeconds
+    ?? sources.map((source) => source.retryAfterSeconds).find((value): value is number => typeof value === "number")
+  const details = {
+    provider_status: error.status,
+    provider_code: text("code"),
+    retry_after_seconds: seconds,
+    rate_limited_until: text("rateLimitedUntil"),
+    existing_post_id: text("existingPostId"),
+    account_id: text("accountId"),
+    platform: text("platform"),
+  }
+  return Object.fromEntries(Object.entries(details).filter(([, value]) => value !== undefined))
 }

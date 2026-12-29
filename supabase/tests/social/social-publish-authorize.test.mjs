@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { IDS } from "./harness.mjs"
-import { createEditorialDb, grantMcpCapabilities, mcpRpc, OAUTH_CLIENT_2_ID, OAUTH_CLIENT_ID } from "./editorial-harness.mjs"
+import { createEditorialDb, grantMcpCapabilities, mcpRpc, OAUTH_CLIENT_2_ID, OAUTH_CLIENT_ID, SESSION_ID } from "./editorial-harness.mjs"
 
 // social_publish_authorize: las consultas aceptan el permiso de solo lectura
 // social.analytics.read; las escrituras siguen exigiendo social.publish.write.
@@ -50,4 +50,30 @@ test("sin administrador global no hay acceso, ni siquiera de lectura", async () 
 test("acción desconocida rechazada", async () => {
   const result = await authorize("social_delete_everything")
   assert.equal(result.error.code, "invalid_request")
+})
+
+const lastAudit = async () => (await db.query("SELECT * FROM private.mcp_audit_log ORDER BY id DESC LIMIT 1")).rows[0]
+
+test("la auditoría identifica la conexión y la sesión", async () => {
+  await authorize("social_list_publications")
+  const read = await lastAudit()
+  assert.deepEqual([read.event_type, read.client_id, read.session_id, read.capability],
+    ["tool.read", OAUTH_CLIENT_ID, SESSION_ID, "social.analytics.read"])
+  await authorize("social_publish_task", {}, { userId: IDS.admin2, clientId: OAUTH_CLIENT_2_ID })
+  const write = await lastAudit()
+  assert.deepEqual([write.event_type, write.client_id, write.session_id], ["tool.write", OAUTH_CLIENT_2_ID, SESSION_ID])
+})
+
+test("una lectura permitida no pide antes el permiso de publicar", async () => {
+  // Se envuelve mcp_authorize para ver qué permisos se le piden.
+  await db.exec(`
+    CREATE TABLE private.asked(capability text);
+    ALTER FUNCTION private.mcp_authorize(TEXT, TEXT, TEXT, BOOLEAN) RENAME TO mcp_authorize_original;
+    CREATE FUNCTION private.mcp_authorize(a TEXT, b TEXT, c TEXT DEFAULT 'read', d BOOLEAN DEFAULT true) RETURNS JSONB
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+    BEGIN INSERT INTO private.asked VALUES (a); RETURN private.mcp_authorize_original(a, b, c, d); END $$;`)
+  await authorize("social_list_publications")
+  await authorize("social_publish_task")
+  const { rows } = await db.query("SELECT capability FROM private.asked")
+  assert.deepEqual(rows.map((row) => row.capability), ["social.analytics.read", "social.publish.write"])
 })

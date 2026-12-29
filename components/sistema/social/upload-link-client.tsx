@@ -33,8 +33,6 @@ const EXTENSION_TYPES: Record<string, string> = {
   webp: "image/webp",
   mp4: "video/mp4",
   mov: "video/quicktime",
-  webm: "video/webm",
-  m4v: "video/x-m4v",
 }
 const ACCEPT = Object.keys(EXTENSION_TYPES).map((extension) => `.${extension}`).join(",")
 const MAX_BYTES = 250 * 1024 * 1024
@@ -101,7 +99,7 @@ export function UploadLinkClient({ token }: { token: string }) {
       setTransfers((current) => [...current, { key, taskId, name: file.name, progress: 0, error: null }])
       const contentType = contentTypeOf(file)
       try {
-        if (!contentType) throw new Error("Formato no compatible. Usá JPG, PNG, WEBP, MP4, MOV, WEBM o M4V.")
+        if (!contentType) throw new Error("Formato no compatible. Usá JPG, PNG, WEBP, MP4 o MOV.")
         if (file.size > MAX_BYTES) throw new Error("El archivo supera 250 MB")
         const signed = await call<{ upload_url: string; upload_path: string }>(token, {
           op: "sign", task_id: taskId, filename: file.name, content_type: contentType, size_bytes: file.size,

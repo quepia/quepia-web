@@ -13,10 +13,10 @@ export const dynamic = "force-dynamic"
 
 type RouteContext = { params: Promise<{ publicationId: string }> }
 
-async function loadPublication(publicationId: string) {
+async function loadPublication(publicationId: string, options?: { requireZernioPost?: boolean }) {
   const session = await getQuepiaSession()
   assertAdmin(session)
-  const publication = await loadPublicationRecord(publicationId)
+  const publication = await loadPublicationRecord(publicationId, options)
   await assertProjectAccess(session, publication.project_id)
   return { publication }
 }
@@ -38,7 +38,7 @@ export async function GET(_request: Request, context: RouteContext) {
 export async function DELETE(_request: Request, context: RouteContext) {
   try {
     const { publicationId } = await context.params
-    const { publication } = await loadPublication(publicationId)
+    const { publication } = await loadPublication(publicationId, { requireZernioPost: false })
     return NextResponse.json({ publication: await cancelPublication(publication) })
   } catch (error) {
     const normalized = apiErrorResponse(error)
@@ -53,7 +53,7 @@ export async function POST(request: Request, context: RouteContext) {
       return NextResponse.json({ error: "Acción no compatible" }, { status: 400 })
     }
     const { publicationId } = await context.params
-    const { publication } = await loadPublication(publicationId)
+    const { publication } = await loadPublication(publicationId, { requireZernioPost: false })
     return NextResponse.json({ publication: await retryPublication(publication) })
   } catch (error) {
     const normalized = apiErrorResponse(error)

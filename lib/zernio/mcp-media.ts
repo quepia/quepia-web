@@ -5,9 +5,9 @@ import path from "node:path"
 import { ASSET_BUCKET, sanitizeFilename } from "@/lib/sistema/assets-storage"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { downloadPublicFile } from "@/lib/zernio/public-download"
-import { ZERNIO_REEL_MAX_SOURCE_BYTES } from "@/lib/zernio/publishing-rules"
+import { isInstagramVideoType, ZERNIO_REEL_MAX_SOURCE_BYTES } from "@/lib/zernio/publishing-rules"
 import { ZernioRouteError } from "@/lib/zernio/server"
-import type { PublishTaskRow } from "@/lib/zernio/publish-task"
+import { APPROVABLE_ASSET_STATUSES, type PublishTaskRow } from "@/lib/zernio/publish-task"
 
 // Medios que llegan desde el MCP: archivos locales subidos con una URL firmada
 // (Claude Code) o videos/imágenes generados por IA en una URL pública.
@@ -52,6 +52,19 @@ function assertAllowedType(contentType: string) {
   return normalized
 }
 
+/** Un Reel en WEBM o M4V se rechazaba recién al publicar: se corta al subirlo. */
+function assertReelFormat(contentType: string) {
+  if (contentType.startsWith("video/") && !isInstagramVideoType(contentType)) {
+    throw new ZernioRouteError(415, `Un Reel tiene que ser MP4 o MOV (H.264) y este video es ${contentType}. Convertilo antes de subirlo.`)
+  }
+}
+
+function formatWarnings(contentTypes: string[]) {
+  return contentTypes.some((type) => type.startsWith("video/") && !isInstagramVideoType(type))
+    ? ["Los videos WEBM y M4V quedan guardados en la tarjeta, pero Instagram no los acepta (ni en Reel, ni en historia, ni en carrusel). Para publicarlos ahí, subilos en MP4 o MOV."]
+    : []
+}
+
 function mcpPrefix(task: PublishTaskRow) {
   return `${task.project_id}/${task.id}/mcp/`
 }
@@ -66,8 +79,11 @@ export async function createMcpMediaUpload(task: PublishTaskRow, input: {
   filename: string
   content_type: string
   size_bytes: number
+  as_reel?: boolean
 }) {
   const contentType = assertAllowedType(input.content_type)
+  if (input.as_reel) assertReelFormat(contentType)
+  const warnings = formatWarnings([contentType])
   if (!Number.isInteger(input.size_bytes) || input.size_bytes <= 0 || input.size_bytes > MCP_MEDIA_MAX_BYTES) {
     throw new ZernioRouteError(413, "El archivo debe pesar menos de 250 MB")
   }
@@ -85,18 +101,23 @@ export async function createMcpMediaUpload(task: PublishTaskRow, input: {
     expires_in_seconds: MCP_UPLOAD_URL_TTL_SECONDS,
     curl: `curl -sS -X PUT -H "Content-Type: ${contentType}" --data-binary @<archivo-local> "<upload_url>"`,
     next_step: "After the PUT succeeds, call social_attach_media with this upload_path.",
+    ...(warnings.length ? { warnings } : {}),
   }
 }
 
 // --- Importación desde URL pública (la defensa SSRF está en public-download) ---
 
-async function downloadPublicMedia(raw: string) {
+async function downloadPublicMedia(raw: string, checkFormat: (contentType: string) => void) {
   const { bytes, contentType, url } = await downloadPublicFile(raw, {
     maxBytes: MCP_MEDIA_MAX_BYTES,
     // Algunos CDNs devuelven application/octet-stream: se acepta la extensión.
-    inspect: (declared, finalUrl) => assertAllowedType(
-      ALLOWED_TYPES[declared] ? declared : EXTENSION_TYPES[path.extname(finalUrl.pathname).toLowerCase()] || declared,
-    ),
+    inspect: (declared, finalUrl) => {
+      const contentType = assertAllowedType(
+        ALLOWED_TYPES[declared] ? declared : EXTENSION_TYPES[path.extname(finalUrl.pathname).toLowerCase()] || declared,
+      )
+      checkFormat(contentType)
+      return contentType
+    },
   })
   return { bytes, contentType, filename: path.basename(url.pathname) || "pieza" }
 }
@@ -134,6 +155,9 @@ export async function attachMcpMedia(params: {
   const { task, actorUserId, items } = params
   if (!items.length || items.length > 10) throw new ZernioRouteError(400, "Enviá entre 1 y 10 archivos")
   const admin = createAdminClient()
+  // Un único video sin tipo indicado entra como Reel.
+  const becomesReel = params.assetType === "reel" || (!params.assetType && items.length === 1)
+  const checkFormat = (contentType: string) => { if (becomesReel) assertReelFormat(contentType) }
 
   const stored: Array<{ storagePath: string; contentType: string; size: number; filename: string; name?: string }> = []
   const createdPaths: string[] = []
@@ -143,10 +167,12 @@ export async function attachMcpMedia(params: {
         throw new ZernioRouteError(400, "Cada archivo necesita source_url o upload_path, no ambos")
       }
       if (item.upload_path) {
-        stored.push({ ...await verifyUploadedObject(task, item.upload_path), name: item.name })
+        const uploaded = await verifyUploadedObject(task, item.upload_path)
+        checkFormat(uploaded.contentType)
+        stored.push({ ...uploaded, name: item.name })
         continue
       }
-      const downloaded = await downloadPublicMedia(item.source_url!)
+      const downloaded = await downloadPublicMedia(item.source_url!, checkFormat)
       const storagePath = storagePathFor(task, downloaded.filename, downloaded.contentType)
       const { error } = await admin.storage.from(ASSET_BUCKET).upload(storagePath, downloaded.bytes, {
         contentType: downloaded.contentType,
@@ -212,7 +238,8 @@ export async function attachMcpMedia(params: {
       }
       assets.push({ ...asset, file_type: file.contentType, file_size: file.size })
     }
-    return { assets, asset_type: assetType, group_id: groupId }
+    const warnings = formatWarnings(stored.map((file) => file.contentType))
+    return { assets, asset_type: assetType, group_id: groupId, ...(warnings.length ? { warnings } : {}) }
   } catch (error) {
     if (createdPaths.length) await admin.storage.from(ASSET_BUCKET).remove(createdPaths)
     throw error
@@ -259,8 +286,6 @@ export async function removeMcpMedia(task: PublishTaskRow, assetId: string) {
 
 // --- Aprobación al publicar -------------------------------------------------
 
-const APPROVABLE_STATUSES = ["pending_review", "approved_internal"]
-
 /**
  * El administrador confirmó en la conversación que estas piezas son las
  * finales: se marcan como aprobadas para que la historia se pueda programar
@@ -284,14 +309,14 @@ export async function approveMcpAssets(task: PublishTaskRow, assetIds: string[])
       `${blocked.map((asset) => `"${asset.nombre}"`).join(", ")} tiene cambios pedidos. Subí la versión corregida o resolvelo en el panel antes de publicar.`,
     )
   }
-  const pending = (assets || []).filter((asset) => APPROVABLE_STATUSES.includes(asset.approval_status)).map((asset) => asset.id)
+  const pending = (assets || []).filter((asset) => APPROVABLE_ASSET_STATUSES.includes(asset.approval_status)).map((asset) => asset.id)
   if (!pending.length) return { approved_asset_ids: [] as string[] }
   const { data: updated, error: updateError } = await admin
     .from("sistema_assets")
     .update({ approval_status: "approved_final" })
     .eq("task_id", task.id)
     .in("id", pending)
-    .in("approval_status", APPROVABLE_STATUSES)
+    .in("approval_status", APPROVABLE_ASSET_STATUSES)
     .select("id")
   if (updateError) throw new ZernioRouteError(500, `No se pudieron aprobar las piezas: ${updateError.message}`)
   return { approved_asset_ids: (updated || []).map((asset) => asset.id as string) }

@@ -112,7 +112,11 @@ export async function POST(request: Request) {
       case "cards":
         return json({ ok: true, data: await listCards(grant) })
       case "sign": {
-        const upload = await createMcpMediaUpload(await grantedTask(grant, input.task_id), input)
+        const upload = await createMcpMediaUpload(
+          await grantedTask(grant, input.task_id),
+          // Por este enlace cada video entra solo, es decir, como Reel.
+          { ...input, as_reel: input.content_type.startsWith("video/") },
+        )
         return json({ ok: true, data: { upload_url: upload.upload_url, upload_path: upload.upload_path, headers: upload.headers } })
       }
       case "attach": {

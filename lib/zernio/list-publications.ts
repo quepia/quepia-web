@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { ZernioApiError, zernioRequest } from "./client"
+import { isUnconfirmed, resolveUnconfirmedPublication, UNCONFIRMED_COLUMNS, type UnconfirmedPublication } from "./reconcile-publication"
 
 // Listado de publicaciones para social_list_publications (MCP) y vistas web.
 //
@@ -71,7 +72,7 @@ export type PublicationTargetRow = {
   last_verified_at: string | null
 }
 
-export type SyncOutcome = "verified" | "sync_failed" | "provider_not_found" | "superseded"
+export type SyncOutcome = "verified" | "sync_failed" | "provider_not_found" | "superseded" | "unconfirmed"
 
 export type DestinationStatus = "unscheduled" | "scheduled" | "published" | "failed" | "unverifiable" | "cancelled"
 
@@ -193,6 +194,11 @@ export function publicationDestinations(
     }
     if (publication.status === "cancelled") {
       destinations.push(destination({ ...common, verification_status: "cancelled", reason: null }))
+      continue
+    }
+    // Un envío sin confirmar no es «sin programar»: puede haber salido.
+    if (isUnconfirmed(publication) && (sync === "unconfirmed" || syncUnavailable)) {
+      destinations.push(destination({ ...common, verification_status: "unverifiable", reason: "send_not_confirmed" }))
       continue
     }
     if (publication.status === "draft" || (publication.status === "preparing" && !publication.zernio_post_id)) {
@@ -356,6 +362,26 @@ async function refreshPending(admin: Admin, input: ListPublicationsInput) {
   return outcomes
 }
 
+/**
+ * Envíos que quedaron «preparing» sin identificador: se le pregunta a Zernio si
+ * los tiene. Tampoco acá se envía nada; si Zernio no responde, quedan igual.
+ */
+async function settleUnconfirmed(admin: Admin, input: ListPublicationsInput, outcomes: Map<string, SyncOutcome>) {
+  const { data, error } = await scopedPublications(admin, UNCONFIRMED_COLUMNS, input)
+    .eq("status", "preparing")
+    .limit(SYNC_LIMIT)
+  if (error) throw new Error(error.message)
+  await Promise.all(((data || []) as UnconfirmedPublication[]).filter(isUnconfirmed).slice(0, SYNC_CONCURRENCY).map(async (row) => {
+    try {
+      const { outcome } = await resolveUnconfirmedPublication(row)
+      outcomes.set(row.id, outcome === "pending" ? "unconfirmed" : "verified")
+    } catch (error) {
+      console.warn("[Zernio] Envío sin confirmar", row.id, error instanceof Error ? error.message : "error")
+      outcomes.set(row.id, "sync_failed")
+    }
+  }))
+}
+
 async function loadTargets(admin: Admin, rows: PublicationListRow[]) {
   const taskIds = [...new Set(rows.map((row) => row.task_id).filter((id): id is string => Boolean(id)))]
   if (!taskIds.length) return { targets: [] as PublicationTargetRow[], available: true }
@@ -374,6 +400,7 @@ export async function listProjectPublications(input: ListPublicationsInput) {
 
   // 1. Refrescar desde Zernio todo lo pendiente del alcance, sin filtrar estados.
   const outcomes = await refreshPending(admin, input)
+  await settleUnconfirmed(admin, input, outcomes)
 
   // 2. Recién ahora aplicar el filtro de estados sobre los datos refrescados.
   let query = scopedPublications(admin, LIST_PUBLICATION_COLUMNS, input)

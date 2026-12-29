@@ -212,7 +212,7 @@ export const SOCIAL_PUBLISHING_TOOLS: ReadonlyArray<{
     action: "attach-media",
     title: "Attach videos or images to a card",
     purpose:
-      "Adds up to 10 files to a card as assets: each item is either a public https source_url the server downloads (videos or images generated with AI, max 250 MB) or an upload_path from social_create_media_upload. One video becomes a reel, several files a carousel in the given order. Returns the asset ids to publish. Nothing is published.",
+      "Adds up to 10 files to a card as assets: each item is either a public https source_url the server downloads (videos or images generated with AI, max 250 MB) or an upload_path from social_create_media_upload. One video becomes a reel, several files a carousel in the given order. Returns the asset ids to publish, plus warnings when a format will not work on Instagram. Nothing is published.",
     inputSchema: socialAttachMediaInputSchema,
     destructive: false,
     idempotent: false,
@@ -234,7 +234,7 @@ export const SOCIAL_PUBLISHING_TOOLS: ReadonlyArray<{
     action: "publish",
     title: "Publish, schedule or draft a card's post",
     purpose:
-      "Sends a card's post to the client's accounts through Zernio. mode draft leaves it in Zernio for review, schedule hands it to Zernio to publish at scheduled_for, now publishes immediately. content is the final caption and is also saved as the card's copy unless save_copy_to_task is false. With publication_id it edits an existing draft or scheduled publication (copy, accounts, assets, time, or switching between draft and schedule) instead of creating one. Stories need approved pieces: when the user confirmed the images are final, pass approve_assets true and they are approved in the same call. Repeating with the same idempotency_key returns the same publication and never posts twice. Before mode now or schedule, confirm accounts, copy, media and time with the user.",
+      "Sends a card's post to the client's accounts through Zernio. mode draft leaves it in Zernio for review, schedule hands it to Zernio to publish at scheduled_for, now publishes immediately. content is the final caption and, once Zernio accepts the post, is also saved as the card's copy unless save_copy_to_task is false; a refused call leaves the card untouched. Scheduling also sets the card's planned publish date to its next scheduled post. With publication_id it edits an existing draft or scheduled publication (copy, accounts, assets, time, or switching between draft and schedule) instead of creating one. Stories need approved pieces: when the user confirmed the images are final, pass approve_assets true and they are approved in the same call. Repeating the same request with the same idempotency_key returns the same publication and never posts twice. If the error details say outcome unconfirmed, do not create another one: check social_list_publications after a few minutes or repeat the same call. Before mode now or schedule, confirm accounts, copy, media and time with the user.",
     inputSchema: socialPublishTaskInputSchema,
     destructive: false,
     idempotent: true,
@@ -245,7 +245,7 @@ export const SOCIAL_PUBLISHING_TOOLS: ReadonlyArray<{
     action: "cancel",
     title: "Cancel a draft or scheduled publication",
     purpose:
-      "Deletes a draft or scheduled post in Zernio so it is never published, and marks it cancelled in Quepia. Already published posts cannot be cancelled. To publish it later, create a new publication with social_publish_task and a new idempotency_key. Only when the user asked to cancel it.",
+      "Deletes a draft or scheduled post in Zernio so it is never published, and marks it cancelled in Quepia. Already published posts cannot be cancelled. One stuck in preparing is first looked up in Zernio, so it can be cancelled safely. To publish it later, create a new publication with social_publish_task and a new idempotency_key. Only when the user asked to cancel it.",
     inputSchema: socialPublicationActionInputSchema,
     destructive: true,
     idempotent: true,

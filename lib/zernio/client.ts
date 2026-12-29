@@ -10,12 +10,19 @@ type ZernioRequestOptions = {
 export class ZernioApiError extends Error {
   status: number
   payload: Record<string, unknown> | null
+  retryAfterSeconds: number | null
 
-  constructor(status: number, message: string, payload: Record<string, unknown> | null = null) {
+  constructor(
+    status: number,
+    message: string,
+    payload: Record<string, unknown> | null = null,
+    retryAfterSeconds: number | null = null,
+  ) {
     super(message)
     this.name = "ZernioApiError"
     this.status = status
     this.payload = payload
+    this.retryAfterSeconds = retryAfterSeconds
   }
 }
 
@@ -52,7 +59,8 @@ export async function zernioRequest<T>(path: string, options: ZernioRequestOptio
         : typeof payload?.message === "string"
           ? payload.message
           : `Zernio respondió con estado ${response.status}`
-    throw new ZernioApiError(response.status, message, payload)
+    const retryAfter = Number(response.headers.get("retry-after") || NaN)
+    throw new ZernioApiError(response.status, message, payload, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null)
   }
 
   return payload as T

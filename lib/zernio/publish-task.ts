@@ -13,6 +13,8 @@ import { prepareReelForZernio } from "@/lib/zernio/reel-preparation"
 import {
   buildZernioPlatformTargets,
   buildZernioTimingFields,
+  isInstagramVideoType,
+  localDateTimeToUtcIso,
   scheduledForDatabaseValue as resolveScheduledForDatabaseValue,
   validateMediaScheduleWindow,
   validateReelAssets,
@@ -21,6 +23,13 @@ import {
   ZERNIO_TIME_ZONE,
 } from "@/lib/zernio/publishing-rules"
 import {
+  isDefiniteRejection,
+  isUnconfirmed,
+  resolveUnconfirmedPublication,
+  UNCONFIRMED_COLUMNS,
+  type UnconfirmedPublication,
+} from "@/lib/zernio/reconcile-publication"
+import {
   apiErrorResponse,
   getProjectIntegration,
   syncProjectAccounts,
@@ -28,6 +37,8 @@ import {
 } from "@/lib/zernio/server"
 
 export const ACTIVE_PUBLICATION_STATUSES = new Set(["preparing", "scheduled", "publishing"])
+// Estados que «esta es la pieza final» puede convertir en aprobada.
+export const APPROVABLE_ASSET_STATUSES = ["pending_review", "approved_internal"]
 const MAX_ZERNIO_MEDIA_BYTES = ZERNIO_REEL_MAX_SOURCE_BYTES
 
 export type AssetVersionRow = {
@@ -155,7 +166,7 @@ function normalizeInstagramOptions(value: unknown, isReel: boolean, mediaCount: 
     ...(isReel && !isStory && raw.trialReel === true ? { trialParams: { graduationStrategy: trialStrategy } } : {}),
     ...(raw.isPaidPartnership === true || brandedContentSponsors.length ? { isPaidPartnership: true } : {}),
     ...(brandedContentSponsors.length ? { brandedContentSponsors } : {}),
-    ...(!isStory && !isReel && String(raw.firstComment || "").trim()
+    ...(!isStory && String(raw.firstComment || "").trim()
       ? { firstComment: String(raw.firstComment).trim().slice(0, 2200) }
       : {}),
   }
@@ -424,6 +435,155 @@ export type PublishTaskResult = {
     platformResults: unknown[]
     replayed?: boolean
   }
+  // true solo cuando ESTE pedido confirmó el envío en Zernio (no en una
+  // repetición): es el momento de aplicar los cambios sobre la tarjeta.
+  confirmed: boolean
+  warnings?: string[]
+}
+
+type Admin = ReturnType<typeof createAdminClient>
+
+/** JSON con las claves ordenadas: el mismo pedido da siempre el mismo texto. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`
+  if (value && typeof value === "object") {
+    return `{${Object.entries(value as Record<string, unknown>)
+      .filter(([, item]) => item !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`)
+      .join(",")}}`
+  }
+  return JSON.stringify(value ?? null)
+}
+
+/** Huella de lo que se va a publicar: detecta una clave repetida con otro pedido. */
+function requestFingerprint(input: PublishTaskInput, scheduledForUtc: string | null) {
+  return crypto.createHash("sha256").update(canonicalJson({
+    task: input.taskId,
+    mode: input.publishingMode,
+    content: input.content,
+    scheduledFor: scheduledForUtc,
+    accounts: [...input.accountIds].sort(),
+    assets: input.assetIds,
+    mediaEdits: input.rawMediaEdits,
+    instagram: input.rawInstagramOptions ?? {},
+  })).digest("hex")
+}
+
+type ReplayRow = UnconfirmedPublication & {
+  task_id: string
+  content: string
+  scheduled_for: string | null
+  account_ids: string[]
+  asset_ids: string[]
+  platform_results: unknown
+  error_message: string | null
+}
+
+function sameRequest(row: ReplayRow, input: PublishTaskInput, scheduledForUtc: string | null) {
+  if (row.request_fingerprint) return row.request_fingerprint === requestFingerprint(input, scheduledForUtc)
+  // Publicaciones anteriores a la huella: se compara lo que quedó guardado.
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index])
+  return row.content === input.content
+    && (row.scheduled_for ? Date.parse(row.scheduled_for) : null) === (scheduledForUtc ? Date.parse(scheduledForUtc) : null)
+    && same([...row.account_ids].sort(), [...input.accountIds].sort())
+    && same(row.asset_ids, input.assetIds)
+}
+
+/**
+ * Respuesta para una clave idempotente ya usada. Nunca vuelve a enviar: devuelve
+ * la publicación existente, o un error si el pedido es otro o si aquel falló.
+ */
+async function replayPublication(
+  admin: Admin,
+  requestId: string,
+  input: PublishTaskInput,
+  scheduledForUtc: string | null,
+): Promise<PublishTaskResult | null> {
+  const { data, error } = await admin
+    .from("sistema_zernio_publications")
+    .select(`${UNCONFIRMED_COLUMNS}, task_id, content, scheduled_for, account_ids, asset_ids, platform_results, error_message`)
+    .eq("request_id", requestId)
+    .maybeSingle()
+  if (error) throw new ZernioRouteError(500, error.message)
+  if (!data) return null
+  const row = data as unknown as ReplayRow
+  const details = { publication_id: row.id, publication_status: row.status }
+  if (row.task_id !== input.taskId) {
+    throw new ZernioRouteError(409, "La clave idempotente ya se usó para otra tarjeta")
+  }
+  if (!sameRequest(row, input, scheduledForUtc)) {
+    throw new ZernioRouteError(
+      409,
+      "Esa idempotency_key ya se usó con otro contenido, cuentas, horario, archivos u opciones. No se cambió nada. Para editar aquella publicación usá publication_id; para una publicación nueva usá otra clave.",
+      details,
+    )
+  }
+
+  let { status } = row
+  let zernioPostId = row.zernio_post_id
+  let platformResults = Array.isArray(row.platform_results) ? row.platform_results : []
+  let failure = row.error_message
+  let confirmed = false
+  if (isUnconfirmed(row)) {
+    const resolved = await resolveUnconfirmedPublication(row)
+    if (resolved.outcome === "found") {
+      ({ status, zernioPostId, platformResults } = resolved)
+      confirmed = true
+    } else if (resolved.outcome === "not_sent") {
+      status = "failed"
+      failure = "el envío se interrumpió y Zernio no la recibió"
+    }
+  }
+  if (status === "failed") {
+    throw new ZernioRouteError(
+      409,
+      zernioPostId
+        ? `Esa publicación falló${failure ? `: ${failure}` : ""}. Reintentala con social_retry_publication.`
+        : `Ese pedido falló y no se publicó nada${failure ? `: ${failure}` : ""}. Corregí la causa y repetilo con una idempotency_key nueva.`,
+      { ...details, publication_status: status },
+    )
+  }
+  if (status === "cancelled") {
+    throw new ZernioRouteError(409, "Esa publicación fue cancelada. Para publicarla de nuevo usá otra idempotency_key.", details)
+  }
+  const warnings = confirmed && status === "scheduled" ? await syncPlannedPublishDate(admin, input.taskId) : []
+  return {
+    publication: { id: row.id, zernioPostId, status, platformResults, replayed: true },
+    confirmed,
+    ...(warnings.length ? { warnings } : {}),
+  }
+}
+
+/**
+ * La fecha del tablero sigue a la agenda confirmada: la próxima publicación
+ * pendiente de la tarjeta. Una tarjeta puede tener varias (por ejemplo, la misma
+ * historia a las 9 y a las 12) y la segunda no debe tapar a la primera.
+ */
+async function syncPlannedPublishDate(admin: Admin, taskId: string): Promise<string[]> {
+  const warning = ["La publicación quedó programada, pero no se pudo actualizar la fecha de salida en el tablero."]
+  try {
+    const { data: next, error } = await admin
+      .from("sistema_zernio_publications")
+      .select("scheduled_for")
+      .eq("task_id", taskId)
+      .eq("status", "scheduled")
+      .gt("scheduled_for", new Date().toISOString())
+      .order("scheduled_for", { ascending: true })
+      .limit(1)
+      .maybeSingle()
+    if (error) return warning
+    if (!next?.scheduled_for) return []
+    const { data: current, error: currentError } = await admin
+      .from("sistema_tasks").select("planned_publish_at").eq("id", taskId).maybeSingle()
+    if (currentError) return warning
+    if (current?.planned_publish_at && Date.parse(current.planned_publish_at) === Date.parse(next.scheduled_for)) return []
+    const { error: updateError } = await admin
+      .from("sistema_tasks").update({ planned_publish_at: next.scheduled_for }).eq("id", taskId)
+    return updateError ? warning : []
+  } catch {
+    return warning
+  }
 }
 
 function uniqueStrings(value: unknown) {
@@ -476,12 +636,18 @@ export async function publishTaskToZernio(params: {
   // Cliente con el que se marca el asset como publicado (RLS de la sesión
   // web, o el cliente admin cuando la autorización ya pasó por el MCP).
   assetStatusClient: SupabaseClient
+  // Pedido del MCP: no hay un panel que oculte opciones, así que lo que no se
+  // puede cumplir se rechaza en vez de descartarse. approveAssets indica que el
+  // administrador confirmó las piezas; quien llama las aprueba después del envío.
+  mcp?: { approveAssets: boolean }
 }): Promise<PublishTaskResult> {
-  const { input, task, actorUserId, assetStatusClient } = params
+  const { input, task, actorUserId, assetStatusClient, mcp } = params
   const { taskId, publicationId, publishingMode, content, scheduledFor, accountIds, assetIds } = input
   const isDraft = publishingMode === "draft"
   let localPublicationId: string | null = null
   let createdLocalPublication = false
+  // Desde que se llama a Zernio para crear el post, un error ya no prueba que no exista.
+  let submitted = false
 
   if (!content && assetIds.length === 0) {
     throw new ZernioRouteError(400, "La publicación necesita copy o al menos un asset")
@@ -492,36 +658,26 @@ export async function publishTaskToZernio(params: {
   if (publishingMode === "schedule" && !scheduledFor) {
     throw new ZernioRouteError(400, "Falta la fecha programada")
   }
+  let scheduledForUtc: string | null = null
+  try {
+    scheduledForUtc = scheduledFor ? localDateTimeToUtcIso(scheduledFor) : null
+  } catch (error) {
+    throw new ZernioRouteError(400, error instanceof Error ? error.message : "La fecha programada no es válida")
+  }
+
+  const admin = createAdminClient()
+  const requestId = input.requestId || crypto.randomUUID()
+  // Antes de validar la fecha: repetir la clave de algo ya publicado es válido.
+  if (input.requestId && !publicationId) {
+    const replay = await replayPublication(admin, requestId, input, scheduledForUtc)
+    if (replay) return replay
+  }
+
   const scheduledForDatabase = scheduledForDatabaseValue(scheduledFor)
   try {
     validateMediaScheduleWindow(scheduledForDatabase, assetIds.length > 0)
   } catch (error) {
     throw new ZernioRouteError(400, error instanceof Error ? error.message : "La fecha programada excede el límite permitido")
-  }
-
-  const admin = createAdminClient()
-  const requestId = input.requestId || crypto.randomUUID()
-  if (input.requestId && !publicationId) {
-    const { data: replay, error: replayError } = await admin
-      .from("sistema_zernio_publications")
-      .select("id, task_id, zernio_post_id, status, platform_results")
-      .eq("request_id", requestId)
-      .maybeSingle()
-    if (replayError) throw new ZernioRouteError(500, replayError.message)
-    if (replay) {
-      if (replay.task_id !== taskId) {
-        throw new ZernioRouteError(409, "La clave idempotente ya se usó para otra tarjeta")
-      }
-      return {
-        publication: {
-          id: replay.id,
-          zernioPostId: replay.zernio_post_id,
-          status: replay.status,
-          platformResults: Array.isArray(replay.platform_results) ? replay.platform_results : [],
-          replayed: true,
-        },
-      }
-    }
   }
 
   const integration = await getProjectIntegration(task.project_id)
@@ -547,8 +703,20 @@ export async function publishTaskToZernio(params: {
   if (selectedAssets.length !== assetIds.length) {
     throw new ZernioRouteError(400, "Uno de los assets seleccionados ya no está disponible")
   }
-  if (task.task_type === "story" && !isDraft && selectedAssets.some(asset => !["approved_final", "published"].includes(asset.approval_status))) {
-    throw new ZernioRouteError(422, "Aprobá la versión de la historia antes de publicar o programar")
+  if (mcp?.approveAssets && !isDraft) {
+    const blocked = selectedAssets.filter((asset) => asset.approval_status === "changes_requested")
+    if (blocked.length) {
+      throw new ZernioRouteError(
+        422,
+        `${blocked.map((asset) => `"${asset.nombre}"`).join(", ")} tiene cambios pedidos. Subí la versión corregida o resolvelo en el panel antes de publicar.`,
+      )
+    }
+  }
+  const acceptedStatuses = ["approved_final", "published", ...(mcp?.approveAssets ? APPROVABLE_ASSET_STATUSES : [])]
+  if (task.task_type === "story" && !isDraft && selectedAssets.some((asset) => !acceptedStatuses.includes(asset.approval_status))) {
+    throw new ZernioRouteError(422, mcp
+      ? "La imagen de la historia todavía no está aprobada. Si el usuario confirmó que es la versión final, repetí el pedido con approve_assets: true."
+      : "Aprobá la versión de la historia antes de publicar o programar")
   }
   if (task.task_type === "story" && !isDraft && assetIds.length) {
     const { data: generations, error: generationsError } = await admin.from("sistema_story_generations").select("asset_id,output_path,status").eq("task_id",taskId).in("asset_id",assetIds)
@@ -568,8 +736,26 @@ export async function publishTaskToZernio(params: {
     throw new ZernioRouteError(400, error instanceof Error ? error.message : "La selección del Reel no es válida")
   }
   const instagramOptions = normalizeInstagramOptions(input.rawInstagramOptions, isReel, selectedAssets.length)
-  const isInstagramStory = instagramOptions.contentType === "story"
-    && accounts.some((account) => account.platform.toLowerCase() === "instagram")
+  const hasInstagram = accounts.some((account) => account.platform.toLowerCase() === "instagram")
+  const isInstagramStory = instagramOptions.contentType === "story" && hasInstagram
+  const rawFirstComment = input.rawInstagramOptions && typeof input.rawInstagramOptions === "object"
+    ? String((input.rawInstagramOptions as Record<string, unknown>).firstComment || "").trim()
+    : ""
+  if (mcp && rawFirstComment && instagramOptions.contentType === "story") {
+    throw new ZernioRouteError(400, "Las historias de Instagram no admiten primer comentario. Quitá first_comment y repetí el pedido: no se publicó nada.")
+  }
+  if (mcp && rawFirstComment && !hasInstagram) {
+    throw new ZernioRouteError(400, "first_comment solo se envía a Instagram y no elegiste ninguna cuenta de esa red. Quitalo o sumá la cuenta: no se publicó nada.")
+  }
+  if (hasInstagram) {
+    const unsupported = selectedAssets.find((asset) => {
+      const type = currentVersion(asset)?.file_type || ""
+      return type.startsWith("video/") && !isInstagramVideoType(type)
+    })
+    if (unsupported) {
+      throw new ZernioRouteError(400, `Instagram admite videos MP4 o MOV y “${unsupported.nombre}” es ${currentVersion(unsupported)?.file_type}. Subilo convertido.`)
+    }
+  }
   if (isInstagramStory) {
     if (selectedAssets.length !== 1) {
       throw new ZernioRouteError(400, "Para publicar una Story seleccioná exactamente un asset")
@@ -621,10 +807,16 @@ export async function publishTaskToZernio(params: {
           account_ids: accountIds,
           asset_ids: assetIds,
           created_by: actorUserId,
+          request_fingerprint: requestFingerprint(input, scheduledForUtc),
         })
         .select("id")
         .single()
 
+      // Dos pedidos simultáneos con la misma clave: gana el primero.
+      if (insertError?.code === "23505" && input.requestId) {
+        const replay = await replayPublication(admin, requestId, input, scheduledForUtc)
+        if (replay) return replay
+      }
       if (insertError || !localPublication) {
         throw new ZernioRouteError(500, insertError?.message || "No se pudo registrar la publicación")
       }
@@ -632,8 +824,7 @@ export async function publishTaskToZernio(params: {
       createdLocalPublication = true
     }
 
-    const isInstagramReel = isReel && !isInstagramStory
-      && accounts.some((account) => account.platform.toLowerCase() === "instagram")
+    const isInstagramReel = isReel && !isInstagramStory && hasInstagram
     const [mediaItems, instagramThumbnail] = await Promise.all([
       Promise.all(selectedAssets.map((asset) => toMediaItem(asset, mediaEdits.get(asset.id)))),
       isInstagramReel ? reelCoverUrl(selectedAssets[0]) : Promise.resolve(null),
@@ -681,16 +872,31 @@ export async function publishTaskToZernio(params: {
       throw new ZernioRouteError(400, firstError?.error || firstError?.message || "Zernio rechazó la validación de la publicación")
     }
 
-    const response = await zernioRequest<{
-      post?: Record<string, unknown>
-      existingPost?: Record<string, unknown>
-    }>(zernioPostIdForUpdate ? `/posts/${encodeURIComponent(zernioPostIdForUpdate)}` : "/posts", {
+    if (!zernioPostIdForUpdate) {
+      // Marca previa al envío. Si alguien canceló mientras se preparaban los
+      // archivos, la fila ya no está en «preparing» y no se envía nada.
+      const markedAt = new Date().toISOString()
+      const { data: marked, error: markError } = await admin
+        .from("sistema_zernio_publications")
+        .update({ submitted_at: markedAt, updated_at: markedAt })
+        .eq("id", localPublicationId)
+        .eq("status", "preparing")
+        .is("submitted_at", null)
+        .select("id")
+      if (markError) throw new ZernioRouteError(500, markError.message)
+      if (!marked?.length) throw new ZernioRouteError(409, "La publicación se canceló mientras se preparaba. No se envió nada.")
+      submitted = true
+    }
+
+    const response = await zernioRequest<{ post?: Record<string, unknown> }>(zernioPostIdForUpdate ? `/posts/${encodeURIComponent(zernioPostIdForUpdate)}` : "/posts", {
       method: zernioPostIdForUpdate ? "PUT" : "POST",
-      headers: zernioPostIdForUpdate ? undefined : { "x-request-id": requestId },
-      body: postBody,
+      headers: zernioPostIdForUpdate ? undefined : { "Idempotency-Key": requestId, "x-request-id": requestId },
+      // externalId es lo que permite preguntarle después a Zernio por este envío.
+      body: { ...postBody, externalId: localPublicationId },
     })
-    const post = response.post || response.existingPost || {}
+    const post = response?.post || {}
     const zernioPostId = typeof post._id === "string" ? post._id : zernioPostIdForUpdate
+    if (!zernioPostId) throw new ZernioRouteError(502, "Zernio respondió sin el identificador de la publicación")
     const status = typeof post.status === "string"
       ? post.status
       : isDraft ? "draft" : scheduledFor ? "scheduled" : "publishing"
@@ -719,6 +925,7 @@ export async function publishTaskToZernio(params: {
         .in("id", assetIds)
     }
 
+    const warnings = status === "scheduled" ? await syncPlannedPublishDate(admin, taskId) : []
     return {
       publication: {
         id: localPublicationId!,
@@ -726,8 +933,13 @@ export async function publishTaskToZernio(params: {
         status,
         platformResults,
       },
+      confirmed: true,
+      ...(warnings.length ? { warnings } : {}),
     }
   } catch (error) {
+    if (localPublicationId && createdLocalPublication && submitted && !isDefiniteRejection(error)) {
+      return await recoverUncertainSend(admin, localPublicationId, taskId)
+    }
     if (localPublicationId && createdLocalPublication) {
       await admin
         .from("sistema_zernio_publications")
@@ -737,7 +949,44 @@ export async function publishTaskToZernio(params: {
           updated_at: new Date().toISOString(),
         })
         .eq("id", localPublicationId)
+        // No pisa una cancelación hecha mientras se preparaba.
+        .eq("status", "preparing")
     }
     throw error
   }
+}
+
+/**
+ * El envío salió pero no sabemos si llegó. Se pregunta a Zernio en el momento;
+ * si todavía no se puede saber, la publicación queda «preparing» (nunca
+ * «fallida») para que nadie la mande de nuevo creyendo que no salió.
+ */
+async function recoverUncertainSend(admin: Admin, publicationId: string, taskId: string): Promise<PublishTaskResult> {
+  try {
+    const { data: row } = await admin
+      .from("sistema_zernio_publications").select(UNCONFIRMED_COLUMNS).eq("id", publicationId).maybeSingle()
+    if (row) {
+      const resolved = await resolveUnconfirmedPublication(row as unknown as UnconfirmedPublication)
+      if (resolved.outcome === "found") {
+        const { zernioPostId, status, platformResults } = resolved
+        const warnings = status === "scheduled" ? await syncPlannedPublishDate(admin, taskId) : []
+        return {
+          publication: { id: publicationId, zernioPostId, status, platformResults },
+          confirmed: true,
+          ...(warnings.length ? { warnings } : {}),
+        }
+      }
+    }
+  } catch (error) {
+    console.warn("[Zernio] Envío sin confirmar", publicationId, error instanceof Error ? error.message : "error")
+  }
+  const message = "Zernio no confirmó si recibió la publicación. No la crees de nuevo: en unos minutos se puede verificar desde el listado de publicaciones, repitiendo el pedido con la misma clave o cancelándola."
+  await admin
+    .from("sistema_zernio_publications")
+    .update({ error_message: message, updated_at: new Date().toISOString() })
+    .eq("id", publicationId)
+    .eq("status", "preparing")
+  throw new ZernioRouteError(502, message, {
+    publication_id: publicationId, publication_status: "preparing", outcome: "unconfirmed",
+  })
 }

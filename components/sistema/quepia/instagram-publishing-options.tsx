@@ -271,7 +271,7 @@ export function InstagramPublishingOptions({
           </div>
         </div>
 
-        {!isStory && !isReel ? <label className="block text-[11px] text-white/40">Primer comentario automático<textarea value={value.firstComment} onChange={(event) => update("firstComment", event.target.value)} rows={2} maxLength={2200} placeholder="Hashtags, información adicional o enlace" className={cn(fieldClass, "mt-1 resize-y")} /></label> : null}
+        {!isStory ? <label className="block text-[11px] text-white/40">Primer comentario automático<textarea value={value.firstComment} onChange={(event) => update("firstComment", event.target.value)} rows={2} maxLength={2200} placeholder="Hashtags, información adicional o enlace" className={cn(fieldClass, "mt-1 resize-y")} /></label> : null}
 
         <div className="grid gap-2 sm:grid-cols-2">
           {!isStory ? <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/[0.07] px-3 py-2 text-xs text-white/55"><input type="checkbox" checked={value.commentsEnabled} onChange={(event) => update("commentsEnabled", event.target.checked)} className="accent-[#2ae7e4]" />Permitir comentarios</label> : null}

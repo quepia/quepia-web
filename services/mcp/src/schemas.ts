@@ -901,7 +901,7 @@ export const socialCreateMediaUploadInputSchema = z
       "image/jpeg",
       "image/png",
       "image/webp",
-    ]),
+    ]).describe("Instagram only takes MP4 or MOV video: a WEBM or M4V is refused as a reel and cannot be published there."),
     size_bytes: z
       .number()
       .int()
@@ -951,7 +951,7 @@ export const socialAttachMediaInputSchema = z
     asset_type: z
       .enum(["single", "reel", "carousel"])
       .optional()
-      .describe("Defaults to reel for one video, single for one image and carousel for several files."),
+      .describe("Defaults to reel for one video, single for one image and carousel for several files. A reel must be MP4 or MOV."),
     name: z.string().min(1).max(120).optional(),
     items: z.array(mediaItemSchema).min(1).max(10),
   })
@@ -970,7 +970,11 @@ const instagramPublishOptionsSchema = z
       .boolean()
       .optional()
       .describe("Set true when the media was generated with AI."),
-    first_comment: z.string().max(2200).optional(),
+    first_comment: z
+      .string()
+      .max(2200)
+      .optional()
+      .describe("Posted by Instagram right after publishing. Works on feed posts, carousels and reels. Stories do not support it: the call is refused before publishing."),
     collaborators: z.array(z.string().regex(/^@?[A-Za-z0-9._]{1,30}$/)).max(3).optional(),
     location_id: z.string().regex(/^\d{1,40}$/).optional(),
     audio_name: z.string().max(100).optional(),
@@ -984,7 +988,7 @@ export const socialPublishTaskInputSchema = z
     publication_id: uuidSchema
       .optional()
       .describe("Edit this existing draft or scheduled publication instead of creating one."),
-    idempotency_key: idempotencyKeySchema,
+    idempotency_key: idempotencyKeySchema.describe("Fresh UUID per publication. Repeating it with the same request returns that publication; with different content, accounts, time, files or options it is refused as a conflict, and so is repeating a request that failed or was cancelled."),
     mode: z
       .enum(["draft", "schedule", "now"])
       .describe("draft leaves it in Zernio for review, schedule hands it to Zernio for the given time, now publishes immediately."),

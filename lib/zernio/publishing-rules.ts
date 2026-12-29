@@ -185,6 +185,11 @@ export function validateMediaScheduleWindow(
   }
 }
 
+/** Instagram solo documenta MP4 y MOV para cualquier video (Reel, historia o carrusel). */
+export function isInstagramVideoType(contentType: string) {
+  return ["video/mp4", "video/quicktime"].includes(contentType)
+}
+
 export function validateReelAssets(assets: ZernioReelAsset[]) {
   const hasReel = assets.some((asset) => asset.assetType === "reel")
   if (!hasReel) return false
@@ -196,7 +201,7 @@ export function validateReelAssets(assets: ZernioReelAsset[]) {
   if (asset.fileType && !asset.fileType.startsWith("video/")) {
     throw new Error("El asset marcado como Reel no contiene un video")
   }
-  if (asset.fileType && !["video/mp4", "video/quicktime"].includes(asset.fileType)) {
+  if (asset.fileType && !isInstagramVideoType(asset.fileType)) {
     throw new Error("Instagram admite Reels en formato MP4 o MOV")
   }
   return true
@@ -231,7 +236,7 @@ export function buildZernioPlatformTargets(
         if (instagram.brandedContentSponsors?.length) {
           platformSpecificData.brandedContentSponsors = instagram.brandedContentSponsors
         }
-        if (!options.isInstagramReel && instagram.firstComment) {
+        if (instagram.firstComment) {
           platformSpecificData.firstComment = instagram.firstComment
         }
       }

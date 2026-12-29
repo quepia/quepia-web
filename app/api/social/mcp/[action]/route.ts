@@ -22,6 +22,7 @@ import { createUploadLinkToken, UPLOAD_LINK_MAX_TASKS } from "@/lib/zernio/uploa
 import {
   apiErrorResponse,
   getProjectIntegration,
+  publicErrorDetails,
   syncProjectAccounts,
   ZernioRouteError,
 } from "@/lib/zernio/server"
@@ -148,8 +149,8 @@ function json(body: Record<string, unknown>, status = 200) {
   })
 }
 
-function fail(code: string, message: string, status: number) {
-  return json({ ok: false, error: { code, message } }, status)
+function fail(code: string, message: string, status: number, details?: unknown) {
+  return json({ ok: false, error: { code, message, ...(details === undefined || details === null ? {} : { details }) } }, status)
 }
 
 function codeForStatus(status: number) {
@@ -159,6 +160,7 @@ function codeForStatus(status: number) {
   if (status === 409) return "conflict"
   if (status === 413) return "payload_too_large"
   if (status === 415) return "unsupported_media_type"
+  if (status === 429) return "rate_limited"
   if (status === 503) return "not_configured"
   return "upstream_error"
 }
@@ -295,27 +297,13 @@ async function publish(
     if (existing.task_id !== task.id) throw new ZernioRouteError(400, "La publicación no pertenece a esa tarjeta")
   }
 
-  // Historias: publicar exige la pieza aprobada. Si el administrador ya
-  // confirmó que es la final, la aprobación se hace acá mismo.
-  if (input.mode !== "draft" && input.asset_ids.length) {
-    if (input.approve_assets) {
-      await approveMcpAssets(task, input.asset_ids)
-    } else if (task.task_type === "story") {
-      const selected = (await loadAssets(task.id)).filter((asset) => input.asset_ids.includes(asset.id))
-      if (selected.some((asset) => !["approved_final", "published"].includes(asset.approval_status))) {
-        throw new ZernioRouteError(422, "La imagen de la historia todavía no está aprobada. Si el usuario confirmó que es la versión final, repetí el pedido con approve_assets: true.")
-      }
-    }
-  }
-
+  // publishTaskToZernio valida todo y envía; la tarjeta no se toca hasta que
+  // Zernio confirma. Si algo falla, el copy y las aprobaciones quedan como estaban.
   const admin = createAdminClient()
   const content = input.content.trim()
-  if (input.save_copy_to_task !== false && content && content !== (task.social_copy || "")) {
-    const { error } = await admin.from("sistema_tasks").update({ social_copy: content }).eq("id", task.id)
-    if (error) throw new ZernioRouteError(500, `No se pudo guardar el copy en la tarjeta: ${error.message}`)
-  }
-
-  return publishTaskToZernio({
+  const assetIds = Array.from(new Set(input.asset_ids))
+  const approveAssets = Boolean(input.approve_assets) && input.mode !== "draft" && assetIds.length > 0
+  const { publication, confirmed, warnings = [] } = await publishTaskToZernio({
     input: {
       taskId: task.id,
       publicationId: input.publication_id || "",
@@ -323,7 +311,7 @@ async function publish(
       content,
       scheduledFor,
       accountIds: Array.from(new Set(input.account_ids)),
-      assetIds: Array.from(new Set(input.asset_ids)),
+      assetIds,
       rawMediaEdits: [],
       rawInstagramOptions: instagramOptions(input.instagram),
       requestId: input.publication_id ? undefined : input.idempotency_key,
@@ -331,7 +319,27 @@ async function publish(
     task,
     actorUserId,
     assetStatusClient: admin,
+    mcp: { approveAssets },
   })
+
+  // La publicación ya está en Zernio: un problema acá se avisa, no se informa
+  // como un fallo que invite a publicar de nuevo.
+  if (confirmed && approveAssets) {
+    try {
+      await approveMcpAssets(task, assetIds)
+    } catch (error) {
+      console.error("[social-mcp] aprobación pendiente", error instanceof Error ? error.message : "error")
+      warnings.push("La publicación salió bien, pero no se pudieron marcar las piezas como aprobadas en la tarjeta.")
+    }
+  }
+  if (confirmed && input.save_copy_to_task !== false && content && content !== (task.social_copy || "")) {
+    const { error } = await admin.from("sistema_tasks").update({ social_copy: content }).eq("id", task.id)
+    if (error) {
+      console.error("[social-mcp] copy pendiente", error.message)
+      warnings.push("La publicación salió bien, pero no se pudo guardar el copy en la tarjeta.")
+    }
+  }
+  return { publication, ...(warnings.length ? { warnings } : {}) }
 }
 
 export async function POST(request: Request, context: RouteContext) {
@@ -373,9 +381,10 @@ export async function POST(request: Request, context: RouteContext) {
     console.error("[social-mcp] authorize rpc failed", authorizationError.code, authorizationError.message)
     return fail("authorization_unavailable", "No se pudo verificar el permiso de publicación.", 502)
   }
-  const envelope = authorization as { ok?: boolean; data?: { user_id?: string }; error?: { code?: string; message?: string } } | null
+  const envelope = authorization as { ok?: boolean; data?: { user_id?: string }; error?: { code?: string; message?: string; details?: unknown } } | null
   if (!envelope?.ok || !envelope.data?.user_id) {
-    return fail(envelope?.error?.code || "forbidden", envelope?.error?.message || "Sin permiso para publicar.", 403)
+    const code = envelope?.error?.code || "forbidden"
+    return fail(code, envelope?.error?.message || "Sin permiso para publicar.", code === "rate_limit_exceeded" ? 429 : 403, envelope?.error?.details)
   }
   const actorUserId = envelope.data.user_id
 
@@ -426,12 +435,12 @@ export async function POST(request: Request, context: RouteContext) {
       }
       case "cancel": {
         const value = parsed.data as z.infer<typeof ACTIONS["cancel"]["schema"]>
-        data = { publication: await cancelPublication(await loadPublicationRecord(value.publication_id)) }
+        data = { publication: await cancelPublication(await loadPublicationRecord(value.publication_id, { requireZernioPost: false })) }
         break
       }
       case "retry": {
         const value = parsed.data as z.infer<typeof ACTIONS["retry"]["schema"]>
-        data = { publication: await retryPublication(await loadPublicationRecord(value.publication_id)) }
+        data = { publication: await retryPublication(await loadPublicationRecord(value.publication_id, { requireZernioPost: false })) }
         break
       }
     }
@@ -441,6 +450,11 @@ export async function POST(request: Request, context: RouteContext) {
     if (normalized.status >= 500) {
       console.error("[social-mcp]", action, normalized.status, normalized.message)
     }
-    return fail(codeForStatus(normalized.status), normalized.message, normalized.status >= 400 && normalized.status < 600 ? normalized.status : 502)
+    return fail(
+      codeForStatus(normalized.status),
+      normalized.message,
+      normalized.status >= 400 && normalized.status < 600 ? normalized.status : 502,
+      publicErrorDetails(error),
+    )
   }
 }
