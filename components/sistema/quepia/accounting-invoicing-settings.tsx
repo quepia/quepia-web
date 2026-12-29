@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { AlertTriangle, Check, ChevronDown, Copy, Loader2, ShieldCheck } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { LoadError } from "./load-error"
 
 type Environment = "test" | "production"
 
@@ -112,7 +113,8 @@ export function AccountingInvoicingSettings() {
         setIssuerForm(next.issuer)
     }, [])
 
-    useEffect(() => {
+    const loadSettings = useCallback(() => {
+        setLoadError(null)
         fetch("/api/invoicing/settings")
             .then((response) => response.json())
             .then((body) => {
@@ -125,6 +127,10 @@ export function AccountingInvoicingSettings() {
             })
             .catch(() => setLoadError("No se pudo cargar la configuración."))
     }, [applyView])
+
+    useEffect(() => {
+        loadSettings()
+    }, [loadSettings])
 
     useEffect(() => {
         const current = view?.environments[environment].sales_point
@@ -160,7 +166,7 @@ export function AccountingInvoicingSettings() {
     }
 
     if (loadError) {
-        return <p className="p-6 text-sm text-red-300">{loadError}</p>
+        return <div className="p-6"><LoadError message={loadError} onRetry={loadSettings} /></div>
     }
     if (!view || !issuerForm) {
         return (

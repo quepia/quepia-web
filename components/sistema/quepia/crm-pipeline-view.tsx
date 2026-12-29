@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
-import { AlertCircle, ArrowLeft, ArrowRight, FilePlus, FolderPlus, Link2, Loader2, Pencil, Plus, Trash2 } from "lucide-react"
+import { ArrowLeft, ArrowRight, FilePlus, FolderPlus, Link2, Loader2, Pencil, Plus, Trash2 } from "lucide-react"
 import { useCrmPipeline } from "@/lib/sistema/hooks"
 import type { CrmLead } from "@/types/sistema"
 import { createDraftProposalFromLead, createProjectFromLead } from "@/lib/sistema/actions/crm"
@@ -10,6 +10,7 @@ import { describeError } from "@/lib/sistema/describe-error"
 import { formatMoney, moneyToInput, parseMoney } from "@/lib/sistema/money"
 import { useToast } from "@/components/ui/toast-provider"
 import { useConfirm } from "@/components/ui/confirm-provider"
+import { LoadError } from "./load-error"
 import { MoneyInput } from "./money-input"
 
 interface CrmPipelineViewProps {
@@ -218,15 +219,7 @@ export function CrmPipelineView({ userId }: CrmPipelineViewProps) {
         </button>
       </div>
 
-      {error && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-red-500/30 px-3 py-2 text-sm text-red-200">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span className="flex-1">No se pudieron cargar los contactos. {error}</span>
-          <button type="button" onClick={() => void refresh()} className="rounded-md border border-white/10 px-2.5 py-1 text-xs text-white/80 hover:text-white hover:border-white/20">
-            Reintentar
-          </button>
-        </div>
-      )}
+      {error && <LoadError message={`No se pudieron cargar los contactos. ${error}`} onRetry={() => void refresh()} />}
 
       {loading ? (
         <div className="flex items-center justify-center py-10">

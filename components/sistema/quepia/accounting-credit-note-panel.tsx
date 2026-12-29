@@ -3,6 +3,8 @@
 import { useRef, useState } from "react"
 import { Loader2 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { parseMoney } from "@/lib/sistema/money"
+import { MoneyInput } from "./money-input"
 
 export interface PaymentCreditNote {
     id: string
@@ -37,11 +39,10 @@ const number = (salesPoint: number, voucherNumber: number | null) =>
 const money = (cents: number) =>
     new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS" }).format(cents / 100)
 
-// "1.500,50" o "1500.50" → "1500.50"; null si no es un importe válido.
+// "1.500,50" → "1500.50", como lo espera la emisión; null si no es válido.
 function normalizeAmount(value: string): string | null {
-    const clean = value.trim().replace(/\s/g, "")
-    const normalized = clean.includes(",") ? clean.replace(/\./g, "").replace(",", ".") : clean
-    return /^\d{1,10}(\.\d{1,2})?$/.test(normalized) ? normalized : null
+    const amount = parseMoney(value)
+    return amount !== null && amount > 0 && Math.abs(amount * 100 - Math.round(amount * 100)) < 1e-6 ? amount.toFixed(2) : null
 }
 
 /**
@@ -229,11 +230,11 @@ export function CreditNotePanel({ invoice, creditNotes, isTest, onIssued }: Cred
                     {mode === "partial" && (
                         <label className="block">
                             <span className="block text-xs text-white/50 mb-1.5">Importe a acreditar (máximo {money(available)})</span>
-                            <input
-                                inputMode="decimal"
+                            <MoneyInput
                                 placeholder="0,00"
                                 value={amount}
-                                onChange={(e) => setAmount(e.target.value)}
+                                onValueChange={setAmount}
+                                currency="ARS"
                                 className="w-full px-3 py-2 bg-white/[0.04] border border-white/10 rounded-lg text-sm text-white tabular-nums focus:outline-none focus:border-white/30"
                             />
                         </label>

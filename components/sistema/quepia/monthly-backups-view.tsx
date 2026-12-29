@@ -27,9 +27,10 @@ type Overview = {
   lastError: string | null
 }
 const monthLabel = (key: string) =>
-  new Date(`${key}-15T12:00:00Z`).toLocaleDateString('es-AR', { month: 'long' })
+  new Date(`${key}-15T12:00:00Z`).toLocaleDateString('es-AR', { month: 'long', timeZone: 'America/Argentina/Cordoba' })
 const dateLabel = (value: string) =>
   new Date(value).toLocaleString('es-AR', {
+    timeZone: 'America/Argentina/Cordoba',
     dateStyle: 'short',
     timeStyle: 'short',
   })
