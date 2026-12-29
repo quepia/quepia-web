@@ -35,7 +35,7 @@ await db.exec(`
     service_interest TEXT, estimated_budget NUMERIC, notes TEXT, proposal_id UUID, project_id UUID);
   INSERT INTO sistema_projects VALUES ('${PROJECT}', 'Proyecto', null, 'hash', '${USER}');
 `)
-await db.exec(readFileSync(join(root, "supabase/migrations/20261229193000_proposals_crm_atomic.sql"), "utf8"))
+await db.exec(readFileSync(join(root, "supabase/migrations/20261229172545_proposals_crm_atomic.sql"), "utf8"))
 
 const one = async (sql, params = []) => (await db.query(sql, params)).rows[0]
 const count = async (table) => Number((await one(`SELECT count(*) AS n FROM ${table}`)).n)
