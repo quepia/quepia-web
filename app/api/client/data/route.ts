@@ -1,100 +1,29 @@
 import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
-import { ASSET_SIGNED_URL_TTL, createSignedUrl, isStoragePath } from "@/lib/sistema/assets-storage"
+import { signVersions } from "@/lib/sistema/asset-urls"
+import { assetTimestamp, compareNewestFirst, isDeliverable, normalizeAnnotation } from "@/lib/sistema/client-portal-payload"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-type ClientAssetLike = {
-  id?: string
-  current_version_id?: string
-  asset_created_at?: string | null
-  version_created_at?: string | null
-  version_number?: number
-  access_revoked?: boolean
-  storage_path?: string | null
-  file_url?: string | null
-  thumbnail_path?: string | null
-  thumbnail_url?: string | null
-  preview_path?: string | null
-  preview_url?: string | null
-  [key: string]: unknown
-}
-
-type ClientTaskLike = {
-  assets?: ClientAssetLike[]
-  [key: string]: unknown
-}
-
-function toTimestamp(value?: string | null) {
-  if (!value) return 0
-  const parsed = new Date(value).getTime()
-  return Number.isFinite(parsed) ? parsed : 0
-}
-
-function getAssetSortTimestamp(asset?: ClientAssetLike | null) {
-  if (!asset) return 0
-  return toTimestamp(asset.version_created_at) || toTimestamp(asset.asset_created_at)
-}
-
-function compareAssetsNewestFirst(a: ClientAssetLike, b: ClientAssetLike) {
-  const tsDiff = getAssetSortTimestamp(b) - getAssetSortTimestamp(a)
-  if (tsDiff !== 0) return tsDiff
-
-  const versionA = typeof a.version_number === "number" ? a.version_number : 0
-  const versionB = typeof b.version_number === "number" ? b.version_number : 0
-  return versionB - versionA
-}
-
-async function signAssetUrls(asset: ClientAssetLike) {
-  if (asset.access_revoked) return null
-
-  const storagePath = asset.storage_path || asset.file_url
-  const thumbnailPath = asset.thumbnail_path || asset.thumbnail_url
-  const previewPath = asset.preview_path || asset.preview_url
-
-  const fileUrl = storagePath && isStoragePath(storagePath)
-    ? await createSignedUrl(storagePath, ASSET_SIGNED_URL_TTL)
-    : storagePath
-
-  const thumbnailUrl = thumbnailPath && isStoragePath(thumbnailPath)
-    ? await createSignedUrl(thumbnailPath, ASSET_SIGNED_URL_TTL)
-    : thumbnailPath
-
-  const previewUrl = previewPath && isStoragePath(previewPath)
-    ? await createSignedUrl(previewPath, ASSET_SIGNED_URL_TTL)
-    : previewPath
-
-  return {
-    ...asset,
-    file_url: fileUrl || asset.file_url,
-    thumbnail_url: thumbnailUrl || asset.thumbnail_url,
-    preview_url: previewUrl || asset.preview_url,
-  }
-}
+type Row = Record<string, unknown>
+type TaskRow = Row & { assets?: Row[] }
 
 export async function GET(request: Request) {
   try {
-    const { searchParams } = new URL(request.url)
-    const token = searchParams.get("token")
+    const token = new URL(request.url).searchParams.get("token")
+    if (!token) return NextResponse.json({ error: "Token requerido" }, { status: 400 })
 
-    if (!token) {
-      return NextResponse.json({ error: "Token requerido" }, { status: 400 })
-    }
-
-    const supabase = createAdminClient()
-    const isV2 = token.length === 36
-
-    const { data, error } = await supabase.rpc(
-      isV2 ? "get_client_project_data_v2" : "get_client_project_data",
-      isV2 ? { p_session_token: token } : { token }
+    const isSession = token.length === 36
+    const { data, error } = await createAdminClient().rpc(
+      isSession ? "get_client_project_data_v2" : "get_client_project_data",
+      isSession ? { p_session_token: token } : { token }
     )
 
     if (error) {
       console.error("[ClientData] RPC error:", error)
       return NextResponse.json({ error: "Error fetching data" }, { status: 500 })
     }
-
     if (data && typeof data === "object" && "error" in data) {
       const rpcError = (data as { error?: unknown }).error
       return NextResponse.json(
@@ -103,99 +32,27 @@ export async function GET(request: Request) {
       )
     }
 
-    // Sign asset URLs and enforce newest-first ordering per task.
-    // If RPC payload is from an older function version (without timestamp fields),
-    // we enrich missing timestamps from DB to keep ordering deterministic.
-    if (Array.isArray(data?.tasks)) {
-      const tasks = data.tasks as ClientTaskLike[]
-      const missingAssetIds = new Set<string>()
-      const missingVersionIds = new Set<string>()
+    const tasks: TaskRow[] = Array.isArray(data?.tasks) ? data.tasks : []
+    // Un solo pedido de firmas para todo el proyecto, no uno por archivo.
+    const entries = tasks.flatMap((task, index) => (task.assets || []).filter(isDeliverable).map((asset) => ({ index, asset })))
+    const signed = await signVersions(entries.map(({ asset }) => asset))
+    const assetsByTask = new Map<number, Row[]>()
+    signed.forEach((asset: Row, position) => {
+      const versionId = String(asset.current_version_id)
+      const annotations = Array.isArray(asset.annotations) ? asset.annotations as Row[] : []
+      const { index } = entries[position]
+      assetsByTask.set(index, [
+        ...(assetsByTask.get(index) || []),
+        { ...asset, annotations: annotations.map((annotation) => normalizeAnnotation(annotation, versionId)) },
+      ])
+    })
 
-      for (const task of tasks) {
-        if (!Array.isArray(task.assets)) continue
-        for (const asset of task.assets) {
-          if (!asset?.asset_created_at && asset?.id) missingAssetIds.add(asset.id)
-          if (!asset?.version_created_at && asset?.current_version_id) {
-            missingVersionIds.add(asset.current_version_id)
-          }
-        }
-      }
+    const newest = (task: TaskRow) => Math.max(0, ...(task.assets || []).map(assetTimestamp))
+    const orderedTasks = tasks
+      .map((task, index): TaskRow => ({ ...task, assets: (assetsByTask.get(index) || []).sort(compareNewestFirst) }))
+      .sort((a, b) => newest(b) - newest(a))
 
-      const assetCreatedAtById = new Map<string, string>()
-      const versionCreatedAtById = new Map<string, string>()
-
-      if (missingAssetIds.size > 0) {
-        const { data: assetRows, error: assetRowsError } = await supabase
-          .from("sistema_assets")
-          .select("id, created_at")
-          .in("id", Array.from(missingAssetIds))
-
-        if (assetRowsError) {
-          console.error("[ClientData] Failed to fetch missing asset timestamps:", assetRowsError)
-        } else {
-          for (const row of assetRows || []) {
-            if (row?.id && row?.created_at) assetCreatedAtById.set(row.id, row.created_at)
-          }
-        }
-      }
-
-      if (missingVersionIds.size > 0) {
-        const { data: versionRows, error: versionRowsError } = await supabase
-          .from("sistema_asset_versions")
-          .select("id, created_at")
-          .in("id", Array.from(missingVersionIds))
-
-        if (versionRowsError) {
-          console.error("[ClientData] Failed to fetch missing version timestamps:", versionRowsError)
-        } else {
-          for (const row of versionRows || []) {
-            if (row?.id && row?.created_at) versionCreatedAtById.set(row.id, row.created_at)
-          }
-        }
-      }
-
-      const tasksWithAssets = await Promise.all(
-        tasks.map(async (task) => {
-          if (!Array.isArray(task.assets)) return task
-
-          const signedAssets = await Promise.all(
-            task.assets.map(async (asset) => {
-              const signedAsset = await signAssetUrls(asset)
-              if (!signedAsset) return null
-
-              return {
-                ...signedAsset,
-                asset_created_at: signedAsset.asset_created_at || (signedAsset.id ? assetCreatedAtById.get(signedAsset.id) : null) || null,
-                version_created_at:
-                  signedAsset.version_created_at ||
-                  (signedAsset.current_version_id ? versionCreatedAtById.get(signedAsset.current_version_id) : null) ||
-                  null,
-              }
-            })
-          )
-
-          const orderedAssets = (signedAssets.filter(Boolean) as ClientAssetLike[]).sort(compareAssetsNewestFirst)
-
-          return {
-            ...task,
-            assets: orderedAssets,
-          }
-        })
-      )
-
-      const orderedTasks = tasksWithAssets.sort((a, b) => {
-        const newestA = Math.max(...((a.assets || []).map(getAssetSortTimestamp)), 0)
-        const newestB = Math.max(...((b.assets || []).map(getAssetSortTimestamp)), 0)
-        return newestB - newestA
-      })
-
-      return NextResponse.json({
-        ...data,
-        tasks: orderedTasks,
-      })
-    }
-
-    return NextResponse.json(data)
+    return NextResponse.json({ ...data, tasks: orderedTasks }, { headers: { "Cache-Control": "private, no-store" } })
   } catch (err) {
     console.error("[ClientData] Unexpected error:", err)
     return NextResponse.json({ error: "Error fetching data" }, { status: 500 })

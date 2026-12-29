@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Camera, Film, ImageUp, Instagram, Loader2, RefreshCw } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { subscribeTaskPatches } from "@/lib/sistema/task-sync"
 
 /**
  * Cover art for reel tasks. The cover lives on the asset version's thumbnail,
@@ -84,8 +85,8 @@ export function ReelCoverPanel({
     const videoRef = useRef<HTMLVideoElement>(null)
     const fileInputRef = useRef<HTMLInputElement>(null)
 
-    const load = useCallback(async () => {
-        setLoading(true)
+    const load = useCallback(async (silent = false) => {
+        if (!silent) setLoading(true)
         setError("")
         try {
             const { createClient } = await import("@/lib/sistema/supabase/client")
@@ -159,6 +160,11 @@ export function ReelCoverPanel({
     }, [assetId, taskId])
 
     useEffect(() => { void load() }, [load])
+
+    // Un reel subido, borrado o con versión nueva aparece sin cerrar la ficha.
+    useEffect(() => subscribeTaskPatches((patchedId, patch) => {
+        if (patchedId === taskId && patch?.assets) void load(true)
+    }), [load, taskId])
 
     const selected = assets.find((asset) => asset.id === selectedId) || null
 

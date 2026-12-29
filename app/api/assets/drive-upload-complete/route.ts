@@ -22,6 +22,7 @@ export async function POST(request: Request) {
     const groupOrder = Number.isFinite(Number(body?.groupOrder)) ? Number(body.groupOrder) : 0
     const currentVersion = Number.isFinite(Number(body?.currentVersion)) ? Number(body.currentVersion) : null
     const notes = body?.notes ? String(body.notes) : "Subido directamente a Google Drive"
+    const isReference = body?.isReference === true
     const driveFileId = String(body?.driveFileId || "")
     const driveWebViewLink = body?.driveWebViewLink ? String(body.driveWebViewLink) : null
     const originalFilename = body?.originalFilename ? String(body.originalFilename) : null
@@ -61,6 +62,7 @@ export async function POST(request: Request) {
           asset_type: assetType,
           group_id: groupId,
           group_order: groupOrder,
+          is_reference: isReference,
           created_by: userId,
         })
         .select("id")
@@ -77,7 +79,14 @@ export async function POST(request: Request) {
       versionNumber = 1
     }
 
+    // Si esta carga creó la pieza y no llega a guardar su versión, no queda una entrega vacía.
+    const createdAssetId = assetId ? null : finalAssetId
+    const discardEmptyAsset = async () => {
+      if (createdAssetId) await admin.from("sistema_assets").delete().eq("id", createdAssetId)
+    }
+
     const previews = await createDriveImagePreviews({ driveFileId, projectId, taskId, fileType })
+      .catch(async (error) => { await discardEmptyAsset(); throw error })
     const { data: version, error: versionError } = await admin
       .from("sistema_asset_versions")
       .insert({
@@ -100,16 +109,14 @@ export async function POST(request: Request) {
       .single()
 
     if (versionError || !version?.id) {
+      await discardEmptyAsset()
       return NextResponse.json(
-        { error: versionError?.message || "Error creando versión" },
+        { error: versionError?.code === "23505"
+          ? "Alguien subió otra versión al mismo tiempo. Actualizá los archivos y volvé a intentar."
+          : versionError?.message || "No se pudo guardar la versión" },
         { status: 500 }
       )
     }
-
-    await admin
-      .from("sistema_assets")
-      .update({ current_version: versionNumber })
-      .eq("id", finalAssetId)
 
     return NextResponse.json({
       assetId: finalAssetId,

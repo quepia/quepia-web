@@ -1,13 +1,14 @@
 "use client"
 
-import { useState } from "react"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
-import Button from "@/components/ui/Button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Loader2, Copy, Check } from "lucide-react"
-import type { Task } from "@/types/sistema"
-import { createReview } from "@/lib/sistema/actions/reviews"
+import { useEffect, useState } from "react"
+import { Loader2 } from "lucide-react"
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { createClient } from "@/lib/sistema/supabase/client"
+import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
+import type { ClientAccess, Task } from "@/types/sistema"
+import { ClientAccessLink } from "./client-access-link"
+
+type Access = Pick<ClientAccess, "id" | "nombre" | "email" | "delivery_email" | "can_view_tasks" | "expires_at">
 
 interface SendReviewModalProps {
     task: Task | null
@@ -15,115 +16,86 @@ interface SendReviewModalProps {
     onClose: () => void
 }
 
+/** La revisión ocurre en el portal del cliente: acá se elige a quién mandarle el enlace. */
 export function SendReviewModal({ task, isOpen, onClose }: SendReviewModalProps) {
-    const [url, setUrl] = useState("")
-    const [loading, setLoading] = useState(false)
-    const [generatedLink, setGeneratedLink] = useState("")
-    const [copied, setCopied] = useState(false)
-
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault()
-        if (!task || !url) return
-
-        setLoading(true)
-        try {
-            const result = await createReview(task.id, url)
-            if (result.success && result.data) {
-                // Assuming route structure
-                const link = `${window.location.origin}/review/${result.data.token}`
-                setGeneratedLink(link)
-            }
-        } catch (error) {
-            console.error("Error creating review:", error)
-        } finally {
-            setLoading(false)
-        }
-    }
-
-    const handleCopy = () => {
-        navigator.clipboard.writeText(generatedLink)
-        setCopied(true)
-        setTimeout(() => setCopied(false), 2000)
-    }
-
-    const handleClose = () => {
-        setGeneratedLink("")
-        setUrl("")
-        setCopied(false)
-        onClose()
-    }
+    useEscapeLayer(isOpen, onClose)
+    if (!isOpen || !task) return null
 
     return (
-        <Dialog open={isOpen} onOpenChange={handleClose}>
-            <DialogContent className="sm:max-w-md bg-[#1a1a1a] border-white/10 text-white">
+        <Dialog open onOpenChange={onClose}>
+            <DialogContent className="border-white/10 bg-[#141414] text-white sm:max-w-md">
                 <DialogHeader>
-                    <DialogTitle>Enviar a Revisión - {task?.titulo}</DialogTitle>
+                    <DialogTitle>Enviar a revisión</DialogTitle>
+                    <p className="text-xs text-white/50">{task.titulo}</p>
                 </DialogHeader>
-
-                {!generatedLink ? (
-                    <form onSubmit={handleSubmit} className="space-y-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="url" className="text-white/70">
-                                Link del Entregable (Drive, WeTransfer, etc.)
-                            </Label>
-                            <Input
-                                id="url"
-                                placeholder="https://..."
-                                value={url}
-                                onChange={(e) => setUrl(e.target.value)}
-                                className="bg-white/5 border-white/10 text-white placeholder:text-white/30 focus-visible:ring-quepia-cyan"
-                                required
-                            />
-                        </div>
-                        <DialogFooter>
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                onClick={handleClose}
-                                className="text-white/70 hover:text-white hover:bg-white/5"
-                            >
-                                Cancelar
-                            </Button>
-                            <Button
-                                type="submit"
-                                disabled={loading || !url}
-                                className="bg-quepia-cyan text-black hover:bg-quepia-cyan/90"
-                            >
-                                {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                                Generar Link de Revisión
-                            </Button>
-                        </DialogFooter>
-                    </form>
-                ) : (
-                    <div className="space-y-4">
-                        <div className="p-4 rounded-lg bg-green-500/10 border border-green-500/20 text-center">
-                            <p className="text-sm text-green-400 font-medium mb-1">Link generado exitosamente</p>
-                            <p className="text-xs text-white/50">Envía este link al cliente para que revise el entregable.</p>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                            <Input
-                                readOnly
-                                value={generatedLink}
-                                className="bg-white/5 border-white/10 text-white font-mono text-xs"
-                            />
-                            <Button
-                                size="icon"
-                                onClick={handleCopy}
-                                className="shrink-0 bg-white/10 hover:bg-white/20"
-                            >
-                                {copied ? <Check className="h-4 w-4 text-green-500" /> : <Copy className="h-4 w-4" />}
-                            </Button>
-                        </div>
-
-                        <DialogFooter>
-                            <Button onClick={handleClose} className="w-full bg-white/10 hover:bg-white/20 text-white">
-                                Cerrar
-                            </Button>
-                        </DialogFooter>
-                    </div>
-                )}
+                <ReviewRecipients key={task.id} task={task} />
             </DialogContent>
         </Dialog>
+    )
+}
+
+function ReviewRecipients({ task }: { task: Task }) {
+    const [state, setState] = useState<{ deliveries: number; accesses: Access[] } | "loading" | "error">("loading")
+    const [attempt, setAttempt] = useState(0)
+
+    useEffect(() => {
+        let cancelled = false
+        const supabase = createClient()
+        void Promise.all([
+            supabase
+                .from("sistema_assets")
+                .select("id", { count: "exact", head: true })
+                .eq("task_id", task.id)
+                .eq("is_reference", false)
+                .not("access_revoked", "is", true),
+            supabase
+                .from("sistema_client_access")
+                .select("id, nombre, email, delivery_email, can_view_tasks, expires_at")
+                .eq("project_id", task.project_id)
+                .order("nombre"),
+        ]).then(([assets, accesses]) => {
+            if (cancelled) return
+            if (assets.error || accesses.error) return setState("error")
+            setState({
+                deliveries: assets.count || 0,
+                accesses: (accesses.data || []).filter((access) =>
+                    access.can_view_tasks && (!access.expires_at || new Date(access.expires_at) > new Date())),
+            })
+        }, () => { if (!cancelled) setState("error") })
+        return () => { cancelled = true }
+    }, [attempt, task.id, task.project_id])
+
+    if (state === "loading") {
+        return <div className="flex justify-center py-6"><Loader2 className="h-4 w-4 animate-spin text-white/40" /></div>
+    }
+    if (state === "error") {
+        return (
+            <p className="text-sm text-white/60">
+                No se pudieron cargar los accesos.{" "}
+                <button type="button" className="text-quepia-cyan hover:underline" onClick={() => { setState("loading"); setAttempt((value) => value + 1) }}>Reintentar</button>
+            </p>
+        )
+    }
+    if (state.deliveries === 0) {
+        return <p className="text-sm text-white/60">Esta tarea todavía no tiene entregas para el cliente. Abrila, subí un archivo y volvé a intentar.</p>
+    }
+    if (state.accesses.length === 0) {
+        return <p className="text-sm text-white/60">No hay un acceso vigente con permiso para ver tareas. Quien administra el proyecto puede crearlo en «Cliente», arriba del tablero.</p>
+    }
+    return (
+        <div className="space-y-3">
+            <p className="text-xs text-white/50">
+                El cliente aprueba o pide cambios desde su portal. Generá su enlace y mandáselo: no se envía nada automáticamente.
+            </p>
+            {state.accesses.map((access) => (
+                <div key={access.id} className="space-y-2 border-t border-white/[0.08] pt-3">
+                    <div>
+                        <p className="text-sm text-white/85">{access.nombre}</p>
+                        <p className="text-[11px] text-white/40">{access.delivery_email || access.email || "Sin correo cargado"}</p>
+                    </div>
+                    <ClientAccessLink client={access} taskId={task.id} taskTitle={task.titulo} />
+                </div>
+            ))}
+        </div>
     )
 }

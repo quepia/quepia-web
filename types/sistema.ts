@@ -721,6 +721,7 @@ export interface Asset {
   access_revoked?: boolean;
   access_revoked_at?: string | null;
   access_revoked_by?: string | null;
+  is_reference?: boolean;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -734,6 +735,7 @@ export interface AssetInsert {
   asset_type?: AssetType;
   group_id?: string | null;
   group_order?: number;
+  is_reference?: boolean;
   created_by: string;
 }
 
@@ -847,6 +849,7 @@ export interface ClientNotificationSchedule {
   created_by: string;
   cancelled_by?: string | null;
   asset_ids: string[];
+  version_ids?: string[] | null;
   scheduled_at: string;
   status: ClientNotificationScheduleStatus;
   attempts: number;
@@ -867,7 +870,9 @@ export interface ApprovalLogEntry {
   asset_id: string;
   from_status: ApprovalStatus | null;
   to_status: ApprovalStatus;
-  changed_by: string;
+  changed_by: string | null;
+  client_name?: string | null;
+  version_number?: number | null;
   note: string | null;
   created_at: string;
   user?: SistemaUser | null;

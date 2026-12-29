@@ -1,36 +1,17 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import {
-  X,
-  User,
-  Mail,
-  Building2,
-  Phone,
-  Globe,
-  Upload,
-  FileText,
-  Image as ImageIcon,
-  Type,
-  Clock,
-  CheckCircle,
-  XCircle,
-  MessageSquare,
-  Edit3,
-  Save,
-  ChevronDown,
-  ChevronRight,
-  Loader2,
-  Share2,
-  Copy,
-  Plus,
-  Trash2,
-  Link,
-  Send
-} from "lucide-react"
+import { useEffect, useState, type ReactNode } from "react"
+import { ChevronDown, ChevronRight, Loader2, Plus, Trash2, User, X } from "lucide-react"
+import { useConfirm } from "@/components/ui/confirm-provider"
+import { useToast } from "@/components/ui/toast-provider"
+import { getProjectDecisions, type ProjectDecision } from "@/lib/sistema/actions/client-profile"
 import { useClientAccess } from "@/lib/sistema/hooks/useCalendar"
-import { generateDirectAccessLink } from "@/app/actions/client-auth"
-
+import { useClientBrief } from "@/lib/sistema/hooks/useClientBrief"
+import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
+import { cn } from "@/lib/sistema/utils"
+import { toDateTimeInput } from "@/lib/sistema/zoned-datetime"
+import { APPROVAL_STATUS_COLORS, APPROVAL_STATUS_LABELS, type ClientAccess, type ClientAccessUpdate } from "@/types/sistema"
+import { ClientAccessLink } from "./client-access-link"
 
 interface ClientProfileProps {
   projectId: string
@@ -38,954 +19,357 @@ interface ClientProfileProps {
   onClose: () => void
 }
 
-interface ClientInfo {
-  name: string
-  email: string
-  company: string
-  phone: string
-  website: string
-}
+const INPUT = "w-full rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs text-white outline-none placeholder:text-white/25 focus:border-quepia-cyan disabled:opacity-45 [color-scheme:dark]"
 
-interface FiscalData {
-  cuil_cuit: string
-  iva_condition: string
-  fiscal_address: string
-}
-
-interface BrandFile {
-  id: string
-  name: string
-  type: "logo" | "font" | "brand_guide"
-  url: string
-  uploaded_at: string
-}
-
-interface ApprovalLogEntry {
-  id: string
-  asset_name: string
-  decision: "approved" | "rejected" | "revision_requested"
-  notes: string | null
-  created_at: string
-}
-
-const IVA_CONDITIONS = [
-  "Responsable Inscripto",
-  "Monotributista",
-  "Exento",
-  "Consumidor Final",
-]
+// El ingreso busca el correo en minúsculas: guardarlo así evita accesos que no entran.
+const normalizeEmail = (value: string) => value.replace(/\u200B/g, "").trim().toLowerCase()
+const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
 
 export function ClientProfile({ projectId, isOpen, onClose }: ClientProfileProps) {
-  const [editing, setEditing] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-
-  const [clientInfo, setClientInfo] = useState<ClientInfo>({
-    name: "",
-    email: "",
-    company: "",
-    phone: "",
-    website: "",
-  })
-
-  const [fiscalData, setFiscalData] = useState<FiscalData>({
-    cuil_cuit: "",
-    iva_condition: "",
-    fiscal_address: "",
-  })
-
-  const [brandFiles, setBrandFiles] = useState<BrandFile[]>([])
-  const [approvalLog, setApprovalLog] = useState<ApprovalLogEntry[]>([])
-
-  const [expandedSections, setExpandedSections] = useState({
-    info: true,
-    brand: true,
-    fiscal: false,
-    history: false,
-    access: false,
-  })
-
-  // Add Access Form State
-  const [isAddingAccess, setIsAddingAccess] = useState(false)
-  const [newAccessName, setNewAccessName] = useState("")
-  const [newAccessEmail, setNewAccessEmail] = useState("")
-  const [newAccessNotifyDelivery, setNewAccessNotifyDelivery] = useState(true)
-  const [newAccessDeliveryEmail, setNewAccessDeliveryEmail] = useState("")
-  const [generatingLinkFor, setGeneratingLinkFor] = useState<string | null>(null)
-  const [generatedLinks, setGeneratedLinks] = useState<Record<string, string>>({})
-
-  const { clients: accessClients, createClientAccess, updateClientAccess, deleteClientAccess, getShareableLink } = useClientAccess(projectId)
-
-  const normalizeEmail = (value: string) => value.trim().replace(/\u200B/g, "")
-  const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(value))
-
-  useEffect(() => {
-    if (isOpen && projectId) {
-      fetchClientData()
-    }
-  }, [isOpen, projectId])
+  useEscapeLayer(isOpen, onClose)
 
   useEffect(() => {
     if (!isOpen) return
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose()
-      }
-    }
-
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = "hidden"
-    document.addEventListener("keydown", handleEscape)
-
-    return () => {
-      document.body.style.overflow = previousOverflow
-      document.removeEventListener("keydown", handleEscape)
-    }
-  }, [isOpen, onClose])
-
-  const fetchClientData = async () => {
-    setLoading(true)
-    try {
-      // Placeholder data for UI development
-      setClientInfo({
-        name: "Cliente Demo",
-        email: "cliente@ejemplo.com",
-        company: "Empresa Demo S.A.",
-        phone: "+54 11 1234-5678",
-        website: "https://ejemplo.com",
-      })
-      setFiscalData({
-        cuil_cuit: "20-12345678-9",
-        iva_condition: "Responsable Inscripto",
-        fiscal_address: "Av. Corrientes 1234, CABA",
-      })
-      setBrandFiles([
-        { id: "1", name: "logo-principal.svg", type: "logo", url: "#", uploaded_at: "2025-01-15" },
-        { id: "2", name: "manual-marca.pdf", type: "brand_guide", url: "#", uploaded_at: "2025-01-10" },
-      ])
-      setApprovalLog([
-        { id: "1", asset_name: "Banner Hero v3", decision: "approved", notes: "Perfecto, adelante.", created_at: "2025-01-20T14:30:00" },
-        { id: "2", asset_name: "Post IG #5", decision: "revision_requested", notes: "Cambiar el color de fondo.", created_at: "2025-01-18T10:00:00" },
-        { id: "3", asset_name: "Logo alternativo", decision: "rejected", notes: null, created_at: "2025-01-15T09:00:00" },
-      ])
-    } catch (error) {
-      console.error("Error fetching client data:", error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleSave = async () => {
-    setSaving(true)
-    try {
-      // TODO: Save to Supabase
-      setEditing(false)
-    } catch (error) {
-      console.error("Error saving client data:", error)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const toggleSection = (section: keyof typeof expandedSections) => {
-    setExpandedSections((prev) => ({ ...prev, [section]: !prev[section] }))
-  }
-
-  const decisionIcon = (decision: string) => {
-    switch (decision) {
-      case "approved":
-        return <CheckCircle className="w-4 h-4 text-green-400" />
-      case "rejected":
-        return <XCircle className="w-4 h-4 text-red-400" />
-      case "revision_requested":
-        return <MessageSquare className="w-4 h-4 text-yellow-400" />
-      default:
-        return <Clock className="w-4 h-4 text-white/40" />
-    }
-  }
-
-  const decisionLabel = (decision: string) => {
-    switch (decision) {
-      case "approved":
-        return "Aprobado"
-      case "rejected":
-        return "Rechazado"
-      case "revision_requested":
-        return "Revisión solicitada"
-      default:
-        return decision
-    }
-  }
-
-  const fileTypeIcon = (type: string) => {
-    switch (type) {
-      case "logo":
-        return <ImageIcon className="w-4 h-4 text-quepia-cyan" />
-      case "font":
-        return <Type className="w-4 h-4 text-quepia-cyan" />
-      case "brand_guide":
-        return <FileText className="w-4 h-4 text-quepia-cyan" />
-      default:
-        return <FileText className="w-4 h-4 text-white/40" />
-    }
-  }
+    return () => { document.body.style.overflow = previousOverflow }
+  }, [isOpen])
 
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-stretch justify-end p-0 sm:p-3">
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="Cerrar perfil del cliente"
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity"
-      />
-
+    <div className="fixed inset-0 z-[80] flex justify-end">
+      <button type="button" onClick={onClose} aria-label="Cerrar perfil del cliente" className="absolute inset-0 bg-black/60" />
       <aside
         role="dialog"
         aria-modal="true"
-        aria-label="Perfil del Cliente"
-        className="relative ml-auto flex h-[100svh] w-full flex-col overflow-hidden border-0 border-white/10 bg-[#0a0a0a] shadow-2xl sm:h-[calc(100svh-1.5rem)] sm:w-[430px] sm:rounded-2xl sm:border"
+        aria-label="Perfil del cliente"
+        className="relative flex h-[100svh] w-full flex-col border-white/10 bg-[#0d0d0d] sm:w-[430px] sm:border-l"
       >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(42,231,228,0.08),transparent_44%)]"
-        />
-
-        {/* Header */}
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-white/10 bg-[#0a0a0a]/95 px-4 py-3 backdrop-blur-sm">
+        <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
           <div className="flex items-center gap-2">
-            <User className="w-5 h-5 text-quepia-cyan" />
-            <h2 className="text-base font-semibold text-white">Perfil del Cliente</h2>
+            <User className="h-4 w-4 text-white/50" />
+            <h2 className="text-sm font-medium text-white">Perfil del cliente</h2>
           </div>
-          <div className="flex items-center gap-1">
-            {editing ? (
-              <button
-                onClick={handleSave}
-                disabled={saving}
-                className="p-1.5 rounded-md border border-transparent hover:border-white/10 hover:bg-white/10 text-quepia-cyan transition-colors"
-              >
-                {saving ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Save className="w-4 h-4" />
-                )}
-              </button>
-            ) : (
-              <button
-                onClick={() => setEditing(true)}
-                className="p-1.5 rounded-md border border-transparent hover:border-white/10 hover:bg-white/10 text-white/60 hover:text-white transition-colors"
-              >
-                <Edit3 className="w-4 h-4" />
-              </button>
-            )}
-            <button
-              onClick={onClose}
-              className="p-1.5 rounded-md border border-transparent hover:border-white/10 hover:bg-white/10 text-white/60 hover:text-white transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          <button type="button" onClick={onClose} aria-label="Cerrar" className="rounded-md p-1.5 text-white/50 hover:bg-white/10 hover:text-white">
+            <X className="h-4 w-4" />
+          </button>
         </div>
-
-        {/* Content */}
-        <div className="relative z-[1] flex-1 overflow-y-auto overscroll-contain">
-          {loading ? (
-            <div className="flex items-center justify-center h-40">
-              <Loader2 className="w-6 h-6 animate-spin text-quepia-cyan" />
-            </div>
-          ) : (
-            <div className="divide-y divide-white/[0.06]">
-            {/* Client Info Section */}
-            <div>
-              <button
-                onClick={() => toggleSection("info")}
-                className="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-white/[0.03] transition-colors"
-              >
-                <span className="text-xs font-semibold text-white/60 uppercase tracking-wider">
-                  Informacion del Cliente
-                </span>
-                {expandedSections.info ? (
-                  <ChevronDown className="w-4 h-4 text-white/40" />
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-white/40" />
-                )}
-              </button>
-              {expandedSections.info && (
-                <div className="px-4 pb-4 space-y-2.5">
-                  <FieldRow
-                    icon={<User className="w-4 h-4" />}
-                    label="Nombre"
-                    value={clientInfo.name}
-                    editing={editing}
-                    onChange={(v) => setClientInfo((p) => ({ ...p, name: v }))}
-                  />
-                  <FieldRow
-                    icon={<Mail className="w-4 h-4" />}
-                    label="Email"
-                    value={clientInfo.email}
-                    editing={editing}
-                    onChange={(v) => setClientInfo((p) => ({ ...p, email: v }))}
-                  />
-                  <FieldRow
-                    icon={<Building2 className="w-4 h-4" />}
-                    label="Empresa"
-                    value={clientInfo.company}
-                    editing={editing}
-                    onChange={(v) => setClientInfo((p) => ({ ...p, company: v }))}
-                  />
-                  <FieldRow
-                    icon={<Phone className="w-4 h-4" />}
-                    label="Telefono"
-                    value={clientInfo.phone}
-                    editing={editing}
-                    onChange={(v) => setClientInfo((p) => ({ ...p, phone: v }))}
-                  />
-                  <FieldRow
-                    icon={<Globe className="w-4 h-4" />}
-                    label="Sitio web"
-                    value={clientInfo.website}
-                    editing={editing}
-                    onChange={(v) => setClientInfo((p) => ({ ...p, website: v }))}
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Brand Guide Section */}
-            <div>
-              <button
-                onClick={() => toggleSection("brand")}
-                className="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-white/[0.03] transition-colors"
-              >
-                <span className="text-xs font-semibold text-white/60 uppercase tracking-wider">
-                  Guia de Marca
-                </span>
-                {expandedSections.brand ? (
-                  <ChevronDown className="w-4 h-4 text-white/40" />
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-white/40" />
-                )}
-              </button>
-              {expandedSections.brand && (
-                <div className="px-4 pb-4 space-y-3">
-                  <div className="flex gap-2">
-                    <button className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md bg-[#1a1a1a] border border-white/10 text-white/70 hover:border-white/20 hover:text-white transition-colors">
-                      <ImageIcon className="w-3.5 h-3.5" />
-                      Logo
-                    </button>
-                    <button className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md bg-[#1a1a1a] border border-white/10 text-white/70 hover:border-white/20 hover:text-white transition-colors">
-                      <Type className="w-3.5 h-3.5" />
-                      Fuente
-                    </button>
-                    <button className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md bg-[#1a1a1a] border border-white/10 text-white/70 hover:border-white/20 hover:text-white transition-colors">
-                      <FileText className="w-3.5 h-3.5" />
-                      Manual
-                    </button>
-                  </div>
-
-                  <div className="bg-[#0d0d0d] border border-dashed border-white/10 rounded-lg p-4 text-center hover:border-quepia-cyan/40 transition-colors cursor-pointer">
-                    <Upload className="w-5 h-5 mx-auto mb-2 text-white/30" />
-                    <p className="text-xs text-white/40">
-                      Arrastra archivos o hace clic para subir
-                    </p>
-                  </div>
-
-                  {brandFiles.length > 0 && (
-                    <div className="space-y-1.5">
-                      {brandFiles.map((file) => (
-                        <div
-                          key={file.id}
-                          className="flex items-center gap-2 px-3 py-2 rounded-md bg-[#1a1a1a] border border-white/10"
-                        >
-                          {fileTypeIcon(file.type)}
-                          <span className="flex-1 text-xs text-white/80 truncate">
-                            {file.name}
-                          </span>
-                          <span className="text-[10px] text-white/30">
-                            {new Date(file.uploaded_at).toLocaleDateString("es-AR")}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Fiscal Data Section */}
-            <div>
-              <button
-                onClick={() => toggleSection("fiscal")}
-                className="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-white/[0.03] transition-colors"
-              >
-                <span className="text-xs font-semibold text-white/60 uppercase tracking-wider">
-                  Datos Fiscales
-                </span>
-                {expandedSections.fiscal ? (
-                  <ChevronDown className="w-4 h-4 text-white/40" />
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-white/40" />
-                )}
-              </button>
-              {expandedSections.fiscal && (
-                <div className="px-4 pb-4 space-y-3">
-                  <FieldRow
-                    icon={<FileText className="w-4 h-4" />}
-                    label="CUIL/CUIT"
-                    value={fiscalData.cuil_cuit}
-                    editing={editing}
-                    onChange={(v) => setFiscalData((p) => ({ ...p, cuil_cuit: v }))}
-                  />
-                  {editing ? (
-                    <div className="space-y-1">
-                      <label className="text-[11px] text-white/40">Condicion IVA</label>
-                      <select
-                        value={fiscalData.iva_condition}
-                        onChange={(e) =>
-                          setFiscalData((p) => ({ ...p, iva_condition: e.target.value }))
-                        }
-                        className="w-full px-3 py-1.5 text-xs rounded-md bg-[#1a1a1a] border border-white/10 text-white focus:outline-none focus:border-quepia-cyan/50"
-                      >
-                        <option value="">Seleccionar...</option>
-                        {IVA_CONDITIONS.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  ) : (
-                    <FieldRow
-                      icon={<Building2 className="w-4 h-4" />}
-                      label="Condicion IVA"
-                      value={fiscalData.iva_condition}
-                      editing={false}
-                      onChange={() => { }}
-                    />
-                  )}
-                  <FieldRow
-                    icon={<Globe className="w-4 h-4" />}
-                    label="Domicilio fiscal"
-                    value={fiscalData.fiscal_address}
-                    editing={editing}
-                    onChange={(v) => setFiscalData((p) => ({ ...p, fiscal_address: v }))}
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Decision History Timeline */}
-            <div>
-              <button
-                onClick={() => toggleSection("history")}
-                className="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-white/[0.03] transition-colors"
-              >
-                <span className="text-xs font-semibold text-white/60 uppercase tracking-wider">
-                  Historial de Decisiones
-                </span>
-                {expandedSections.history ? (
-                  <ChevronDown className="w-4 h-4 text-white/40" />
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-white/40" />
-                )}
-              </button>
-              {expandedSections.history && (
-                <div className="px-4 pb-4">
-                  {approvalLog.length === 0 ? (
-                    <p className="text-xs text-white/30 text-center py-4">
-                      Sin historial de decisiones
-                    </p>
-                  ) : (
-                    <div className="relative space-y-0">
-                      <div className="absolute left-[7px] top-2 bottom-2 w-px bg-white/10" />
-                      {approvalLog.map((entry) => (
-                        <div key={entry.id} className="relative flex gap-3 py-2">
-                          <div className="relative z-10 mt-0.5 flex-shrink-0">
-                            {decisionIcon(entry.decision)}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-xs font-medium text-white/90 truncate">
-                              {entry.asset_name}
-                            </p>
-                            <p className="text-[11px] text-white/50">
-                              {decisionLabel(entry.decision)}
-                            </p>
-                            {entry.notes && (
-                              <p className="mt-1 text-[11px] text-white/40 italic">
-                                &quot;{entry.notes}&quot;
-                              </p>
-                            )}
-                            <p className="mt-0.5 text-[10px] text-white/25">
-                              {new Date(entry.created_at).toLocaleString("es-AR", {
-                                day: "2-digit",
-                                month: "short",
-                                year: "numeric",
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })}
-                            </p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Client Access Section */}
-            <div>
-              <button
-                onClick={() => toggleSection("access")}
-                className="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-white/[0.03] transition-colors"
-              >
-                <div className="flex items-center gap-2">
-                  <Share2 className="w-4 h-4 text-quepia-cyan/70" />
-                  <span className="text-xs font-semibold text-white/60 uppercase tracking-wider">
-                    Acceso de Cliente
-                  </span>
-                </div>
-                {expandedSections.access ? (
-                  <ChevronDown className="w-4 h-4 text-white/40" />
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-white/40" />
-                )}
-              </button>
-              {expandedSections.access && (
-                <div className="px-4 pb-4 space-y-3">
-                  {!isAddingAccess ? (
-                    <div className="flex justify-end">
-                      <button
-                        onClick={() => {
-                          setNewAccessName(clientInfo.name || "Cliente")
-                          setNewAccessEmail(clientInfo.email || "")
-                          setNewAccessNotifyDelivery(true)
-                          setNewAccessDeliveryEmail(clientInfo.email || "")
-                          setIsAddingAccess(true)
-                        }}
-                        className="text-[10px] text-quepia-cyan hover:underline flex items-center gap-1"
-                      >
-                        <Plus className="w-3 h-3" /> Nuevo Acceso
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="bg-[#1a1a1a] border border-white/10 rounded-lg p-3 space-y-3 mb-4 animate-in fade-in slide-in-from-top-2">
-                      <p className="text-xs font-medium text-white">Generar Nuevo Acceso</p>
-                      <div className="space-y-2">
-                        <div>
-                          <label className="text-[10px] text-white/40 block mb-1">Nombre</label>
-                          <input
-                            type="text"
-                            value={newAccessName}
-                            onChange={(e) => setNewAccessName(e.target.value)}
-                            className="w-full bg-white/5 border border-white/10 rounded px-2 py-1 text-xs text-white focus:border-quepia-cyan outline-none"
-                            placeholder="Nombre del contacto"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[10px] text-white/40 block mb-1">Email (para Magic Links)</label>
-                          <input
-                            type="email"
-                            value={newAccessEmail}
-                            onChange={(e) => setNewAccessEmail(e.target.value)}
-                            className="w-full bg-white/5 border border-white/10 rounded px-2 py-1 text-xs text-white focus:border-quepia-cyan outline-none"
-                            placeholder="cliente@empresa.com"
-                          />
-                        </div>
-                        <div className="rounded-md border border-white/10 bg-white/[0.03] p-2 space-y-2">
-                          <label className="flex items-center justify-between gap-2 text-[10px] text-white/75">
-                            <span>Notificar por email al subir entregables</span>
-                            <DeliveryNotifyToggle
-                              enabled={newAccessNotifyDelivery}
-                              onToggle={() => setNewAccessNotifyDelivery((prev) => !prev)}
-                              ariaLabel="Toggle notificación de entregables"
-                            />
-                          </label>
-                          <div>
-                            <label className="text-[10px] text-white/40 block mb-1">Email para notificaciones de entrega</label>
-                            <input
-                              type="email"
-                              value={newAccessDeliveryEmail}
-                              onChange={(e) => setNewAccessDeliveryEmail(e.target.value)}
-                              disabled={!newAccessNotifyDelivery}
-                              className="w-full bg-white/5 border border-white/10 rounded px-2 py-1 text-xs text-white focus:border-quepia-cyan outline-none disabled:opacity-45 disabled:cursor-not-allowed"
-                              placeholder="entregas@empresa.com"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex gap-2 justify-end pt-1">
-                        <button
-                          onClick={() => {
-                            setIsAddingAccess(false)
-                            setNewAccessNotifyDelivery(true)
-                            setNewAccessDeliveryEmail("")
-                          }}
-                          className="px-2 py-1 text-xs text-white/50 hover:text-white"
-                        >
-                          Cancelar
-                        </button>
-                        <button
-                          onClick={async () => {
-                            if (!projectId || !newAccessName) return
-                            const normalizedPrimaryEmail = normalizeEmail(newAccessEmail)
-                            const normalizedDeliveryEmail = normalizeEmail(newAccessDeliveryEmail)
-
-                            if (newAccessNotifyDelivery) {
-                              const candidate = normalizedDeliveryEmail || normalizedPrimaryEmail
-                              if (!candidate || !isValidEmail(candidate)) {
-                                alert("Ingresá un email válido para notificaciones de entrega.")
-                                return
-                              }
-                            }
-
-                            await createClientAccess({
-                              project_id: projectId,
-                              nombre: newAccessName,
-                              email: normalizedPrimaryEmail,
-                              can_view_calendar: true,
-                              can_view_tasks: true,
-                              can_comment: true,
-                              notify_asset_delivery: newAccessNotifyDelivery,
-                              delivery_email: newAccessNotifyDelivery
-                                ? (normalizedDeliveryEmail || normalizedPrimaryEmail || null)
-                                : null,
-                            })
-                            setIsAddingAccess(false)
-                            setNewAccessNotifyDelivery(true)
-                            setNewAccessDeliveryEmail("")
-                          }}
-                          disabled={!newAccessName}
-                          className="px-2 py-1 text-xs bg-quepia-cyan text-black rounded font-medium hover:bg-quepia-cyan/90 disabled:opacity-50"
-                        >
-                          Generar
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {accessClients.length === 0 && !isAddingAccess ? (
-                    <div className="text-center py-4 bg-[#0d0d0d] rounded-lg border border-white/10 border-dashed">
-                      <p className="text-xs text-white/40 mb-3">No hay accesos generados</p>
-                      <button
-                        onClick={() => {
-                          setNewAccessName(clientInfo.name || "Cliente")
-                          setNewAccessEmail(clientInfo.email || "")
-                          setNewAccessNotifyDelivery(true)
-                          setNewAccessDeliveryEmail(clientInfo.email || "")
-                          setIsAddingAccess(true)
-                        }}
-                        className="px-3 py-1.5 bg-quepia-cyan/10 text-quepia-cyan text-xs rounded-md border border-quepia-cyan/20 hover:bg-quepia-cyan/20 transition-colors flex items-center gap-2 mx-auto"
-                      >
-                        <Plus className="w-3 h-3" />
-                        Crear Primer Acceso
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {accessClients.map(client => {
-                        const link = getShareableLink(client.access_token)
-                        const isActive = !client.expires_at || new Date(client.expires_at) > new Date()
-                        const directLink = generatedLinks[client.id]
-                        const isGenerating = generatingLinkFor === client.id
-                        const deliveryEmail = client.delivery_email || client.email || ""
-                        return (
-                          <div key={client.id} className="bg-[#1a1a1a] border border-white/10 rounded-lg p-3 space-y-2">
-                            <div className="flex items-center justify-between">
-                              <div>
-                                <span className="text-xs font-medium text-white block">{client.nombre}</span>
-                                {client.email && <span className="text-[10px] text-white/40 block">{client.email}</span>}
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${isActive ? "bg-green-500/10 text-green-500" : "bg-red-500/10 text-red-500"}`}>
-                                  {isActive ? "Activo" : "Expirado"}
-                                </span>
-                                <button
-                                  onClick={async (e) => {
-                                    e.stopPropagation();
-                                    if (confirm("¿Estás seguro de eliminar este acceso?")) {
-                                      await deleteClientAccess(client.id);
-                                    }
-                                  }}
-                                  className="text-white/20 hover:text-red-400 transition-colors"
-                                  title="Eliminar"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-
-                            <div className="rounded-md border border-white/10 bg-black/20 p-2.5 space-y-2">
-                              <div className="flex items-center justify-between gap-3">
-                                <span className="text-[10px] text-white/65">Notificar al subir entregables</span>
-                                <DeliveryNotifyToggle
-                                  enabled={client.notify_asset_delivery}
-                                  onToggle={async () => {
-                                    const nextNotifyValue = !client.notify_asset_delivery
-                                    const fallbackEmail = normalizeEmail(client.delivery_email || client.email || "")
-                                    if (nextNotifyValue && (!fallbackEmail || !isValidEmail(fallbackEmail))) {
-                                      alert("Este acceso necesita un email válido para activar notificaciones de entrega.")
-                                      return
-                                    }
-                                    const updated = await updateClientAccess(client.id, {
-                                      notify_asset_delivery: nextNotifyValue,
-                                      delivery_email: fallbackEmail || null,
-                                    })
-                                    if (!updated) {
-                                      alert("No se pudo actualizar la configuración de notificaciones.")
-                                    }
-                                  }}
-                                  ariaLabel="Toggle notificación de entregables"
-                                />
-                              </div>
-                              <div>
-                                <label className="text-[10px] text-white/40 block mb-1">Email para recibir avisos de entrega</label>
-                                <input
-                                  type="email"
-                                  defaultValue={deliveryEmail}
-                                  disabled={!client.notify_asset_delivery}
-                                  onBlur={async (event) => {
-                                    const value = normalizeEmail(event.currentTarget.value)
-                                    if (!value) {
-                                      await updateClientAccess(client.id, { delivery_email: null })
-                                      return
-                                    }
-                                    if (!isValidEmail(value)) {
-                                      alert("Ingresá un email válido.")
-                                      event.currentTarget.value = deliveryEmail
-                                      return
-                                    }
-                                    const updated = await updateClientAccess(client.id, { delivery_email: value })
-                                    if (!updated) {
-                                      alert("No se pudo guardar el email de notificación.")
-                                      event.currentTarget.value = deliveryEmail
-                                    }
-                                  }}
-                                  className="w-full bg-white/5 border border-white/10 rounded px-2 py-1 text-xs text-white focus:border-quepia-cyan outline-none disabled:opacity-45 disabled:cursor-not-allowed"
-                                  placeholder="entregas@empresa.com"
-                                />
-                              </div>
-                            </div>
-
-                            {/* Direct access link section */}
-                            {directLink ? (
-                              <div className="space-y-2">
-                                <div className="bg-black/30 border border-quepia-cyan/20 rounded px-2 py-1.5">
-                                  <div className="flex items-center gap-1 mb-1">
-                                    <Link className="w-3 h-3 text-quepia-cyan" />
-                                    <span className="text-[10px] text-quepia-cyan font-medium">Link directo generado (30 dias)</span>
-                                  </div>
-                                  <span className="text-[10px] text-white/50 font-mono block truncate">{directLink}</span>
-                                </div>
-                                <div className="flex gap-1.5">
-                                  <button
-                                    onClick={() => {
-                                      navigator.clipboard.writeText(directLink)
-                                      alert("Link copiado al portapapeles")
-                                    }}
-                                    className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-[10px] rounded-md bg-white/5 border border-white/10 text-white/70 hover:bg-white/10 hover:text-white transition-colors"
-                                  >
-                                    <Copy className="w-3 h-3" />
-                                    Copiar
-                                  </button>
-                                  <button
-                                    onClick={() => {
-                                      const msg = `Hola ${client.nombre}! Aca tenes tu acceso a la planificacion de tu proyecto en Quepia:\n\n${directLink}\n\nEl link es valido por 30 dias.`
-                                      const waUrl = `https://wa.me/?text=${encodeURIComponent(msg)}`
-                                      window.open(waUrl, '_blank')
-                                    }}
-                                    className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-[10px] rounded-md bg-green-500/10 border border-green-500/20 text-green-400 hover:bg-green-500/20 transition-colors"
-                                  >
-                                    <Send className="w-3 h-3" />
-                                    WhatsApp
-                                  </button>
-                                  <button
-                                    onClick={() => {
-                                      const subject = encodeURIComponent("Tu acceso a Quepia")
-                                      const body = encodeURIComponent(`Hola ${client.nombre},\n\nAca tenes tu link de acceso directo a la planificacion de tu proyecto en Quepia:\n\n${directLink}\n\nEl link es valido por 30 dias.\n\nSaludos,\nQuepia`)
-                                      window.open(`mailto:${client.email || ''}?subject=${subject}&body=${body}`, '_blank')
-                                    }}
-                                    className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-[10px] rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-400 hover:bg-blue-500/20 transition-colors"
-                                  >
-                                    <Mail className="w-3 h-3" />
-                                    Email
-                                  </button>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="flex items-center gap-2">
-                                {client.email ? (
-                                  <div className="flex-1 bg-black/30 border border-white/5 rounded px-2 py-1.5 flex items-center justify-between">
-                                    <span className="text-[10px] text-white/40 font-mono truncate">
-                                      {typeof window !== 'undefined' ? `${window.location.origin}/cliente/login` : '/cliente/login'}
-                                    </span>
-                                    <span className="text-[10px] text-quepia-cyan bg-quepia-cyan/10 px-1 rounded ml-2 whitespace-nowrap">
-                                      Magic Link
-                                    </span>
-                                  </div>
-                                ) : (
-                                  <div className="flex-1 bg-black/30 border border-white/5 rounded px-2 py-1.5 truncate text-[10px] text-white/40 font-mono">
-                                    {link}
-                                  </div>
-                                )}
-
-                                <button
-                                  onClick={() => {
-                                    const url = client.email
-                                      ? (typeof window !== 'undefined' ? `${window.location.origin}/cliente/login` : '')
-                                      : link
-
-                                    navigator.clipboard.writeText(url)
-                                    alert("Enlace copiado")
-                                  }}
-                                  className="p-1.5 hover:bg-white/10 rounded text-white/60 hover:text-white transition-colors"
-                                  title="Copiar"
-                                >
-                                  <Copy className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            )}
-
-                            {/* Generate direct link button */}
-                            {!directLink && (
-                              <button
-                                onClick={async () => {
-                                  setGeneratingLinkFor(client.id)
-                                  const result = await generateDirectAccessLink(client.id)
-                                  if (result.success && result.token) {
-                                    const baseUrl = typeof window !== 'undefined' ? window.location.origin : ''
-                                    const fullLink = result.link || `${baseUrl}/cliente/${result.token}`
-                                    setGeneratedLinks(prev => ({ ...prev, [client.id]: fullLink }))
-                                  } else {
-                                    alert(result.error || "Error al generar el link")
-                                  }
-                                  setGeneratingLinkFor(null)
-                                }}
-                                disabled={isGenerating}
-                                className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 text-[10px] rounded-md bg-quepia-cyan/10 border border-quepia-cyan/20 text-quepia-cyan hover:bg-quepia-cyan/20 transition-colors disabled:opacity-50"
-                              >
-                                {isGenerating ? (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <Link className="w-3 h-3" />
-                                )}
-                                {isGenerating ? "Generando..." : "Generar Link Directo"}
-                              </button>
-                            )}
-
-                            <div className="flex items-center gap-2 text-[10px] text-white/40">
-                              <span className={client.can_view_calendar ? "text-quepia-cyan" : ""}>Calendar</span>
-                              •
-                              <span className={client.can_view_tasks ? "text-quepia-cyan" : ""}>Tareas</span>
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            </div>
-          )}
+        <div className="flex-1 divide-y divide-white/[0.06] overflow-y-auto overscroll-contain">
+          <Section title="Accesos al portal" initiallyOpen><Accesses key={projectId} projectId={projectId} /></Section>
+          <Section title="Datos de la marca" initiallyOpen><BrandSummary projectId={projectId} /></Section>
+          <Section title="Decisiones sobre entregas"><Decisions key={projectId} projectId={projectId} /></Section>
         </div>
-
-        {/* Footer actions */}
-        {editing && (
-          <div className="sticky bottom-0 flex items-center gap-2 border-t border-white/10 bg-[#0a0a0a]/95 px-4 py-3 backdrop-blur-sm">
-            <button
-              onClick={() => setEditing(false)}
-              className="flex-1 px-3 py-2 text-xs rounded-md bg-white/5 border border-white/10 text-white/70 hover:bg-white/10 transition-colors"
-            >
-              Cancelar
-            </button>
-            <button
-              onClick={handleSave}
-              disabled={saving}
-              className="flex-1 px-3 py-2 text-xs rounded-md bg-quepia-cyan text-black font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
-            >
-              {saving ? "Guardando..." : "Guardar"}
-            </button>
-          </div>
-        )}
       </aside>
     </div>
   )
 }
 
-function DeliveryNotifyToggle({
-  enabled,
-  onToggle,
-  ariaLabel,
-}: {
-  enabled: boolean
-  onToggle: () => void | Promise<void>
-  ariaLabel: string
-}) {
+/** El contenido se monta al abrir: lo que no se mira no se pide. */
+function Section({ title, initiallyOpen = false, children }: { title: string; initiallyOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(initiallyOpen)
+  const Icon = open ? ChevronDown : ChevronRight
   return (
-    <div className="inline-flex items-center gap-2">
-      <span className={`text-[10px] font-medium ${enabled ? "text-quepia-cyan" : "text-white/45"}`}>
-        {enabled ? "Activado" : "Desactivado"}
-      </span>
-      <button
-        type="button"
-        onClick={onToggle}
-        className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border transition-all duration-200 ${enabled
-            ? "border-quepia-cyan/60 bg-quepia-cyan/20 shadow-[0_0_0_2px_rgba(34,211,238,0.15)]"
-            : "border-white/20 bg-white/10"
-          }`}
-        aria-label={ariaLabel}
-      >
-        <span
-          className={`absolute left-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-white transition-transform duration-200 ${enabled ? "translate-x-5" : "translate-x-0"
-            }`}
-        >
-          {enabled ? (
-            <CheckCircle className="h-3 w-3 text-quepia-cyan" />
-          ) : (
-            <XCircle className="h-3 w-3 text-white/45" />
-          )}
-        </span>
+    <section>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-white/70 hover:bg-white/[0.03]">
+        {title}
+        <Icon className="h-4 w-4 text-white/40" />
       </button>
+      {open && <div className="px-4 pb-4">{children}</div>}
+    </section>
+  )
+}
+
+const Loading = () => <div className="flex justify-center py-4"><Loader2 className="h-4 w-4 animate-spin text-white/40" /></div>
+const Note = ({ children }: { children: ReactNode }) => <p className="text-xs text-white/45">{children}</p>
+
+function BrandSummary({ projectId }: { projectId: string }) {
+  const { brief, loading, error } = useClientBrief(projectId)
+  if (loading) return <Loading />
+  if (error) return <Note>No se pudieron cargar los datos: {error}</Note>
+
+  const rows = brief ? ([
+    ["Marca", brief.brand_name],
+    ["Rubro", brief.industry],
+    ["Descripción", brief.brand_description],
+    ["Público", brief.target_audience],
+    ["Tono", brief.tone_of_voice],
+    ["Tipografías", brief.typography],
+    ["Logo", brief.logo_file_name],
+  ] as const).filter(([, value]) => value?.trim()) : []
+
+  return (
+    <div className="space-y-3">
+      {rows.length > 0 && (
+        <dl className="grid grid-cols-[84px_1fr] gap-x-3 gap-y-2 text-xs">
+          {rows.map(([label, value]) => (
+            <div key={label} className="contents">
+              <dt className="text-white/40">{label}</dt>
+              <dd className="line-clamp-4 whitespace-pre-line text-white/80">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <Note>{rows.length > 0 ? "Se editan en «Brief», arriba del tablero." : "Todavía no hay datos cargados. Se completan en «Brief», arriba del tablero."}</Note>
     </div>
   )
 }
 
-function FieldRow({
-  icon,
-  label,
-  value,
-  editing,
-  onChange,
-}: {
-  icon: React.ReactNode
-  label: string
-  value: string
-  editing: boolean
-  onChange: (value: string) => void
-}) {
+function Decisions({ projectId }: { projectId: string }) {
+  const [state, setState] = useState<{ data: ProjectDecision[]; error?: string } | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    getProjectDecisions(projectId)
+      .catch(() => ({ data: [], error: "No pudimos conectarnos." }))
+      .then((result) => { if (!cancelled) setState(result) })
+    return () => { cancelled = true }
+  }, [projectId])
+
+  if (!state) return <Loading />
+  if (state.error) return <Note>No se pudo cargar el historial: {state.error}</Note>
+  if (state.data.length === 0) return <Note>Todavía no hay aprobaciones ni pedidos de cambios.</Note>
   return (
-    <div className="space-y-1.5 rounded-lg border border-white/10 bg-[#1a1a1a] px-3 py-2.5">
-      <label className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/35">{label}</label>
-      {editing ? (
-        <div className="flex items-center gap-2">
-          <span className="text-white/30">{icon}</span>
-          <input
-            type="text"
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            className="flex-1 px-3 py-1.5 text-xs rounded-md bg-[#0f0f0f] border border-white/10 text-white placeholder-white/20 focus:outline-none focus:border-quepia-cyan/50"
-          />
-        </div>
+    <ul className="space-y-3">
+      {state.data.map((entry) => (
+        <li key={entry.id} className="text-xs">
+          <p className="truncate text-white/85">{entry.assetName}{entry.version ? ` · v${entry.version}` : ""}</p>
+          <p className="text-[11px] text-white/45">
+            <span style={{ color: APPROVAL_STATUS_COLORS[entry.status] }}>{APPROVAL_STATUS_LABELS[entry.status]}</span>
+            {" · "}{entry.author}{" · "}
+            {new Date(entry.createdAt).toLocaleString("es-AR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "America/Argentina/Cordoba" })}
+          </p>
+          {entry.note && <p className="mt-0.5 text-[11px] text-white/60">{entry.note}</p>}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Accesses({ projectId }: { projectId: string }) {
+  const access = useClientAccess(projectId)
+  const { toast } = useToast()
+  const { confirm } = useConfirm()
+  const [adding, setAdding] = useState(false)
+
+  const save = async (client: ClientAccess, updates: ClientAccessUpdate) => {
+    const result = await access.updateClientAccess(client.id, updates)
+    if (!result.success) toast({ title: "No se guardó el cambio", description: result.error, variant: "error" })
+    return result.success
+  }
+
+  const remove = async (client: ClientAccess) => {
+    const accepted = await confirm({
+      title: `¿Eliminar el acceso de ${client.nombre}?`,
+      description: "Sus enlaces dejan de funcionar en el momento.",
+      confirmText: "Eliminar",
+      tone: "danger",
+    })
+    if (!accepted) return
+    const result = await access.deleteClientAccess(client.id)
+    if (!result.success) toast({ title: "No se pudo eliminar", description: result.error, variant: "error" })
+  }
+
+  if (access.loading) return <Loading />
+  if (access.error) return <Note>No se pudieron cargar los accesos: {access.error}</Note>
+
+  return (
+    <div className="space-y-4">
+      {access.clients.length === 0 && !adding && <Note>Todavía no hay accesos, o solo los ve quien administra el proyecto.</Note>}
+      {access.clients.map((client) => (
+        <AccessItem key={client.id} client={client} permanentLink={access.getShareableLink(client.access_token)} onSave={(updates) => save(client, updates)} onRemove={() => void remove(client)} />
+      ))}
+      {adding ? (
+        <NewAccess
+          onCancel={() => setAdding(false)}
+          onCreate={async (values) => {
+            const result = await access.createClientAccess({ project_id: projectId, can_view_calendar: true, can_view_tasks: true, can_comment: true, ...values })
+            if (result.success) setAdding(false)
+            else toast({ title: "No se pudo crear el acceso", description: result.error, variant: "error" })
+          }}
+        />
       ) : (
-        <div className="flex items-center gap-2">
-          <span className="text-white/30">{icon}</span>
-          <span className="text-sm text-white/85">{value || "—"}</span>
-        </div>
+        <button type="button" onClick={() => setAdding(true)} className="flex items-center gap-1.5 text-xs text-quepia-cyan hover:underline">
+          <Plus className="h-3.5 w-3.5" /> Nuevo acceso
+        </button>
       )}
     </div>
+  )
+}
+
+function NewAccess({ onCreate, onCancel }: {
+  onCreate: (values: { nombre: string; email: string; notify_asset_delivery: boolean; delivery_email: string | null }) => Promise<void>
+  onCancel: () => void
+}) {
+  const [name, setName] = useState("")
+  const [email, setEmail] = useState("")
+  const [deliveryEmail, setDeliveryEmail] = useState("")
+  const [notify, setNotify] = useState(true)
+  const [saving, setSaving] = useState(false)
+
+  const loginEmail = normalizeEmail(email)
+  const recipient = normalizeEmail(deliveryEmail) || loginEmail
+  const problem = !name.trim() ? "Poné el nombre del contacto."
+    : loginEmail && !isValidEmail(loginEmail) ? "El correo de ingreso no es válido."
+    : notify && !isValidEmail(recipient) ? "Para avisarle de las entregas hace falta un correo válido."
+    : null
+
+  return (
+    <form
+      className="space-y-2.5 rounded-lg border border-white/10 p-3"
+      onSubmit={async (event) => {
+        event.preventDefault()
+        if (problem || saving) return
+        setSaving(true)
+        await onCreate({ nombre: name.trim(), email: loginEmail, notify_asset_delivery: notify, delivery_email: notify ? recipient : null })
+        setSaving(false)
+      }}
+    >
+      <Field label="Nombre"><input autoFocus value={name} onChange={(event) => setName(event.target.value)} className={INPUT} /></Field>
+      <Field label="Correo de ingreso"><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} className={INPUT} /></Field>
+      <Check label="Avisarle por correo cuando se notifican entregas" checked={notify} onChange={setNotify} />
+      {notify && (
+        <Field label="Correo para los avisos (si es otro)">
+          <input type="email" value={deliveryEmail} onChange={(event) => setDeliveryEmail(event.target.value)} className={INPUT} />
+        </Field>
+      )}
+      <p className="text-[11px] text-white/45">{problem || (notify ? `Los avisos van a ${recipient}.` : "No va a recibir avisos por correo.")}</p>
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={onCancel} className="px-2 py-1.5 text-xs text-white/50 hover:text-white">Cancelar</button>
+        <button type="submit" disabled={Boolean(problem) || saving} className="rounded-md bg-quepia-cyan px-3 py-1.5 text-xs font-medium text-black disabled:opacity-40">
+          {saving ? "Creando…" : "Crear acceso"}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function AccessItem({ client, permanentLink, onSave, onRemove }: {
+  client: ClientAccess
+  permanentLink: string
+  onSave: (updates: ClientAccessUpdate) => Promise<boolean>
+  onRemove: () => void
+}) {
+  const { toast } = useToast()
+  const expired = Boolean(client.expires_at && new Date(client.expires_at) <= new Date())
+  const recipient = client.delivery_email || client.email || ""
+
+  return (
+    <div className="space-y-2.5 rounded-lg border border-white/10 p-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="truncate text-xs font-medium text-white/90">{client.nombre}</p>
+          <p className="text-[11px] text-white/40">
+            {expired ? <span className="text-red-400">Vencido</span> : client.last_accessed
+              ? `Último ingreso: ${new Date(client.last_accessed).toLocaleDateString("es-AR", { timeZone: "America/Argentina/Cordoba" })}`
+              : "Todavía no ingresó"}
+          </p>
+        </div>
+        <button type="button" onClick={onRemove} aria-label={`Eliminar el acceso de ${client.nombre}`} className="p-1 text-white/30 hover:text-red-400">
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <EmailField
+        label="Correo de ingreso"
+        value={client.email || ""}
+        onSave={(email) => onSave({ email, ...(!client.delivery_email || client.delivery_email === client.email ? { delivery_email: email || null } : {}) })}
+      />
+      <EmailField label="Correo para los avisos de entrega" value={client.delivery_email || ""} placeholder={client.email || ""} onSave={(email) => onSave({ delivery_email: email || null })} />
+
+      <div className="grid gap-1.5">
+        <Check
+          label="Avisarle por correo cuando se notifican entregas"
+          checked={client.notify_asset_delivery}
+          onChange={(value) => {
+            if (value && !isValidEmail(recipient)) {
+              toast({ title: "Falta un correo válido", description: "Cargá el correo para los avisos y volvé a activarlo.", variant: "warning" })
+              return
+            }
+            void onSave({ notify_asset_delivery: value })
+          }}
+        />
+        <Check label="Puede ver tareas y entregas" checked={client.can_view_tasks} onChange={(value) => void onSave({ can_view_tasks: value })} />
+        <Check label="Puede ver el calendario" checked={client.can_view_calendar} onChange={(value) => void onSave({ can_view_calendar: value })} />
+        <Check label="Puede comentar" checked={client.can_comment} onChange={(value) => void onSave({ can_comment: value })} />
+      </div>
+
+      <Field label="Vence (vacío: sin vencimiento)">
+        <input
+          key={client.expires_at || "never"}
+          type="date"
+          defaultValue={toDateTimeInput(client.expires_at).slice(0, 10)}
+          onBlur={async (event) => {
+            const input = event.currentTarget
+            const before = toDateTimeInput(client.expires_at).slice(0, 10)
+            if (input.value === before) return
+            // Vale todo el día elegido, en hora de Córdoba.
+            const saved = await onSave({ expires_at: input.value ? new Date(`${input.value}T23:59:59-03:00`).toISOString() : null })
+            if (!saved) input.value = before
+          }}
+          className={INPUT}
+        />
+      </Field>
+
+      <ClientAccessLink client={client} disabled={expired} />
+      {!client.email && !expired && (
+        <button
+          type="button"
+          className="text-[11px] text-white/45 hover:text-white"
+          onClick={() => navigator.clipboard.writeText(permanentLink).then(
+            () => toast({ title: "Enlace permanente copiado", description: "Funciona hasta que elimines el acceso o venza.", variant: "success" }),
+            () => toast({ title: "No se pudo copiar", variant: "error" })
+          )}
+        >
+          Copiar enlace permanente
+        </button>
+      )}
+    </div>
+  )
+}
+
+function EmailField({ label, value, placeholder, onSave }: { label: string; value: string; placeholder?: string; onSave: (email: string) => Promise<boolean> }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const [invalid, setInvalid] = useState(false)
+  const commit = async () => {
+    if (draft === null) return
+    const email = normalizeEmail(draft)
+    if (email === value) return setDraft(null)
+    if (email && !isValidEmail(email)) return setInvalid(true)
+    if (await onSave(email)) setDraft(null)
+  }
+  return (
+    <Field label={label}>
+      <input
+        type="email"
+        value={draft ?? value}
+        placeholder={placeholder}
+        aria-invalid={invalid}
+        onChange={(event) => { setDraft(event.target.value); setInvalid(false) }}
+        onBlur={() => void commit()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur()
+          if (event.key === "Escape" && draft !== null) {
+            event.preventDefault()
+            setDraft(null)
+            setInvalid(false)
+          }
+        }}
+        className={cn(INPUT, invalid && "border-red-400/60")}
+      />
+      {invalid && <span className="mt-1 block text-[11px] text-red-300">Ese correo no es válido: no se guardó.</span>}
+    </Field>
+  )
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return <label className="block"><span className="mb-1 block text-[11px] text-white/40">{label}</span>{children}</label>
+}
+
+function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <label className="flex cursor-pointer items-center gap-2 text-xs text-white/65">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="accent-quepia-cyan" />
+      {label}
+    </label>
   )
 }

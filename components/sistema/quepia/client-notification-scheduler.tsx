@@ -1,14 +1,15 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { AlertTriangle, Bell, CalendarPlus, CheckCircle2, Clock3, Loader2, Send, X } from "lucide-react"
-import { cn } from "@/lib/sistema/utils"
+import { ChevronDown, ChevronRight, Loader2, X } from "lucide-react"
+import { useConfirm } from "@/components/ui/confirm-provider"
+import { useToast } from "@/components/ui/toast-provider"
 import {
   cancelClientTelegramNotification,
   getTaskClientNotificationSchedules,
   scheduleClientTelegramNotification,
 } from "@/lib/sistema/actions/notifications"
-import { useToast } from "@/components/ui/toast-provider"
+import { fromDateTimeInput, toDateTimeInput } from "@/lib/sistema/zoned-datetime"
 import type { AssetWithVersions, ClientNotificationSchedule, ClientNotificationScheduleStatus } from "@/types/sistema"
 
 interface ClientNotificationSchedulerProps {
@@ -22,311 +23,149 @@ const STATUS_LABELS: Record<ClientNotificationScheduleStatus, string> = {
   pending: "Pendiente",
   processing: "En proceso",
   sent: "Enviado",
-  failed: "Fallido",
+  failed: "No se pudo enviar",
   cancelled: "Cancelado",
 }
 
-const STATUS_STYLES: Record<ClientNotificationScheduleStatus, string> = {
-  pending: "border-cyan-400/25 bg-cyan-400/10 text-cyan-200",
-  processing: "border-amber-400/25 bg-amber-400/10 text-amber-200",
-  sent: "border-emerald-400/25 bg-emerald-400/10 text-emerald-200",
-  failed: "border-red-400/25 bg-red-400/10 text-red-200",
-  cancelled: "border-white/10 bg-white/[0.03] text-white/35",
-}
+const HOUR = 60 * 60 * 1000
 
-function toDateInputValue(date: Date) {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, "0")
-  const day = String(date.getDate()).padStart(2, "0")
-  return `${year}-${month}-${day}`
-}
+/** Día en Córdoba; los avisos salen a las 12. */
+const dayFrom = (ms: number) => toDateTimeInput(new Date(ms).toISOString()).slice(0, 10)
+const tomorrow = () => dayFrom(Date.now() + 24 * HOUR)
+const firstAvailableDay = () => dayFrom(Date.now() + 12 * HOUR)
 
-function getDefaultScheduledValue() {
-  const date = new Date()
-  date.setDate(date.getDate() + 1)
-  return toDateInputValue(date)
-}
+const formatDay = (value: string) =>
+  new Date(value).toLocaleDateString("es-AR", { day: "numeric", month: "short", year: "numeric", timeZone: "America/Argentina/Cordoba" })
 
-function formatScheduleDate(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return "Fecha invalida"
+const countFiles = (count: number) => `${count} ${count === 1 ? "archivo" : "archivos"}`
 
-  return date.toLocaleString("es-AR", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  })
-}
-
-function getEligibleAssetIds(assets: AssetWithVersions[]) {
-  return Array.from(
-    new Set(
-      assets
-        .filter((asset) => !asset.access_revoked && (asset.versions?.length || 0) > 0)
-        .map((asset) => asset.id)
-    )
+/** Plegado no pide nada: la mayoría de las veces la ficha se abre para otra cosa. */
+export function ClientNotificationScheduler(props: ClientNotificationSchedulerProps) {
+  const [open, setOpen] = useState(false)
+  const Icon = open ? ChevronDown : ChevronRight
+  return (
+    <div className="rounded-lg border border-white/[0.06]">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center justify-between px-3 py-2 text-left text-xs text-white/60 hover:text-white">
+        Avisos programados por Telegram
+        <Icon className="h-4 w-4 text-white/40" />
+      </button>
+      {open && <Schedules key={props.taskId} {...props} />}
+    </div>
   )
 }
 
-export function ClientNotificationScheduler({ taskId, projectId, userId, assets }: ClientNotificationSchedulerProps) {
+function Schedules({ taskId, projectId, userId, assets }: ClientNotificationSchedulerProps) {
   const { toast } = useToast()
-  const [schedules, setSchedules] = useState<ClientNotificationSchedule[]>([])
-  const [loading, setLoading] = useState(false)
-  const [showForm, setShowForm] = useState(false)
-  const [scheduledAt, setScheduledAt] = useState(getDefaultScheduledValue)
+  const { confirm } = useConfirm()
+  const [schedules, setSchedules] = useState<ClientNotificationSchedule[] | null>(null)
+  const [loadError, setLoadError] = useState(false)
+  const [day, setDay] = useState(tomorrow)
   const [saving, setSaving] = useState(false)
   const [cancellingId, setCancellingId] = useState<string | null>(null)
 
-  const eligibleAssetIds = useMemo(() => getEligibleAssetIds(assets), [assets])
-  const minScheduledAt = useMemo(() => toDateInputValue(new Date()), [])
-
-  const pendingSchedules = useMemo(
-    () =>
-      schedules
-        .filter((schedule) => schedule.status === "pending")
-        .sort((a, b) => new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime()),
-    [schedules]
+  const assetIds = useMemo(
+    () => assets.filter((asset) => !asset.access_revoked && !asset.is_reference && asset.versions?.length).map((asset) => asset.id),
+    [assets]
   )
 
-  const latestCompletedSchedule = useMemo(
-    () => schedules.find((schedule) => schedule.status === "sent" || schedule.status === "failed") || null,
-    [schedules]
-  )
-
-  const nextSchedule = pendingSchedules[0] || null
-
-  const loadSchedules = useCallback(async () => {
-    if (!taskId) return
-    setLoading(true)
-    try {
-      const result = await getTaskClientNotificationSchedules({ taskId, limit: 8 })
-      if (result.success) {
-        setSchedules(result.schedules)
-      }
-    } catch (error) {
-      console.error("Error loading scheduled client notifications:", error)
-    } finally {
-      setLoading(false)
-    }
+  const load = useCallback(async () => {
+    const result = await getTaskClientNotificationSchedules({ taskId, limit: 8 }).catch(() => null)
+    setLoadError(!result?.success)
+    if (result?.success) setSchedules(result.schedules)
   }, [taskId])
 
-  useEffect(() => {
-    void loadSchedules()
-  }, [loadSchedules])
+  useEffect(() => { void load() }, [load])
 
   const handleSchedule = async () => {
-    const scheduledDate = new Date(`${scheduledAt}T12:00:00`)
-
-    if (eligibleAssetIds.length === 0) {
-      toast({
-        title: "No hay assets para programar",
-        description: "Subi al menos un asset con version disponible.",
-        variant: "warning",
-      })
+    const scheduledAt = fromDateTimeInput(day && `${day}T12:00`)
+    if (!scheduledAt || new Date(scheduledAt) <= new Date()) {
+      toast({ title: "Elegí otro día", description: "El aviso sale a las 12 y ese horario ya pasó.", variant: "warning" })
       return
     }
-
-    if (Number.isNaN(scheduledDate.getTime()) || scheduledDate <= new Date()) {
-      toast({
-        title: "Fecha invalida",
-        description: "Elegí una fecha y hora futuras.",
-        variant: "warning",
-      })
-      return
-    }
-
     setSaving(true)
-    try {
-      const result = await scheduleClientTelegramNotification({
-        projectId,
-        taskId,
-        actorUserId: userId,
-        assetIds: eligibleAssetIds,
-        scheduledAt: scheduledDate.toISOString(),
-      })
-
-      if (!result.success) {
-        toast({
-          title: "No se pudo programar",
-          description: result.error || "Ocurrio un error inesperado.",
-          variant: "error",
-        })
-        return
-      }
-
-      toast({
-        title: "Aviso programado",
-        description: `${eligibleAssetIds.length} asset(s) para ${formatScheduleDate(result.schedule?.scheduled_at || scheduledDate.toISOString())}.`,
-        variant: "success",
-      })
-      setShowForm(false)
-      setScheduledAt(getDefaultScheduledValue())
-      await loadSchedules()
-    } catch (error) {
-      toast({
-        title: "No se pudo programar",
-        description: error instanceof Error ? error.message : "Ocurrio un error inesperado.",
-        variant: "error",
-      })
-    } finally {
-      setSaving(false)
-    }
+    const result = await scheduleClientTelegramNotification({ projectId, taskId, actorUserId: userId, assetIds, scheduledAt })
+      .catch(() => ({ success: false as const, error: "No pudimos conectarnos. Fijate en la lista antes de volver a programarlo." }))
+    setSaving(false)
+    if (result.success) toast({ title: "Aviso programado", description: `${countFiles(assetIds.length)}, ${formatDay(scheduledAt)} a las 12.`, variant: "success" })
+    else toast({ title: "No se pudo programar", description: result.error || "Probá de nuevo.", variant: "error" })
+    await load()
   }
 
-  const handleCancel = async (scheduleId: string) => {
-    if (!confirm("¿Cancelar este aviso programado?")) return
-
-    setCancellingId(scheduleId)
-    try {
-      const result = await cancelClientTelegramNotification({ scheduleId, actorUserId: userId })
-
-      if (!result.success) {
-        toast({
-          title: "No se pudo cancelar",
-          description: result.error || "El aviso ya no esta pendiente.",
-          variant: "error",
-        })
-        return
-      }
-
-      toast({
-        title: "Aviso cancelado",
-        variant: "success",
-      })
-      await loadSchedules()
-    } catch (error) {
-      toast({
-        title: "No se pudo cancelar",
-        description: error instanceof Error ? error.message : "Ocurrio un error inesperado.",
-        variant: "error",
-      })
-    } finally {
-      setCancellingId(null)
-    }
+  const handleCancel = async (schedule: ClientNotificationSchedule) => {
+    const accepted = await confirm({
+      title: "¿Cancelar este aviso?",
+      description: `Estaba programado para el ${formatDay(schedule.scheduled_at)}.`,
+      confirmText: "Cancelar aviso",
+      cancelText: "Volver",
+      tone: "danger",
+    })
+    if (!accepted) return
+    setCancellingId(schedule.id)
+    const result = await cancelClientTelegramNotification({ scheduleId: schedule.id, actorUserId: userId })
+      .catch(() => ({ success: false as const, error: "No pudimos conectarnos. Probá de nuevo." }))
+    setCancellingId(null)
+    if (!result.success) toast({ title: "No se pudo cancelar", description: result.error || "El aviso ya no está pendiente.", variant: "error" })
+    await load()
   }
 
   return (
-    <div className="rounded-lg border border-white/[0.06] bg-white/[0.025] p-3">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-cyan-400/20 bg-cyan-400/10">
-            <Bell className="h-4 w-4 text-cyan-200" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-white/80">Telegram para WhatsApp</p>
-            <p className="truncate text-[11px] text-white/35">
-              {loading
-                ? "Cargando..."
-                : nextSchedule
-                  ? `Proximo ${formatScheduleDate(nextSchedule.scheduled_at)}`
-                  : "Sin avisos programados"}
-            </p>
-          </div>
-        </div>
+    <div className="space-y-3 border-t border-white/[0.06] p-3">
+      {loadError && (
+        <p role="alert" className="text-xs text-red-300">
+          No se pudieron cargar los avisos.{" "}
+          <button type="button" onClick={() => void load()} className="underline">Reintentar</button>
+        </p>
+      )}
+      {!schedules && !loadError && <Loader2 className="h-4 w-4 animate-spin text-white/40" />}
+      {schedules?.length === 0 && <p className="text-xs text-white/45">No hay avisos programados.</p>}
+      {schedules && schedules.length > 0 && (
+        <ul className="space-y-1.5">
+          {schedules.map((schedule) => (
+            <li key={schedule.id} className="flex items-center justify-between gap-2 text-xs">
+              <div className="min-w-0">
+                <p className="text-white/70">{formatDay(schedule.scheduled_at)} · {countFiles(schedule.asset_ids.length)}</p>
+                <p className={schedule.status === "failed" ? "text-[11px] text-red-300" : "text-[11px] text-white/40"}>
+                  {STATUS_LABELS[schedule.status]}{schedule.error_message ? `: ${schedule.error_message}` : ""}
+                </p>
+              </div>
+              {schedule.status === "pending" && (
+                <button
+                  type="button"
+                  onClick={() => void handleCancel(schedule)}
+                  disabled={cancellingId === schedule.id}
+                  aria-label={`Cancelar el aviso del ${formatDay(schedule.scheduled_at)}`}
+                  className="rounded-md p-1.5 text-white/35 hover:text-red-300 disabled:opacity-50"
+                >
+                  {cancellingId === schedule.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
 
-        <button
-          onClick={() => setShowForm((value) => !value)}
-          disabled={eligibleAssetIds.length === 0}
-          className={cn(
-            "inline-flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors",
-            eligibleAssetIds.length === 0
-              ? "cursor-not-allowed border-white/10 text-white/25"
-              : "border-cyan-400/30 bg-cyan-400/10 text-cyan-200 hover:bg-cyan-400/15"
-          )}
-        >
-          <CalendarPlus className="h-3.5 w-3.5" />
-          Programar
-        </button>
-      </div>
-
-      {showForm && (
-        <div className="mt-3 grid gap-2 border-t border-white/[0.06] pt-3 sm:grid-cols-[1fr_auto_auto] sm:items-end">
-          <label className="min-w-0">
-            <span className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-white/35">
-              Dia de aviso
-            </span>
+      {assetIds.length === 0 ? (
+        <p className="text-xs text-white/45">Para programar un aviso, subí al menos una entrega para el cliente.</p>
+      ) : (
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="min-w-0 flex-1">
+            <span className="mb-1 block text-[11px] text-white/40">Día (sale a las 12, con {countFiles(assetIds.length)})</span>
             <input
               type="date"
-              value={scheduledAt}
-              min={minScheduledAt}
-              onChange={(event) => setScheduledAt(event.target.value)}
-              className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-2 text-xs text-white outline-none [color-scheme:dark] focus:border-quepia-cyan"
+              value={day}
+              min={firstAvailableDay()}
+              onChange={(event) => setDay(event.target.value)}
+              className="w-full rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs text-white outline-none [color-scheme:dark] focus:border-quepia-cyan"
             />
           </label>
           <button
-            onClick={handleSchedule}
-            disabled={saving}
-            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-quepia-cyan px-3 py-2 text-xs font-medium text-black transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+            type="button"
+            onClick={() => void handleSchedule()}
+            disabled={saving || !day}
+            className="rounded-md bg-quepia-cyan px-3 py-1.5 text-xs font-medium text-black disabled:opacity-50"
           >
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            Guardar
+            {saving ? "Programando…" : "Programar"}
           </button>
-          <button
-            onClick={() => setShowForm(false)}
-            disabled={saving}
-            className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 px-3 py-2 text-xs text-white/45 transition-colors hover:bg-white/[0.04] hover:text-white"
-          >
-            <X className="h-3.5 w-3.5" />
-            Cerrar
-          </button>
-          <p className="text-[10px] text-white/30 sm:col-span-3">
-            {eligibleAssetIds.length} asset(s) disponibles para Telegram.
-          </p>
-        </div>
-      )}
-
-      {pendingSchedules.length > 0 && (
-        <div className="mt-3 space-y-1.5">
-          {pendingSchedules.slice(0, 3).map((schedule) => (
-            <div
-              key={schedule.id}
-              className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-black/10 px-2.5 py-2"
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <Clock3 className="h-3.5 w-3.5 shrink-0 text-cyan-200/70" />
-                <div className="min-w-0">
-                  <p className="truncate text-[11px] text-white/70">{formatScheduleDate(schedule.scheduled_at)}</p>
-                  <p className="text-[10px] text-white/30">{schedule.asset_ids.length} asset(s)</p>
-                </div>
-              </div>
-              <button
-                onClick={() => void handleCancel(schedule.id)}
-                disabled={cancellingId === schedule.id}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/35 transition-colors hover:bg-red-500/10 hover:text-red-300 disabled:opacity-60"
-                title="Cancelar aviso"
-                aria-label="Cancelar aviso programado"
-              >
-                {cancellingId === schedule.id ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <X className="h-3.5 w-3.5" />
-                )}
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {latestCompletedSchedule && pendingSchedules.length === 0 && (
-        <div
-          className={cn(
-            "mt-3 flex items-start gap-2 rounded-lg border px-2.5 py-2 text-[11px]",
-            STATUS_STYLES[latestCompletedSchedule.status]
-          )}
-        >
-          {latestCompletedSchedule.status === "sent" ? (
-            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          ) : (
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          )}
-          <div className="min-w-0">
-            <p>
-              {STATUS_LABELS[latestCompletedSchedule.status]} · {formatScheduleDate(latestCompletedSchedule.scheduled_at)}
-            </p>
-            {latestCompletedSchedule.error_message && (
-              <p className="mt-1 truncate text-white/55">{latestCompletedSchedule.error_message}</p>
-            )}
-          </div>
         </div>
       )}
     </div>

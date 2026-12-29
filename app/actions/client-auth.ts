@@ -1,5 +1,6 @@
 "use server"
 
+import { randomInt } from "node:crypto"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { Resend } from "resend"
 import { createClientDirectLink, createClientSessionForAccess } from "@/lib/sistema/auth/client-session"
@@ -28,6 +29,7 @@ export async function sendClientLoginCode(email: string) {
         .from("sistema_client_access")
         .select("id, nombre, project_id")
         .eq("email", normalizedEmail)
+        .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
 
     if (error) {
         console.error("Error finding client:", error)
@@ -44,7 +46,7 @@ export async function sendClientLoginCode(email: string) {
     }
 
     // 2. Generate OTP
-    const otp = Math.floor(100000 + Math.random() * 900000).toString()
+    const otp = randomInt(100000, 1000000).toString()
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000) // 15 mins
 
     // 3. Update all client records for this email with the OTP
@@ -103,6 +105,7 @@ export async function verifyClientLoginCode(email: string, code: string) {
         .from("sistema_client_access")
         .select("id, project_id, otp_code, otp_expires_at")
         .eq("email", normalizedEmail)
+        .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
 
     if (error || !clients || clients.length === 0) {
         return { error: "Email no encontrado o código inválido." }
@@ -112,7 +115,7 @@ export async function verifyClientLoginCode(email: string, code: string) {
     // We check the first one
     const client = clients[0]
 
-    if (client.otp_code !== code) {
+    if (!client.otp_code || !client.otp_expires_at || client.otp_code !== code.trim()) {
         return { error: "Código incorrecto." }
     }
 
@@ -162,24 +165,23 @@ export async function generateDirectAccessLink(clientAccessId: string) {
     }
     const supabase = createAdminClient()
 
-    // Verify the client access record exists
     const { data: client, error } = await supabase
         .from("sistema_client_access")
         .select("id, nombre, email, project_id")
         .eq("id", clientAccessId)
-        .single()
+        .maybeSingle()
 
     if (error || !client) {
-        return { error: "Acceso de cliente no encontrado." }
+        return { error: "No encontramos ese acceso o no tenés permiso para compartirlo." }
     }
 
     try {
         await requireProjectAccess(session, client.project_id, "manage")
         const direct = await createClientDirectLink({ clientAccessId, ttlDays: 30 })
-        return { success: true, token: direct.sessionId, link: direct.link, clientName: client.nombre }
+        return { success: true, token: direct.sessionId, link: direct.link, expiresAt: direct.expiresAt, clientName: client.nombre }
     } catch (sessionError) {
         if (sessionError instanceof SistemaAccessError) return { error: sessionError.message }
         console.error("Error creating direct session:", sessionError)
-        return { error: "Error al generar la sesión." }
+        return { error: sessionError instanceof Error ? sessionError.message : "No se pudo generar el enlace." }
     }
 }

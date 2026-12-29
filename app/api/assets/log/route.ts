@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { logAssetAccess } from "@/lib/sistema/asset-access-log"
-import { resolveClientToken } from "@/lib/sistema/auth/client-token"
+import { resolveClientAssetToken } from "@/lib/sistema/auth/client-token"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -16,7 +16,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "token y versionId requeridos" }, { status: 400 })
     }
 
-    const access = await resolveClientToken(token)
+    const access = await resolveClientAssetToken(token)
     if (!access) return NextResponse.json({ error: "Acceso no autorizado" }, { status: 403 })
 
     const admin = createAdminClient()

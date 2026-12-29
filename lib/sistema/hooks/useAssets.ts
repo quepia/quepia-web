@@ -1,286 +1,143 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { createClient } from '@/lib/sistema/supabase/client';
-import { serverCreateAsset, serverAddVersion, serverGetAssetsForTask } from '@/lib/sistema/actions/assets';
+import { reorderCarouselAssets, serverGetAssetsForTask, setAssetReference, toggleAssetAccess } from '@/lib/sistema/actions/assets';
+import { publishTaskPatch } from '@/lib/sistema/task-sync';
 import type {
   Asset,
-  AssetInsert,
   AssetVersion,
-  AssetVersionInsert,
   AssetWithVersions,
-  Annotation,
-  AnnotationInsert,
-  AnnotationWithAuthor,
   ApprovalStatus,
-  ApprovalLogEntry,
+  Task,
 } from '@/types/sistema';
+
+type ActionResult = { success: boolean; error?: string };
+
+const errorMessage = (error: unknown) =>
+  error && typeof error === 'object' && 'message' in error ? String(error.message) : 'Probá de nuevo en un momento.';
+
+const CHANGED_ELSEWHERE = 'No se guardó: alguien cambió este archivo o no tenés permiso. Ya actualizamos la lista.';
+
+export function currentVersionOf(asset: AssetWithVersions): AssetVersion | undefined {
+  return asset.versions?.find((version) => version.version_number === asset.current_version) || asset.versions?.[0];
+}
+
+/** Lo que el tablero necesita para dibujar la tarjeta, sin volver a pedir todo. */
+function toBoardAssets(assets: AssetWithVersions[]) {
+  return assets.map((asset) => {
+    const version = currentVersionOf(asset);
+    return {
+      id: asset.id,
+      approval_status: asset.approval_status,
+      asset_type: asset.asset_type,
+      group_id: asset.group_id,
+      group_order: asset.group_order,
+      thumbnail_url: version?.thumbnail_url || version?.preview_url || version?.file_url || null,
+    };
+  }) as Task['assets'];
+}
 
 export function useAssets(taskId?: string) {
   const [assets, setAssets] = useState<AssetWithVersions[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const requestRef = useRef(0);
 
-  const fetchAssets = useCallback(async () => {
+  const load = useCallback(async (publish: boolean) => {
     if (!taskId) { setLoading(false); return; }
-    try {
-      setLoading(true);
-      const res = await serverGetAssetsForTask(taskId);
-      if (!res.success) throw new Error(res.error);
+    const request = ++requestRef.current;
+    const res = await serverGetAssetsForTask(taskId).catch(() => ({ success: false as const, data: undefined, error: undefined }));
+    // Solo cuenta la última lectura: una anterior que llega tarde no pisa los cambios.
+    if (request !== requestRef.current) return;
+    if (res.success) {
       setAssets(res.data || []);
-    } catch (err) {
-      console.error('Error fetching assets:', err);
-    } finally {
-      setLoading(false);
+      setError(null);
+      if (publish) publishTaskPatch(taskId, { assets: toBoardAssets(res.data || []) });
+    } else {
+      setError(res.error || 'No se pudieron cargar los archivos.');
     }
+    setLoading(false);
   }, [taskId]);
 
-  useEffect(() => { fetchAssets(); }, [fetchAssets]);
+  useEffect(() => { void load(false); }, [load]);
 
-  const createAsset = async (asset: AssetInsert): Promise<Asset | null> => {
-    try {
-      const result = await serverCreateAsset(asset);
-      if (!result.success) throw new Error(result.error);
-      await fetchAssets();
-      return result.data!;
-    } catch (err) {
-      console.error('Error creating asset:', err);
-      return null;
+  const refresh = useCallback(() => load(true), [load]);
+
+  /** Se ve al instante; si la base no lo guardó, vuelve atrás y devuelve el motivo. */
+  const mutate = async (patches: Map<string, Partial<Asset>>, save: () => Promise<ActionResult>): Promise<ActionResult> => {
+    const before = new Map(assets.map((asset) => [asset.id, asset]));
+    requestRef.current += 1;
+    setAssets((prev) => prev.map((asset) => patches.has(asset.id) ? { ...asset, ...patches.get(asset.id) } : asset));
+
+    const result = await save().catch((err) => ({ success: false, error: errorMessage(err) }));
+    if (!result.success) {
+      setAssets((prev) => prev.map((asset) => {
+        const patch = patches.get(asset.id);
+        const original = before.get(asset.id);
+        if (!patch || !original) return asset;
+        return { ...asset, ...Object.fromEntries(Object.keys(patch).map((key) => [key, original[key as keyof Asset]])) };
+      }));
     }
+    await refresh();
+    return result;
   };
 
-  const addVersion = async (version: AssetVersionInsert): Promise<AssetVersion | null> => {
-    try {
-      const result = await serverAddVersion(version);
-      if (!result.success) throw new Error(result.error);
-      await fetchAssets();
-      return result.data!;
-    } catch (err) {
-      console.error('Error adding version:', err);
-      return null;
-    }
-  };
+  const updateApprovalStatus = (assetId: string, status: ApprovalStatus) => {
+    const asset = assets.find((item) => item.id === assetId);
+    if (!asset) return Promise.resolve<ActionResult>({ success: false, error: CHANGED_ELSEWHERE });
 
-  const updateApprovalStatus = async (
-    assetId: string,
-    status: ApprovalStatus,
-    note?: string
-  ): Promise<boolean> => {
-    try {
+    return mutate(new Map([[assetId, { approval_status: status }]]), async () => {
       const supabase = createClient();
-
-      // Check if asset has unresolved critical annotations when trying to approve
-      if (status === 'approved_final') {
-        const asset = assets.find(a => a.id === assetId);
-        if (asset && asset.versions && asset.versions.length > 0) {
-          const latestVersion = asset.versions[0];
-          const { data: unresolvedAnnotations } = await supabase
-            .from('sistema_annotations')
-            .select('id')
-            .eq('asset_version_id', latestVersion.id)
-            .eq('resolved', false)
-            .in('feedback_type', ['correction_critical', 'correction_minor']);
-
-          if (unresolvedAnnotations && unresolvedAnnotations.length > 0) {
-            alert(`No se puede aprobar: hay ${unresolvedAnnotations.length} anotaciones sin resolver.`);
-            return false;
-          }
-        }
+      const version = currentVersionOf(asset);
+      if (status === 'approved_final' && version) {
+        const { count, error: readError } = await supabase
+          .from('sistema_annotations')
+          .select('id', { count: 'exact', head: true })
+          .eq('asset_version_id', version.id)
+          .eq('resolved', false)
+          .in('feedback_type', ['correction_critical', 'correction_minor']);
+        if (readError) throw readError;
+        if (count) return { success: false, error: `Quedan ${count} correcciones sin resolver en esta versión.` };
       }
 
-      const { error } = await supabase
+      const { data, error: updateError } = await supabase
         .from('sistema_assets')
         .update({ approval_status: status })
-        .eq('id', assetId);
-
-      if (error) throw error;
-      await fetchAssets();
-      return true;
-    } catch (err) {
-      console.error('Error updating approval status:', err);
-      return false;
-    }
-  };
-
-  const deleteAsset = async (id: string): Promise<boolean> => {
-    try {
-      const supabase = createClient();
-      const { error } = await supabase.from('sistema_assets').delete().eq('id', id);
-      if (error) throw error;
-      await fetchAssets();
-      return true;
-    } catch (err) {
-      console.error('Error deleting asset:', err);
-      return false;
-    }
-  };
-
-  /**
-   * Optimistically reorder carousel assets in local state.
-   * Updates group_order values based on new order array.
-   */
-  const optimisticReorder = (assetIds: string[]) => {
-    setAssets(prev => {
-      const updated = [...prev];
-      assetIds.forEach((id, index) => {
-        const assetIdx = updated.findIndex(a => a.id === id);
-        if (assetIdx !== -1) {
-          updated[assetIdx] = { ...updated[assetIdx], group_order: index };
-        }
-      });
-      // Re-sort to ensure correct order in UI
-      return updated.sort((a, b) => {
-        // First sort by group_id, then by group_order
-        if (a.group_id && b.group_id && a.group_id === b.group_id) {
-          return (a.group_order ?? 0) - (b.group_order ?? 0);
-        }
-        return 0;
-      });
+        .eq('id', assetId)
+        .eq('approval_status', asset.approval_status)
+        .select('id')
+        .maybeSingle();
+      if (updateError) throw updateError;
+      return data ? { success: true } : { success: false, error: CHANGED_ELSEWHERE };
     });
+  };
+
+  const setAccessRevoked = (assetId: string, revoked: boolean) =>
+    mutate(new Map([[assetId, { access_revoked: revoked }]]), () => toggleAssetAccess(assetId, revoked));
+
+  const setReference = (assetId: string, isReference: boolean) =>
+    mutate(new Map([[assetId, { is_reference: isReference }]]), () => setAssetReference(assetId, isReference));
+
+  const reorderCarousel = (groupId: string, assetIds: string[]) =>
+    mutate(new Map(assetIds.map((id, index) => [id, { group_order: index }])), () => reorderCarouselAssets(groupId, assetIds));
+
+  const deleteAsset = async (id: string): Promise<ActionResult> => {
+    const { data, error: deleteError } = await createClient().from('sistema_assets').delete().eq('id', id).select('id').maybeSingle();
+    await refresh();
+    if (deleteError) return { success: false, error: errorMessage(deleteError) };
+    return data ? { success: true } : { success: false, error: CHANGED_ELSEWHERE };
   };
 
   return {
     assets,
     loading,
-    refresh: fetchAssets,
-    createAsset,
-    addVersion,
+    error,
+    refresh,
     updateApprovalStatus,
+    setAccessRevoked,
+    setReference,
+    reorderCarousel,
     deleteAsset,
-    optimisticReorder,
   };
-}
-
-export function useAnnotations(versionId?: string) {
-  const [annotations, setAnnotations] = useState<AnnotationWithAuthor[]>([]);
-  const [loading, setLoading] = useState(false);
-
-  const fetchAnnotations = useCallback(async () => {
-    if (!versionId) return;
-    try {
-      setLoading(true);
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from('sistema_annotations')
-        .select(`
-          *,
-          author:sistema_users!sistema_annotations_author_id_fkey(id, nombre, avatar_url),
-          resolved_by_user:sistema_users!sistema_annotations_resolved_by_fkey(id, nombre, avatar_url)
-        `)
-        .eq('asset_version_id', versionId)
-        .order('created_at', { ascending: true });
-
-      if (error) throw error;
-      setAnnotations(data || []);
-    } catch (err) {
-      console.error('Error fetching annotations:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [versionId]);
-
-  useEffect(() => { fetchAnnotations(); }, [fetchAnnotations]);
-
-  const createAnnotation = async (annotation: AnnotationInsert): Promise<Annotation | null> => {
-    try {
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from('sistema_annotations')
-        .insert(annotation)
-        .select()
-        .single();
-      if (error) throw error;
-      await fetchAnnotations();
-      return data;
-    } catch (err) {
-      console.error('Error creating annotation:', err);
-      return null;
-    }
-  };
-
-  const resolveAnnotation = async (id: string, userId: string): Promise<boolean> => {
-    try {
-      const supabase = createClient();
-      const { error } = await supabase
-        .from('sistema_annotations')
-        .update({ resolved: true, resolved_by: userId, resolved_at: new Date().toISOString() })
-        .eq('id', id);
-      if (error) throw error;
-      await fetchAnnotations();
-      return true;
-    } catch (err) {
-      console.error('Error resolving annotation:', err);
-      return false;
-    }
-  };
-
-  const unresolveAnnotation = async (id: string): Promise<boolean> => {
-    try {
-      const supabase = createClient();
-      const { error } = await supabase
-        .from('sistema_annotations')
-        .update({ resolved: false, resolved_by: null, resolved_at: null })
-        .eq('id', id);
-      if (error) throw error;
-      await fetchAnnotations();
-      return true;
-    } catch (err) {
-      console.error('Error unresolving annotation:', err);
-      return false;
-    }
-  };
-
-  const deleteAnnotation = async (id: string): Promise<boolean> => {
-    try {
-      const supabase = createClient();
-      const { error } = await supabase.from('sistema_annotations').delete().eq('id', id);
-      if (error) throw error;
-      await fetchAnnotations();
-      return true;
-    } catch (err) {
-      console.error('Error deleting annotation:', err);
-      return false;
-    }
-  };
-
-  return {
-    annotations,
-    loading,
-    refresh: fetchAnnotations,
-    createAnnotation,
-    resolveAnnotation,
-    unresolveAnnotation,
-    deleteAnnotation,
-  };
-}
-
-export function useApprovalLog(assetId?: string) {
-  const [log, setLog] = useState<ApprovalLogEntry[]>([]);
-  const [loading, setLoading] = useState(false);
-
-  const fetchLog = useCallback(async () => {
-    if (!assetId) return;
-    try {
-      setLoading(true);
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from('sistema_approval_log')
-        .select(`
-          *,
-          user:sistema_users(id, nombre, avatar_url)
-        `)
-        .eq('asset_id', assetId)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-      setLog(data || []);
-    } catch (err) {
-      console.error('Error fetching approval log:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [assetId]);
-
-  useEffect(() => { fetchLog(); }, [fetchLog]);
-
-  return { log, loading, refresh: fetchLog };
 }

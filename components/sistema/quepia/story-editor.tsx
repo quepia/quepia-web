@@ -95,7 +95,7 @@ export function StoryEditor({ task, projectId, userId, brief, canGenerate = true
     try {
       for (const original of Array.from(files).slice(0, Math.max(0,(settings.backgroundSource === "bank" ? 1 : 4)-settings.referenceAssetIds.length-settings.referenceDriveFileIds.length))) {
         const file = await compressStoryReference(original)
-        const result = await uploadAssetFile({ file, taskId: task.id, projectId, userId, notes: "Referencia de historia", assetName: file.name })
+        const result = await uploadAssetFile({ file, taskId: task.id, projectId, userId, notes: "Referencia de historia", assetName: file.name, isReference: true })
         setReferenceRevision(current=>current+1)
         setSettings(current => ({ ...current, prompt: "", referenceAssetIds: [...current.referenceAssetIds,result.assetId] }))
       }

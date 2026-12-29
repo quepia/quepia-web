@@ -3,8 +3,9 @@
 import { createAdminClient } from '@/lib/sistema/supabase/admin'
 import { notifyUser } from '@/lib/sistema/notifications'
 import { sendEmail } from '@/lib/sistema/email-service'
+import { planDeliveries, versionsFullyDelivered, type DeliveryRecord } from '@/lib/sistema/delivery-plan'
 import { createClientDirectLink, getClientBaseUrl } from '@/lib/sistema/auth/client-session'
-import { resolveClientToken } from '@/lib/sistema/auth/client-token'
+import { resolveClientAssetToken } from '@/lib/sistema/auth/client-token'
 import { requireProjectAccess, requireSistemaUser, requireSystem, requireTaskAssets, requireUserOrSystem } from '@/lib/sistema/auth/require-user'
 import {
     sendTelegramAssetDelivery,
@@ -264,7 +265,7 @@ export async function notifyClientFeedback(token: string, assetVersionId: string
     try {
         const supabase = createAdminClient()
 
-        const clientAccess = await resolveClientToken(token)
+        const clientAccess = await resolveClientAssetToken(token)
 
         if (!clientAccess) return { success: false, error: 'Invalid token' }
 
@@ -273,10 +274,11 @@ export async function notifyClientFeedback(token: string, assetVersionId: string
             .from('sistema_asset_versions')
             .select(`
             *,
-            asset:sistema_assets(nombre, id, task_id, project_id)
+            asset:sistema_assets!inner(nombre, id, task_id, project_id)
         `)
             .eq('id', assetVersionId)
-            .single()
+            .eq('asset.project_id', clientAccess.project_id)
+            .maybeSingle()
 
         if (!version || version.asset?.project_id !== clientAccess.project_id) {
             return { success: false, error: 'Asset not found' }
@@ -438,16 +440,11 @@ export async function notifyTelegramReplyFeedback(params: {
     }
 }
 
-export async function notifyClientAssetStatus(
-    token: string,
-    assetId: string,
-    status: string,
-    options?: { mirrorToTask?: boolean }
-) {
+export async function notifyClientAssetStatus(token: string, assetId: string, status: string) {
     try {
         const supabase = createAdminClient()
 
-        const clientAccess = await resolveClientToken(token)
+        const clientAccess = await resolveClientAssetToken(token)
 
         if (!clientAccess) return { success: false, error: 'Invalid token' }
 
@@ -456,16 +453,11 @@ export async function notifyClientAssetStatus(
             .select('id, nombre, task_id')
             .eq('id', assetId)
             .eq('project_id', clientAccess.project_id)
-            .single()
+            .maybeSingle()
 
         if (!asset) return { success: false, error: 'Asset not found' }
 
-        const { data: members } = await supabase
-            .from('sistema_project_members')
-            .select('user_id')
-            .eq('project_id', clientAccess.project_id)
-
-        const recipientIds = members?.map(m => m.user_id) || []
+        const recipientIds = await getProjectNotificationRecipients(supabase, clientAccess.project_id)
 
         const statusLabel = status === 'approved_final'
             ? 'Aprobado'
@@ -473,7 +465,7 @@ export async function notifyClientAssetStatus(
                 ? 'Cambios solicitados'
                 : 'Estado actualizado'
 
-        if (options?.mirrorToTask && asset.task_id) {
+        if (asset.task_id) {
             await mirrorExternalCommentIntoTask(supabase, {
                 taskId: asset.task_id,
                 assetId: asset.id,
@@ -531,6 +523,8 @@ interface SendTaskAssetsToTelegramParams {
     taskId: string
     actorUserId: string
     assetIds: string[]
+    /** Versiones elegidas al programar: si cambiaron, no se envía. */
+    expectedVersionIds?: string[] | null
 }
 
 interface SendTaskAssetsToTelegramResult {
@@ -586,6 +580,9 @@ interface ProcessDueScheduledClientNotificationsResult {
     errors: string[]
 }
 
+const STALE_PROCESSING_MS = 30 * 60_000
+const QUEUE_BUDGET_MS = 40_000
+
 function isValidEmail(value: string) {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
 }
@@ -615,7 +612,7 @@ export async function notifyClientAssetDeliveryBatch(
         await requireProjectAccess(session, projectId, 'write')
         await requireTaskAssets(projectId, taskId, uniqueAssetIds)
 
-        if (!projectId || !taskId || !actorUserId || uniqueAssetIds.length === 0) {
+        if (!projectId || !taskId || uniqueAssetIds.length === 0) {
             return {
                 success: false,
                 sent,
@@ -634,7 +631,7 @@ export async function notifyClientAssetDeliveryBatch(
 
         const [projectResult, taskResult, actorResult, accessesResult, assetsResult, versionsResult] = await Promise.all([
             supabase.from('sistema_projects').select('nombre').eq('id', projectId).single(),
-            supabase.from('sistema_tasks').select('titulo').eq('id', taskId).single(),
+            supabase.from('sistema_tasks').select('titulo').eq('id', taskId).eq('project_id', projectId).single(),
             supabase.from('sistema_users').select('nombre').eq('id', actorUserId).single(),
             supabase
                 .from('sistema_client_access')
@@ -644,7 +641,9 @@ export async function notifyClientAssetDeliveryBatch(
                 .eq('can_view_tasks', true),
             supabase
                 .from('sistema_assets')
-                .select('id, nombre, asset_type, group_id, group_order, access_revoked')
+                .select('id, nombre, asset_type, group_id, group_order, access_revoked, is_reference, current_version')
+                .eq('project_id', projectId)
+                .eq('task_id', taskId)
                 .in('id', uniqueAssetIds),
             supabase
                 .from('sistema_asset_versions')
@@ -660,18 +659,20 @@ export async function notifyClientAssetDeliveryBatch(
         const assets = assetsResult.data || []
         const versions = versionsResult.data || []
 
-        const accesses = accessesResult.data || []
-        const latestVersionByAssetId = new Map<string, typeof versions[number]>()
+        // Una consulta que falla no puede leerse como «no hay nada para avisar».
+        const readError = taskResult.error || accessesResult.error || assetsResult.error || versionsResult.error
+        if (readError) throw new Error(`No se pudo leer la entrega: ${readError.message}`)
 
-        for (const version of versions) {
-            if (!version?.asset_id || latestVersionByAssetId.has(version.asset_id)) continue
-            latestVersionByAssetId.set(version.asset_id, version)
-        }
+        const accesses = accessesResult.data || []
+        const currentVersionByAssetId = new Map(assets.map((asset) => [
+            asset.id,
+            versions.find((version) => version.asset_id === asset.id && version.version_number === asset.current_version),
+        ]))
 
         const pendingAssetsForDelivery = assets
-            .filter((asset) => !asset.access_revoked)
+            .filter((asset) => !asset.access_revoked && !asset.is_reference)
             .map((asset) => {
-                const latestVersion = latestVersionByAssetId.get(asset.id)
+                const latestVersion = currentVersionByAssetId.get(asset.id)
                 if (!latestVersion) return null
                 if (latestVersion.notified_at) return null
 
@@ -739,30 +740,72 @@ export async function notifyClientAssetDeliveryBatch(
 
         const baseUrl = getClientBaseUrl()
 
+        const pendingVersionIds = pendingAssetsForDelivery.map((asset) => asset.versionId)
+        const recipients: { access: typeof accesses[number]; email: string }[] = []
         for (const access of accesses) {
-            const isExpired = Boolean(access.expires_at && new Date(access.expires_at) <= new Date())
-            if (isExpired) {
+            if (access.expires_at && new Date(access.expires_at) <= new Date()) {
                 skipped += 1
+                errors.push(`${access.nombre || 'Un acceso'}: el acceso está vencido.`)
                 continue
             }
-
-            const recipientEmail = (access.delivery_email || access.email || '').trim()
-            if (!recipientEmail || !isValidEmail(recipientEmail)) {
+            const email = (access.delivery_email || access.email || '').trim()
+            if (!isValidEmail(email)) {
                 skipped += 1
-                errors.push(`Access ${access.id} has invalid delivery email.`)
+                errors.push(`${access.nombre || 'Un acceso'}: no tiene un email de entrega válido.`)
                 continue
             }
+            recipients.push({ access, email })
+        }
 
+        const { data: previousDeliveries, error: deliveriesError } = await supabase
+            .from('sistema_asset_deliveries')
+            .select('asset_version_id, client_access_id, status, updated_at')
+            .in('asset_version_id', pendingVersionIds)
+        if (deliveriesError) throw new Error(`No se pudo consultar el registro de entregas: ${deliveriesError.message}`)
+
+        // Solo a quien le falta: un reintento no repite el correo a quien ya lo recibió.
+        const records: DeliveryRecord[] = [...(previousDeliveries || [])]
+        const plan = planDeliveries(pendingVersionIds, recipients.map(({ access }) => access.id), records)
+
+        const recordDelivery = async (accessId: string, email: string, versionIds: string[], status: DeliveryRecord['status'], error?: string) => {
+            const updatedAt = new Date().toISOString()
+            const { error: saveError } = await supabase.from('sistema_asset_deliveries').upsert(
+                versionIds.map((versionId) => ({
+                    asset_version_id: versionId,
+                    client_access_id: accessId,
+                    channel: 'email',
+                    status,
+                    recipient: email,
+                    error: error?.slice(0, 1000) || null,
+                    created_by: actorUserId,
+                    updated_at: updatedAt,
+                })),
+                { onConflict: 'asset_version_id,client_access_id,channel' }
+            )
+            if (saveError) throw new Error(`No se pudo registrar la entrega: ${saveError.message}`)
+            for (const versionId of versionIds) {
+                records.push({ asset_version_id: versionId, client_access_id: accessId, status, updated_at: updatedAt })
+            }
+        }
+
+        for (const { access, email: recipientEmail } of recipients) {
+            const delivery = plan.find((item) => item.accessId === access.id)
+            if (!delivery) continue
+
+            let emailSent = false
             try {
+                // Queda registrado antes de enviar: si algo se corta, no sale dos veces seguidas.
+                await recordDelivery(access.id, recipientEmail, delivery.versionIds, 'sending')
+                const count = delivery.versionIds.length
                 const directLink = await createClientDirectLink({
                     clientAccessId: access.id,
                     ttlDays: 30,
                     baseUrl,
                 })
 
-                const countLabel = `${pendingAssets} entregable${pendingAssets === 1 ? '' : 's'}`
+                const countLabel = `${count} entregable${count === 1 ? '' : 's'}`
                 const contentLines = [
-                    `Ya tenés ${countLabel} disponible${pendingAssets === 1 ? '' : 's'} en "${taskTitle}".`,
+                    `Ya tenés ${countLabel} disponible${count === 1 ? '' : 's'} en "${taskTitle}".`,
                     `Proyecto: ${projectName}.`,
                 ]
 
@@ -790,16 +833,19 @@ export async function notifyClientAssetDeliveryBatch(
                     },
                 })
 
-                if (!result.success) {
-                    failed += 1
-                    errors.push(`Failed to send to ${recipientEmail}: ${result.error || 'unknown error'}`)
-                    continue
-                }
+                if (!result.success) throw new Error(result.error || 'el servicio de correo lo rechazó')
 
+                emailSent = true
                 sent += 1
+                await recordDelivery(access.id, recipientEmail, delivery.versionIds, 'sent')
             } catch (error) {
+                const message = error instanceof Error ? error.message : 'error desconocido'
+                errors.push(`${recipientEmail}: ${message}`)
+                // Si el correo salió pero no se pudo anotar, no se lo marca como fallido.
+                if (emailSent) continue
                 failed += 1
-                errors.push(`Access ${access.id}: ${error instanceof Error ? error.message : 'unknown error'}`)
+                await recordDelivery(access.id, recipientEmail, delivery.versionIds, 'failed', message)
+                    .catch((recordError) => console.error('Error recording failed delivery:', recordError))
             }
         }
 
@@ -818,12 +864,14 @@ export async function notifyClientAssetDeliveryBatch(
             errors.push(...telegramResult.errors)
 
             const now = new Date().toISOString()
-            const versionIdsToMark = pendingAssetsForDelivery.map((asset) => asset.versionId)
+            const versionIdsToMark = pendingVersionIds
+            // «Avisada» es cuando la recibieron todos: con un fallo, el botón sigue disponible.
+            const completeVersionIds = versionsFullyDelivered(pendingVersionIds, recipients.map(({ access }) => access.id), records)
 
-            const { error: markError } = await supabase
+            const { error: markError } = completeVersionIds.length === 0 ? { error: null } : await supabase
                 .from('sistema_asset_versions')
                 .update({ notified_at: now, notified_by: actorUserId })
-                .in('id', versionIdsToMark)
+                .in('id', completeVersionIds)
                 .is('notified_at', null)
 
             if (markError) {
@@ -978,10 +1026,14 @@ export async function sendTaskAssetsToTelegram(
 
         const [projectResult, taskResult, assetsResult, versionsResult] = await Promise.all([
             supabase.from('sistema_projects').select('nombre').eq('id', projectId).single(),
-            supabase.from('sistema_tasks').select('titulo, social_copy').eq('id', taskId).single(),
+            supabase.from('sistema_tasks').select('titulo, social_copy').eq('id', taskId).eq('project_id', projectId).single(),
             supabase
                 .from('sistema_assets')
-                .select('id, nombre, asset_type')
+                .select('id, nombre, asset_type, current_version')
+                .eq('project_id', projectId)
+                .eq('task_id', taskId)
+                .eq('is_reference', false)
+                .not('access_revoked', 'is', true)
                 .in('id', uniqueAssetIds),
             supabase
                 .from('sistema_asset_versions')
@@ -997,15 +1049,32 @@ export async function sendTaskAssetsToTelegram(
         const assets = assetsResult.data || []
         const versions = versionsResult.data || []
 
-        const latestVersionByAssetId = new Map<string, typeof versions[number]>()
-        for (const version of versions) {
-            if (!version?.asset_id || latestVersionByAssetId.has(version.asset_id)) continue
-            latestVersionByAssetId.set(version.asset_id, version)
+        const readError = taskResult.error || assetsResult.error || versionsResult.error
+        if (readError) throw new Error(`No se pudo leer la entrega: ${readError.message}`)
+
+        const currentVersionByAssetId = new Map(assets.map((asset) => [
+            asset.id,
+            versions.find((version) => version.asset_id === asset.id && version.version_number === asset.current_version),
+        ]))
+
+        // Lo programado se envía tal como se eligió: si cambió, alguien tiene que revisarlo.
+        if (params.expectedVersionIds?.length) {
+            const expected = new Set(params.expectedVersionIds)
+            const changed = assets.filter((asset) => !expected.has(currentVersionByAssetId.get(asset.id)?.id || ''))
+            if (changed.length > 0 || assets.length < uniqueAssetIds.length) {
+                const detail = changed.length > 0
+                    ? `Cambió de versión: ${changed.map((asset) => `«${asset.nombre}»`).join(', ')}.`
+                    : 'Se retiraron o eliminaron piezas de este aviso.'
+                throw new Error(`No se envió. ${detail} Revisá la entrega y volvé a programarla.`)
+            }
         }
+
+        const omitted = uniqueAssetIds.length - assets.length
+        if (omitted > 0) errors.push(`${omitted} archivo(s) no se enviaron: tienen el acceso revocado, son referencias internas o ya no están en la tarea.`)
 
         const telegramAssets = assets
             .map((asset) => {
-                const latestVersion = latestVersionByAssetId.get(asset.id)
+                const latestVersion = currentVersionByAssetId.get(asset.id)
                 if (!latestVersion) {
                     failed += 1
                     errors.push(`Telegram: no se encontró la última versión de "${asset.nombre}".`)
@@ -1109,7 +1178,7 @@ function getScheduleErrorMessage(error: unknown) {
     return String(error)
 }
 
-async function getEligibleTelegramAssetIds(
+async function getEligibleTelegramAssets(
     supabase: ReturnType<typeof createAdminClient>,
     params: {
         taskId: string
@@ -1119,9 +1188,10 @@ async function getEligibleTelegramAssetIds(
 ) {
     let assetQuery = supabase
         .from('sistema_assets')
-        .select('id')
+        .select('id, current_version')
         .eq('task_id', params.taskId)
-        .eq('access_revoked', false)
+        .eq('is_reference', false)
+        .not('access_revoked', 'is', true)
 
     if (params.projectId) {
         assetQuery = assetQuery.eq('project_id', params.projectId)
@@ -1140,13 +1210,15 @@ async function getEligibleTelegramAssetIds(
 
     const { data: versions, error: versionsError } = await supabase
         .from('sistema_asset_versions')
-        .select('asset_id')
+        .select('id, asset_id, version_number')
         .in('asset_id', assetIds)
 
     if (versionsError) throw versionsError
 
-    const assetsWithVersions = new Set((versions || []).map((version) => version.asset_id as string).filter(Boolean))
-    return assetIds.filter((assetId) => assetsWithVersions.has(assetId))
+    return (assets || []).flatMap((asset) => {
+        const version = (versions || []).find((item) => item.asset_id === asset.id && item.version_number === asset.current_version)
+        return version ? [{ assetId: asset.id as string, versionId: version.id as string }] : []
+    })
 }
 
 export async function getTaskClientNotificationSchedules(
@@ -1196,7 +1268,7 @@ export async function scheduleClientTelegramNotification(
         const supabase = createAdminClient()
         const scheduledDate = new Date(scheduledAt)
 
-        if (!projectId || !taskId || !actorUserId || Number.isNaN(scheduledDate.getTime())) {
+        if (!projectId || !taskId || Number.isNaN(scheduledDate.getTime())) {
             return { success: false, error: 'Faltan datos para programar el aviso.' }
         }
 
@@ -1212,17 +1284,17 @@ export async function scheduleClientTelegramNotification(
             .single()
 
         if (taskError || !task) {
-            return { success: false, error: 'No se encontro la tarea para programar el aviso.' }
+            return { success: false, error: 'No se encontró la tarea para programar el aviso.' }
         }
 
-        const eligibleAssetIds = await getEligibleTelegramAssetIds(supabase, {
+        const eligible = await getEligibleTelegramAssets(supabase, {
             taskId,
             projectId,
             assetIds: params.assetIds,
         })
 
-        if (eligibleAssetIds.length === 0) {
-            return { success: false, error: 'No hay assets con version disponible para programar.' }
+        if (eligible.length === 0) {
+            return { success: false, error: 'No hay archivos vigentes para programar.' }
         }
 
         const now = new Date().toISOString()
@@ -1232,7 +1304,8 @@ export async function scheduleClientTelegramNotification(
                 project_id: projectId,
                 task_id: taskId,
                 created_by: actorUserId,
-                asset_ids: eligibleAssetIds,
+                asset_ids: eligible.map((item) => item.assetId),
+                version_ids: eligible.map((item) => item.versionId),
                 scheduled_at: scheduledDate.toISOString(),
                 status: 'pending',
                 updated_at: now,
@@ -1288,7 +1361,7 @@ export async function cancelClientTelegramNotification(
         if (error) throw error
 
         if (!data?.id) {
-            return { success: false, error: 'El aviso ya no esta pendiente.' }
+            return { success: false, error: 'El aviso ya no está pendiente.' }
         }
 
         return { success: true }
@@ -1315,6 +1388,21 @@ export async function processDueScheduledClientNotifications(
         const now = params.now ? new Date(params.now) : new Date()
         const nowIso = Number.isNaN(now.getTime()) ? new Date().toISOString() : now.toISOString()
 
+        // Un envío cortado a la mitad no se repite solo: puede haber salido. Queda a la vista para revisarlo.
+        const { error: recoverError } = await supabase
+            .from('sistema_client_notification_schedules')
+            .update({
+                status: 'failed',
+                error_message: 'El envío se interrumpió y no sabemos si llegó. Revisá Telegram antes de volver a programarlo.',
+                updated_at: new Date().toISOString(),
+            })
+            .eq('status', 'processing')
+            .lt('processing_started_at', new Date(Date.now() - STALE_PROCESSING_MS).toISOString())
+        if (recoverError) errors.push(`No se pudieron recuperar avisos trabados: ${recoverError.message}`)
+
+        const startedAt = Date.now()
+        // La cola corre una vez por día: se vacía por lotes en vez de dejar el resto para mañana.
+        while (Date.now() - startedAt < QUEUE_BUDGET_MS) {
         const { data: dueSchedules, error: dueError } = await supabase
             .from('sistema_client_notification_schedules')
             .select('*')
@@ -1324,8 +1412,11 @@ export async function processDueScheduledClientNotifications(
             .limit(Math.max(1, Math.min(params.limit || 10, 25)))
 
         if (dueError) throw dueError
+        if (!dueSchedules?.length) break
+        const handledBefore = processed + skipped
 
-        for (const schedule of (dueSchedules || []) as ClientNotificationSchedule[]) {
+        for (const schedule of dueSchedules as ClientNotificationSchedule[]) {
+            if (Date.now() - startedAt >= QUEUE_BUDGET_MS) break
             const lockNow = new Date().toISOString()
             const { data: lockedSchedule, error: lockError } = await supabase
                 .from('sistema_client_notification_schedules')
@@ -1362,6 +1453,7 @@ export async function processDueScheduledClientNotifications(
                 }
 
                 const result = await sendTaskAssetsToTelegram({
+                    expectedVersionIds: locked.version_ids,
                     projectId: locked.project_id,
                     taskId: locked.task_id,
                     actorUserId: locked.created_by,
@@ -1411,6 +1503,9 @@ export async function processDueScheduledClientNotifications(
                     })
                     .eq('id', lockedSchedule.id)
             }
+        }
+        // Sin avance no tiene sentido insistir en la misma corrida.
+        if (processed + skipped === handledBefore) break
         }
 
         return {

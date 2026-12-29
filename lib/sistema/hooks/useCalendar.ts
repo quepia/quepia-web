@@ -10,7 +10,6 @@ import type {
   ClientAccessInsert,
   ClientAccessUpdate,
 } from '@/types/sistema';
-import { notifyClientFeedback, notifyClientAssetStatus } from '@/lib/sistema/actions/notifications';
 
 export function useCalendarEvents(projectId?: string) {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
@@ -121,6 +120,9 @@ export function useCalendarEvents(projectId?: string) {
   };
 }
 
+// Sin códigos de ingreso ni PIN: no hacen falta en el navegador del equipo.
+const CLIENT_ACCESS_COLUMNS = 'id, project_id, email, nombre, access_token, can_view_calendar, can_view_tasks, can_comment, notify_asset_delivery, delivery_email, expires_at, last_accessed, created_at';
+
 export function useClientAccess(projectId?: string) {
   const [clients, setClients] = useState<ClientAccess[]>([]);
   const [loading, setLoading] = useState(true);
@@ -138,13 +140,13 @@ export function useClientAccess(projectId?: string) {
 
       const { data, error: fetchError } = await supabase
         .from('sistema_client_access')
-        .select('*')
+        .select(CLIENT_ACCESS_COLUMNS)
         .eq('project_id', projectId)
         .order('created_at', { ascending: false });
 
       if (fetchError) throw fetchError;
 
-      setClients(data || []);
+      setClients((data || []) as ClientAccess[]);
       setError(null);
     } catch (err) {
       console.error('Error fetching client access:', err);
@@ -158,67 +160,51 @@ export function useClientAccess(projectId?: string) {
     fetchClients();
   }, [fetchClients]);
 
-  const createClientAccess = async (client: ClientAccessInsert): Promise<ClientAccess | null> => {
-    try {
-      const supabase = createClient();
-      const payload: ClientAccessInsert = {
-        ...client,
-        notify_asset_delivery: client.notify_asset_delivery ?? true,
-        delivery_email: client.delivery_email ?? client.email,
-      };
-      const { data, error: insertError } = await supabase
-        .from('sistema_client_access')
-        .insert(payload)
-        .select()
-        .single();
+  const failure = (err: unknown) => {
+    console.error('Error saving client access:', err);
+    const message = err && typeof err === 'object' && 'message' in err ? String(err.message) : 'Probá de nuevo en un momento.';
+    return { success: false as const, error: message };
+  };
+  const NOT_SAVED = 'El acceso ya no existe o no tenés permiso para cambiarlo.';
 
-      if (insertError) throw insertError;
-
-      await fetchClients();
-      return data;
-    } catch (err) {
-      console.error('Error creating client access:', err);
-      setError(err instanceof Error ? err.message : 'Error creating client access');
-      return null;
-    }
+  const createClientAccess = async (client: ClientAccessInsert) => {
+    const { data, error: insertError } = await createClient()
+      .from('sistema_client_access')
+      .insert(client)
+      .select(CLIENT_ACCESS_COLUMNS)
+      .single();
+    if (insertError) return failure(insertError);
+    setClients((prev) => [data as ClientAccess, ...prev]);
+    return { success: true as const, error: undefined };
   };
 
-  const updateClientAccess = async (id: string, updates: ClientAccessUpdate): Promise<boolean> => {
-    try {
-      const supabase = createClient();
-      const { error: updateError } = await supabase
-        .from('sistema_client_access')
-        .update(updates)
-        .eq('id', id);
-
-      if (updateError) throw updateError;
-
-      await fetchClients();
-      return true;
-    } catch (err) {
-      console.error('Error updating client access:', err);
-      setError(err instanceof Error ? err.message : 'Error updating client');
-      return false;
-    }
+  /** Se ve al instante y vuelve atrás si la base no lo guardó. */
+  const updateClientAccess = async (id: string, updates: ClientAccessUpdate) => {
+    const before = clients.find((client) => client.id === id);
+    const apply = (patch: Partial<ClientAccess>) =>
+      setClients((prev) => prev.map((client) => client.id === id ? { ...client, ...patch } : client));
+    apply(updates);
+    const { data, error: updateError } = await createClient()
+      .from('sistema_client_access')
+      .update(updates)
+      .eq('id', id)
+      .select('id')
+      .maybeSingle();
+    if (!updateError && data) return { success: true as const, error: undefined };
+    if (before) apply(Object.fromEntries(Object.keys(updates).map((key) => [key, before[key as keyof ClientAccess]])));
+    return failure(updateError || new Error(NOT_SAVED));
   };
 
-  const deleteClientAccess = async (id: string): Promise<boolean> => {
-    try {
-      const supabase = createClient();
-      const { error: deleteError } = await supabase
-        .from('sistema_client_access')
-        .delete()
-        .eq('id', id);
-
-      if (deleteError) throw deleteError;
-
-      await fetchClients();
-      return true;
-    } catch (err) {
-      console.error('Error deleting client access:', err);
-      setError(err instanceof Error ? err.message : 'Error deleting client');
-      return false;
-    }
+  const deleteClientAccess = async (id: string) => {
+    const { data, error: deleteError } = await createClient()
+      .from('sistema_client_access')
+      .delete()
+      .eq('id', id)
+      .select('id')
+      .maybeSingle();
+    if (deleteError || !data) return failure(deleteError || new Error(NOT_SAVED));
+    setClients((prev) => prev.filter((client) => client.id !== id));
+    return { success: true as const, error: undefined };
   };
 
   const getShareableLink = (token: string): string => {
@@ -251,68 +237,6 @@ export async function getPublicClientData(token: string) {
     return { error: 'Error fetching data' };
   }
 }
-
-export async function updatePublicAssetStatus(token: string, assetId: string, status: string, rating?: number) {
-  try {
-    const supabase = createClient();
-    const { data, error } = await supabase.rpc('public_update_asset_status', {
-      token,
-      asset_id: assetId,
-      status,
-      rating
-    });
-
-    if (error) {
-      console.error('Supabase RPC Error in updatePublicAssetStatus:', JSON.stringify(error, null, 2));
-      throw error;
-    }
-    if (data && typeof data === 'object' && 'error' in data) {
-      console.error('Logic Error in updatePublicAssetStatus:', data.error);
-      throw new Error(data.error);
-    }
-
-    // Notify team members about client status change
-    await notifyClientAssetStatus(token, assetId, status, { mirrorToTask: rating === undefined });
-
-    return { success: true, data };
-  } catch (err: any) {
-    console.error('Exception in updatePublicAssetStatus:', JSON.stringify(err, null, 2), err?.message, err?.code);
-    return { success: false, error: err instanceof Error ? err.message : 'Error desconocido' };
-  }
-}
-
-export async function addPublicAnnotation(token: string, assetVersionId: string, content: string, x: number, y: number, feedbackType = 'correction_minor', authorName: string) {
-  try {
-    const supabase = createClient();
-    const { data, error } = await supabase.rpc('public_add_asset_annotation', {
-      token,
-      asset_version_id: assetVersionId,
-      content,
-      x_percent: x,
-      y_percent: y,
-      feedback_type: feedbackType,
-      author_name: authorName
-    });
-
-    if (error) {
-      console.error('Supabase RPC Error in addPublicAnnotation:', JSON.stringify(error, null, 2));
-      throw error;
-    }
-    if (data && typeof data === 'object' && 'error' in data) {
-      console.error('Logic Error in addPublicAnnotation:', data.error);
-      throw new Error(data.error);
-    }
-
-    // Notify team
-    await notifyClientFeedback(token, assetVersionId, content, authorName);
-
-    return { success: true, data };
-  } catch (err: any) {
-    console.error('Exception in addPublicAnnotation:', JSON.stringify(err, null, 2), err?.message, err?.code);
-    return { success: false, error: err instanceof Error ? err.message : 'Error desconocido' };
-  }
-}
-
 
 export async function getPublicClientDataV2(sessionToken: string) {
   try {

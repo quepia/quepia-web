@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useRef } from "react"
+import { useEffect, useState, useRef, type ReactNode } from "react"
 import {
   Plus,
   Upload,
@@ -27,14 +27,15 @@ import {
   Sparkles,
 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
-import { useAssets } from "@/lib/sistema/hooks"
+import { currentVersionOf, useAssets } from "@/lib/sistema/hooks/useAssets"
 import type { AssetWithVersions, ApprovalStatus } from "@/types/sistema"
 import { APPROVAL_STATUS_LABELS, APPROVAL_STATUS_COLORS } from "@/types/sistema"
 import { AssetDetailModal } from "./asset-detail-modal"
-import { uploadAssetFile, uploadCarouselFilesToDrive, uploadReelFile, uploadReelFileToDrive, createReelFromLink, createDriveFolderFromLink, type UploadProgressUpdate } from "@/lib/sistema/asset-upload"
-import { toggleAssetAccess, reorderCarouselAssets, renameCarouselAssets, deleteCarouselGroup, getNextGroupOrder } from "@/lib/sistema/actions/assets"
+import { uploadAssetFile, planCarousel, uploadReelFile, uploadReelFileToDrive, createReelFromLink, createDriveFolderFromLink, type UploadProgressUpdate } from "@/lib/sistema/asset-upload"
+import { renameCarouselAssets, deleteCarouselGroup, getNextGroupOrder } from "@/lib/sistema/actions/assets"
 import { notifyClientAssetDeliveryBatch, sendTaskAssetsToTelegram } from "@/lib/sistema/actions/notifications"
 import { useToast } from "@/components/ui/toast-provider"
+import { useConfirm } from "@/components/ui/confirm-provider"
 import { ClientNotificationScheduler } from "./client-notification-scheduler"
 import { CreativeAIStudioModal } from "./creative-ai-studio-modal"
 
@@ -50,6 +51,8 @@ interface AssetPanelProps {
   taskId: string
   projectId: string
   userId: string
+  /** Cambia cuando otra parte de la ficha modificó los archivos (por ejemplo, la portada). */
+  refreshKey?: number
   // Optional: keep it if parent wants to know, but we use local state for modal
   onOpenAssetDetail?: (asset: AssetWithVersions, versionId?: string) => void
 }
@@ -62,7 +65,7 @@ function formatNotificationError(error: string) {
   }
 
   if (/has invalid delivery email/i.test(trimmed)) {
-    return "Hay un acceso con email de entrega invalido."
+    return "Hay un acceso con email de entrega inválido."
   }
 
   const accessMatch = trimmed.match(/^Access\s+([a-f0-9-]+):\s+(.+)$/i)
@@ -85,7 +88,7 @@ function buildDeliveryFailureMessage(result: DeliveryBatchResult) {
   }
 
   if (result.drive_backup_failed > 0) {
-    parts.push(`${result.drive_backup_failed} backup(s) en Drive fallaron`)
+    parts.push(`${result.drive_backup_failed} copia(s) en Drive fallaron`)
   }
 
   return parts.length > 0 ? `${parts.join(" y ")}.` : "La notificación no se pudo completar."
@@ -117,7 +120,7 @@ function buildDeliverySuccessDescription(result: DeliveryBatchResult) {
   }
 
   if (result.drive_backup_created > 0) {
-    parts.push(`${result.drive_backup_created} backup(s) en Drive`)
+    parts.push(`${result.drive_backup_created} copia(s) en Drive`)
   }
 
   const folderHint = result.drive_month_folder_link ? " Carpeta mensual lista en Drive." : ""
@@ -129,13 +132,13 @@ function buildDeliverySuccessDescription(result: DeliveryBatchResult) {
 
 function buildTelegramFailureMessage(result: TelegramBatchResult) {
   return result.failed > 0
-    ? `${result.failed} asset(s) no pudieron enviarse a Telegram.`
-    : "No se pudieron enviar los assets a Telegram."
+    ? `${result.failed} archivo(s) no pudieron enviarse a Telegram.`
+    : "No se pudieron enviar los archivos a Telegram."
 }
 
 function buildTelegramWarningMessage(result: TelegramBatchResult) {
   return result.link_fallbacks > 0
-    ? `${result.link_fallbacks} asset(s) se enviaron a Telegram como link directo.`
+    ? `${result.link_fallbacks} archivo(s) se enviaron a Telegram como enlace.`
     : "El envío a Telegram se completó con advertencias."
 }
 
@@ -152,19 +155,29 @@ function buildTelegramSuccessDescription(result: TelegramBatchResult) {
 
   return parts.length > 0
     ? `Se enviaron ${parts.join(", ")} a Telegram.`
-    : "Los assets se enviaron a Telegram."
+    : "Los archivos se enviaron a Telegram."
+}
+
+/** Las referencias internas y lo que se le retiró al cliente no se entregan. */
+function isDeliverableAsset(asset: AssetWithVersions) {
+  return !asset.is_reference && !asset.access_revoked && Boolean(currentVersionOf(asset))
 }
 
 function hasPendingLatestVersion(asset: AssetWithVersions) {
-  const latestVersion = asset.versions?.[0]
-  if (!latestVersion) return false
-  if (asset.access_revoked) return false
-  return !latestVersion.notified_at
+  return isDeliverableAsset(asset) && !currentVersionOf(asset)?.notified_at
 }
 
-export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: AssetPanelProps) {
+const carouselBaseName = (name: string) => name.replace(/\s*\(\d+\/\d+\)\s*$/, "")
+
+type UploadRun = (onProgress: (update: UploadProgressUpdate) => void) => Promise<unknown>
+
+export function AssetPanel({ taskId, projectId, userId, refreshKey = 0, onOpenAssetDetail }: AssetPanelProps) {
   const { toast } = useToast()
-  const { assets, loading, updateApprovalStatus, deleteAsset, refresh, optimisticReorder } = useAssets(taskId)
+  const { confirm } = useConfirm()
+  const { assets, loading, error: loadError, updateApprovalStatus, setAccessRevoked, setReference, reorderCarousel, deleteAsset, refresh } = useAssets(taskId)
+  const [failedUploads, setFailedUploads] = useState<Record<string, () => void>>({})
+  const [managedSlideId, setManagedSlideId] = useState<string | null>(null)
+  useEffect(() => { if (refreshKey > 0) void refresh() }, [refresh, refreshKey])
   const [isAdding, setIsAdding] = useState(false)
   const [uploadMode, setUploadMode] = useState<'single' | 'carousel' | 'reel' | 'folder'>('single')
   const [carouselName, setCarouselName] = useState("")
@@ -191,11 +204,12 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
   const versionFileRef = useRef<HTMLInputElement>(null)
 
   // Asset Detail Modal State
-  const [selectedAssetForDetail, setSelectedAssetForDetail] = useState<AssetWithVersions | null>(null)
+  const [detailAssetId, setDetailAssetId] = useState<string | null>(null)
+  const selectedAssetForDetail = assets.find((asset) => asset.id === detailAssetId)
   const [selectedVersionForDetail, setSelectedVersionForDetail] = useState<string | undefined>(undefined)
 
   const handleOpenAssetDetail = (asset: AssetWithVersions, versionId?: string) => {
-    setSelectedAssetForDetail(asset)
+    setDetailAssetId(asset.id)
     setSelectedVersionForDetail(versionId)
     onOpenAssetDetail?.(asset, versionId)
   }
@@ -208,6 +222,67 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
       next[idx] = { ...next[idx], ...update }
       return next
     })
+  }
+
+  const dropUploadRow = (id: string) => {
+    setUploadQueue((prev) => prev.filter((row) => row.id !== id))
+    setFailedUploads((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+  }
+
+  /** Cada archivo falla y se reintenta por separado, sin repetir los que ya subieron. */
+  const runUpload = async (fileName: string, run: UploadRun): Promise<boolean> => {
+    let uploadId = ""
+    try {
+      await run((update) => {
+        uploadId = update.id
+        updateUploadQueue(update)
+      })
+      setTimeout(() => dropUploadRow(uploadId), 4000)
+      return true
+    } catch (error) {
+      const id = uploadId || crypto.randomUUID()
+      updateUploadQueue({
+        id,
+        fileName,
+        percent: 0,
+        stage: "error",
+        message: error instanceof Error ? error.message : "No se pudo subir el archivo.",
+      })
+      setFailedUploads((prev) => ({
+        ...prev,
+        [id]: () => {
+          dropUploadRow(id)
+          void runUpload(fileName, run).then((uploaded) => { if (uploaded) void refresh() })
+        },
+      }))
+      return false
+    }
+  }
+
+  const report = (title: string, result: { success: boolean; error?: string }) => {
+    if (!result.success) toast({ title, description: result.error || "Probá de nuevo en un momento.", variant: "error" })
+    return result.success
+  }
+
+  const handleRenameCarousel = async (groupId: string) => {
+    const name = editingCarouselName.trim()
+    if (!name) return
+    const result = await renameCarouselAssets(groupId, name).catch(() => ({ success: false, error: undefined }))
+    if (report("No se pudo cambiar el nombre", result)) setEditingCarouselId(null)
+    await refresh()
+  }
+
+  const handleReorder = async (groupId: string, items: AssetWithVersions[], fromId: string, toIndex: number) => {
+    const order = items.map((item) => item.id)
+    const fromIndex = order.indexOf(fromId)
+    if (fromIndex === -1 || toIndex < 0 || toIndex >= order.length || fromIndex === toIndex) return
+    order.splice(fromIndex, 1)
+    order.splice(toIndex, 0, fromId)
+    report("No se guardó el orden", await reorderCarousel(groupId, order))
   }
 
   const notifyDeliveryBatch = async (uploadedAssetIds: string[], mode: "new_asset" | "new_version" | "mixed" | "manual") => {
@@ -266,8 +341,8 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
 
     if (notifiableAssetIds.length === 0) {
       toast({
-        title: "No hay assets pendientes de notificar",
-        description: "La última versión de los assets vigentes de esta tarea ya fue avisada al cliente.",
+        title: "No hay entregas nuevas para avisar",
+        description: "La última versión de las entregas de esta tarea ya fue avisada al cliente.",
         variant: "warning",
       })
       return
@@ -294,8 +369,8 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
 
       if (result.pending_assets === 0) {
         toast({
-          title: "No hay assets pendientes de notificar",
-          description: "La última versión de los assets vigentes de esta tarea ya fue avisada al cliente.",
+          title: "No hay entregas nuevas para avisar",
+          description: "La última versión de las entregas de esta tarea ya fue avisada al cliente.",
           variant: "warning",
         })
         return
@@ -339,14 +414,14 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
   const handleSendAssetsToTelegram = async () => {
     const assetIds = Array.from(new Set(
       assets
-        .filter((asset) => (asset.versions?.length || 0) > 0)
+        .filter(isDeliverableAsset)
         .map((asset) => asset.id)
     ))
 
     if (assetIds.length === 0) {
       toast({
-        title: "No hay assets para enviar",
-        description: "Subí al menos un asset con una versión disponible en esta tarea.",
+        title: "No hay entregas para enviar",
+        description: "Subí al menos un archivo que no sea referencia interna.",
         variant: "warning",
       })
       return
@@ -382,7 +457,7 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
           details: result.errors.map(formatNotificationError),
         })
         toast({
-          title: "Assets enviados con advertencias",
+          title: "Archivos enviados con advertencias",
           description: buildTelegramWarningMessage(result),
           variant: "warning",
         })
@@ -391,14 +466,14 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
 
       setDeliveryNotificationWarning(null)
       toast({
-        title: "Assets enviados a Telegram",
+        title: "Archivos enviados a Telegram",
         description: buildTelegramSuccessDescription(result),
         variant: "success",
       })
     } catch (error) {
       console.error("Error sending task assets to Telegram:", error)
       toast({
-        title: "No se pudieron enviar los assets a Telegram",
+        title: "No se pudieron enviar los archivos a Telegram",
         description: error instanceof Error ? error.message : "Ocurrió un error inesperado.",
         variant: "error",
       })
@@ -418,69 +493,34 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
     setIsAdding(false)
 
     if (mode === 'carousel' && list.length >= 2) {
-      try {
-        await uploadCarouselFilesToDrive({
-          files: list,
+      const { groupId, driveSubfolderName, items } = planCarousel(list, carouselName)
+      setCarouselName("")
+      for (const item of items) {
+        await runUpload(item.file.name, (onProgress) => uploadAssetFile({
+          ...item,
           taskId,
           projectId,
           userId,
-          carouselName: carouselName.trim() || undefined,
-          onProgress: updateUploadQueue,
-        })
-      } catch (error: unknown) {
-        updateUploadQueue({
-          id: `carousel-${Date.now()}`,
-          fileName: "Carrusel",
-          percent: 0,
-          stage: "error",
-          message: error instanceof Error ? error.message : "Error subiendo carrusel",
-        })
+          assetType: "carousel",
+          groupId,
+          driveSubfolderName,
+          notes: "Carrusel subido directamente a Google Drive",
+          onProgress,
+        }))
       }
-      setCarouselName("")
     } else if (mode === 'reel') {
-      // Only use first video file
       const videoFile = list.find(f => f.type.startsWith('video/'))
-      if (videoFile) {
-        try {
-          const uploadReel = reelInputMode === "drive" ? uploadReelFileToDrive : uploadReelFile
-          await uploadReel({
-            file: videoFile,
-            taskId,
-            projectId,
-            userId,
-            reelName: carouselName.trim() || undefined,
-            onProgress: updateUploadQueue,
-          })
-        } catch (error: unknown) {
-          updateUploadQueue({
-            id: `reel-${Date.now()}`,
-            fileName: videoFile.name,
-            percent: 0,
-            stage: "error",
-            message: error instanceof Error ? error.message : "Error subiendo reel",
-          })
-        }
+      if (!videoFile) {
+        toast({ title: "Elegí un video", description: "El reel tiene que ser MP4, MOV o WEBM.", variant: "warning" })
+        return
       }
+      const uploadReel = reelInputMode === "drive" ? uploadReelFileToDrive : uploadReelFile
+      const reelName = carouselName.trim() || undefined
       setCarouselName("")
+      await runUpload(videoFile.name, (onProgress) => uploadReel({ file: videoFile, taskId, projectId, userId, reelName, onProgress }))
     } else {
       for (const file of list) {
-        try {
-          await uploadAssetFile({
-            file,
-            taskId,
-            projectId,
-            userId,
-            onProgress: updateUploadQueue,
-          })
-        } catch (error: unknown) {
-          updateUploadQueue({
-            id: `${file.name}-${Date.now()}`,
-            fileName: file.name,
-            percent: 0,
-            stage: "error",
-            message: error instanceof Error ? error.message : "Error subiendo archivo",
-          })
-        }
+        await runUpload(file.name, (onProgress) => uploadAssetFile({ file, taskId, projectId, userId, onProgress }))
       }
     }
 
@@ -502,16 +542,8 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
 
     setIsAdding(false)
 
-    try {
-      await createReelFromLink({
-        reelUrl: externalUrl,
-        taskId,
-        projectId,
-        userId,
-        reelName: carouselName.trim() || undefined,
-        onProgress: updateUploadQueue,
-      })
-    } catch {}
+    const name = carouselName.trim() || undefined
+    await runUpload(name || "Reel por link", (onProgress) => createReelFromLink({ reelUrl: externalUrl, taskId, projectId, userId, reelName: name, onProgress }))
 
     setCarouselName("")
     setReelExternalUrl("")
@@ -535,16 +567,8 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
 
     setIsAdding(false)
 
-    try {
-      await createDriveFolderFromLink({
-        folderUrl: externalUrl,
-        taskId,
-        projectId,
-        userId,
-        folderName: carouselName.trim() || undefined,
-        onProgress: updateUploadQueue,
-      })
-    } catch {}
+    const name = carouselName.trim() || undefined
+    await runUpload(name || "Carpeta de Drive", (onProgress) => createDriveFolderFromLink({ folderUrl: externalUrl, taskId, projectId, userId, folderName: name, onProgress }))
 
     setCarouselName("")
     setReelExternalUrl("")
@@ -555,20 +579,13 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
   const handleAddVersion = async (assetId: string, currentVersion: number) => {
     const file = versionFileRef.current?.files?.[0]
     if (!file) return
-    await uploadAssetFile({
-      file,
-      taskId,
-      projectId,
-      userId,
-      assetId,
-      currentVersion,
-      notes: versionNotes.trim() || null,
-      onProgress: updateUploadQueue,
-    })
-    await refresh()
-    setVersionNotes("")
+    const notes = versionNotes.trim() || null
     setUploadingVersion(null)
-    if (versionFileRef.current) versionFileRef.current.value = ""
+    setVersionNotes("")
+    await runUpload(file.name, (onProgress) => uploadAssetFile({
+      file, taskId, projectId, userId, assetId, currentVersion, notes, onProgress,
+    }))
+    await refresh()
   }
 
   // Add slides to an existing carousel
@@ -577,28 +594,10 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
     if (list.length === 0) return
 
     const startOrder = await getNextGroupOrder(groupId)
-    for (let i = 0; i < list.length; i++) {
-      const file = list[i]
-      try {
-        await uploadAssetFile({
-          file,
-          taskId,
-          projectId,
-          userId,
-          assetType: "carousel",
-          groupId,
-          groupOrder: startOrder + i,
-          onProgress: updateUploadQueue,
-        })
-      } catch (error: unknown) {
-        updateUploadQueue({
-          id: `${file.name}-${Date.now()}`,
-          fileName: file.name,
-          percent: 0,
-          stage: "error",
-          message: error instanceof Error ? error.message : "Error subiendo archivo",
-        })
-      }
+    for (const [index, file] of list.entries()) {
+      await runUpload(file.name, (onProgress) => uploadAssetFile({
+        file, taskId, projectId, userId, assetType: "carousel", groupId, groupOrder: startOrder + index, onProgress,
+      }))
     }
 
     setAddingSlidesToGroup(null)
@@ -610,13 +609,14 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
     changes_requested: ['pending_review', 'approved_internal'],
     approved_internal: ['changes_requested', 'approved_final'],
     approved_final: ['changes_requested', 'published'],
-    published: [],
+    // Vuelve a «Aprobado final» si se marcó por error.
+    published: ['approved_final'],
   }
   const isReelLinkMode = uploadMode === "reel" && reelInputMode === "link"
   const isFolderLinkMode = uploadMode === "folder"
   const isLinkMode = isReelLinkMode || isFolderLinkMode
   const notifiableAssetCount = assets.filter(hasPendingLatestVersion).length
-  const telegramEligibleAssetCount = assets.filter((asset) => (asset.versions?.length || 0) > 0).length
+  const telegramEligibleAssetCount = assets.filter(isDeliverableAsset).length
 
   if (loading) {
     return (
@@ -626,13 +626,196 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
     )
   }
 
+  if (loadError && assets.length === 0) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/50">
+        <span>No se pudieron cargar los archivos: {loadError}</span>
+        <button type="button" onClick={() => void refresh()} className="text-quepia-cyan hover:underline">Reintentar</button>
+      </div>
+    )
+  }
+
+  /** Estado, acceso, versiones y acciones de un archivo suelto o de una pieza de carrusel. */
+  const renderAssetControls = (asset: AssetWithVersions): ReactNode => {
+    const nextStatuses = statusTransitions[asset.approval_status]
+    return (
+      <>
+      {/* Status transitions */}
+      {nextStatuses.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {nextStatuses.map((status) => (
+            <button
+              key={status}
+              onClick={async () => { report("No se cambió el estado", await updateApprovalStatus(asset.id, status)) }}
+              className="text-[10px] px-2 py-1 rounded-lg border transition-colors hover:opacity-80"
+              style={{
+                borderColor: APPROVAL_STATUS_COLORS[status] + '40',
+                color: APPROVAL_STATUS_COLORS[status],
+                backgroundColor: APPROVAL_STATUS_COLORS[status] + '10',
+              }}
+            >
+              → {APPROVAL_STATUS_LABELS[status]}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="flex items-center gap-2">
+        <button
+          onClick={async () => { report("No se cambió el acceso", await setAccessRevoked(asset.id, !asset.access_revoked)) }}
+          className={cn(
+            "text-[10px] px-2 py-1 rounded-lg border transition-colors flex items-center gap-1",
+            asset.access_revoked
+              ? "border-emerald-500/30 text-emerald-300 bg-emerald-500/10"
+              : "border-red-500/30 text-red-300 bg-red-500/10"
+          )}
+        >
+          {asset.access_revoked ? (
+            <>
+              <RotateCcw className="h-3 w-3" /> Restaurar acceso
+            </>
+          ) : (
+            <>
+              <Ban className="h-3 w-3" /> Revocar acceso
+            </>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={async () => { report("No se guardó el cambio", await setReference(asset.id, !asset.is_reference)) }}
+          title={asset.is_reference ? "Pasa a ser una entrega que el cliente puede ver" : "El cliente deja de verlo y no se incluye en los avisos"}
+          className="rounded-lg border border-white/10 px-2 py-1 text-[10px] text-white/50 transition-colors hover:bg-white/[0.04] hover:text-white"
+        >
+          {asset.is_reference ? "Convertir en entrega" : "Marcar como referencia interna"}
+        </button>
+      </div>
+
+      {/* Versions list */}
+      <div>
+        <p className="text-[10px] text-white/25 uppercase font-semibold tracking-wider mb-1.5">Versiones</p>
+        <div className="space-y-1">
+          {(asset.versions || []).map((v) => (
+            <div key={v.id} className="flex items-center gap-2 py-1 px-1 rounded hover:bg-white/[0.03] group">
+              <span className="text-[10px] text-white/30 w-6">v{v.version_number}</span>
+              {(v.thumbnail_url || isImageUrl(v.file_url)) && (
+                <div className="w-6 h-6 rounded overflow-hidden shrink-0 bg-white/5">
+                  <img src={v.thumbnail_url || v.file_url} alt="" className="w-full h-full object-cover" />
+                </div>
+              )}
+              <span className="text-xs text-white/60 flex-1 truncate">
+                {v.notes || v.file_url.split('/').pop()}
+              </span>
+              <button
+                onClick={(e) => { e.stopPropagation(); handleOpenAssetDetail(asset, v.id) }}
+                className="opacity-0 group-hover:opacity-100 p-1 hover:bg-white/[0.06] rounded transition-all"
+                title="Ver y anotar"
+              >
+                <Eye className="h-3 w-3 text-quepia-cyan" />
+              </button>
+              <a
+                href={v.file_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="opacity-0 group-hover:opacity-100 p-1 hover:bg-white/[0.06] rounded transition-all"
+                title="Abrir archivo"
+              >
+                <ExternalLink className="h-3 w-3 text-white/30" />
+              </a>
+              {v.drive_month_folder_link && (
+                <a
+                  href={v.drive_month_folder_link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="opacity-0 group-hover:opacity-100 p-1 hover:bg-white/[0.06] rounded transition-all"
+                  title="Abrir backup mensual en Drive"
+                >
+                  <CloudUpload className="h-3 w-3 text-emerald-300" />
+                </a>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Upload new version */}
+      {uploadingVersion === asset.id ? (
+        <div className="space-y-2 pt-1">
+          <input
+            ref={versionFileRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
+            className="w-full text-xs bg-white/[0.03] border border-white/10 rounded px-2 py-1.5 text-white placeholder:text-white/30 outline-none focus:border-quepia-cyan"
+          />
+          <input
+            type="text"
+            value={versionNotes}
+            onChange={(e) => setVersionNotes(e.target.value)}
+            placeholder="Notas (opcional)"
+            className="w-full text-xs bg-white/[0.03] border border-white/10 rounded px-2 py-1.5 text-white placeholder:text-white/30 outline-none focus:border-quepia-cyan"
+            onKeyDown={(e) => { if (e.key === "Enter") handleAddVersion(asset.id, asset.current_version) }}
+          />
+          <div className="flex gap-2">
+            <button
+              onClick={() => handleAddVersion(asset.id, asset.current_version)}
+              className="px-2 py-1 text-[10px] rounded bg-quepia-cyan text-black font-medium"
+            >
+              Subir v{asset.current_version + 1}
+            </button>
+            <button onClick={() => setUploadingVersion(null)} className="text-[10px] text-white/40">Cancelar</button>
+          </div>
+        </div>
+      ) : (
+        <button
+          onClick={() => setUploadingVersion(asset.id)}
+          className="text-[10px] text-quepia-cyan hover:underline flex items-center gap-1"
+        >
+          <Upload className="h-3 w-3" /> Nueva versión
+        </button>
+      )}
+
+      {/* Open detail view (annotations) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.04]">
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => handleOpenAssetDetail(asset)}
+            className="text-[10px] text-quepia-cyan hover:underline flex items-center gap-1"
+          >
+            <Eye className="h-3 w-3" /> Ver y anotar
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCreativeStudioAssetId(asset.id)
+              setShowCreativeStudio(true)
+            }}
+            className="flex items-center gap-1 text-[10px] text-pink-300/70 hover:text-pink-200"
+          >
+            <Sparkles className="h-3 w-3" /> Revisar con IA
+          </button>
+        </div>
+        <button
+          onClick={async () => {
+            const accepted = await confirm({ title: `¿Eliminar «${asset.nombre}»?`, description: "Se borran también sus versiones y comentarios.", confirmText: "Eliminar", tone: "danger" })
+            if (accepted) report("No se pudo eliminar", await deleteAsset(asset.id))
+          }}
+          className="text-[10px] text-red-400/50 hover:text-red-400 flex items-center gap-1"
+        >
+          <Trash2 className="h-3 w-3" /> Eliminar
+        </button>
+      </div>
+      </>
+    )
+  }
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
             <Folder className="h-4 w-4 text-white/45" />
-            <h3 className="text-sm font-semibold text-white/90">Assets</h3>
+            <h3 className="text-sm font-semibold text-white/90">Archivos</h3>
             <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] text-white/45">{assets.length}</span>
           </div>
           <p className="mt-1 text-xs text-white/35">Archivos, versiones y entregas de esta tarea.</p>
@@ -651,7 +834,7 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
           <button
             onClick={handleSendAssetsToTelegram}
             disabled={isSendingTelegramAssets || telegramEligibleAssetCount === 0}
-            title={telegramEligibleAssetCount === 0 ? "Disponible cuando la tarea tenga assets" : "Enviar assets a Telegram"}
+            title={telegramEligibleAssetCount === 0 ? "Disponible cuando haya entregas" : "Enviar entregas a Telegram"}
             className={cn(
               "text-xs flex items-center gap-1 rounded-md border px-2.5 py-1 transition-colors",
               isSendingTelegramAssets || telegramEligibleAssetCount === 0
@@ -669,7 +852,7 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
           <button
             onClick={handleNotifyClient}
             disabled={isSendingDeliveryNotification || notifiableAssetCount === 0}
-            title={notifiableAssetCount === 0 ? "Disponible cuando haya assets nuevos para notificar" : "Notificar al cliente"}
+            title={notifiableAssetCount === 0 ? "Disponible cuando haya entregas nuevas" : "Notificar al cliente"}
             className={cn(
               "text-xs flex items-center gap-1 rounded-md border px-2.5 py-1 transition-colors",
               isSendingDeliveryNotification || notifiableAssetCount === 0
@@ -691,7 +874,7 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
             }}
             className="order-first flex items-center gap-1.5 rounded-lg bg-quepia-cyan px-3 py-1.5 text-xs font-semibold text-black transition-colors hover:bg-quepia-cyan/90"
           >
-            <Plus className="h-3.5 w-3.5" /> Agregar asset
+            <Plus className="h-3.5 w-3.5" /> Agregar archivo
           </button>
         </div>
       </div>
@@ -853,7 +1036,7 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[11px] text-white/40">
                   {isFolderLinkMode
-                    ? "Pegá el link de una carpeta de Drive para guardarla como asset."
+                    ? "Pegá el link de una carpeta de Drive para guardarla en la tarea."
                     : "Pegá un link de Drive (u otra URL) para crear el reel sin subir archivo."}
                 </p>
                 <button
@@ -932,7 +1115,17 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
                 />
               </div>
               {u.message && (
-                <p className="text-[10px] text-red-300/80 mt-1">{u.message}</p>
+                <div className="mt-1 flex items-start justify-between gap-3 text-[10px]">
+                  <p className="text-red-300/80">{u.message}</p>
+                  {u.stage === "error" && (
+                    <span className="flex shrink-0 gap-2">
+                      {failedUploads[u.id] && (
+                        <button type="button" onClick={failedUploads[u.id]} className="text-quepia-cyan hover:underline">Reintentar</button>
+                      )}
+                      <button type="button" onClick={() => dropUploadRow(u.id)} className="text-white/40 hover:text-white">Descartar</button>
+                    </span>
+                  )}
+                </div>
               )}
             </div>
           ))}
@@ -948,7 +1141,7 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
                 <p key={`${detail}-${index}`}>{detail}</p>
               ))}
               {deliveryNotificationWarning.details.length > 3 && (
-                <p>+{deliveryNotificationWarning.details.length - 3} detalle(s) mas</p>
+                <p>+{deliveryNotificationWarning.details.length - 3} detalle(s) más</p>
               )}
               <p className="text-amber-100/60">
                 Podés revisar estos accesos en Perfil del cliente y compartir un link directo si hace falta.
@@ -961,7 +1154,7 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
       {/* Asset list */}
       {assets.length === 0 && !isAdding ? (
         <div className="rounded-xl border border-dashed border-white/[0.09] bg-black/10 px-4 py-4 text-center">
-          <p className="text-xs font-medium text-white/50">Todavía no hay assets</p>
+          <p className="text-xs font-medium text-white/50">Todavía no hay archivos</p>
           <p className="mt-1 text-[11px] text-white/30">Agregá el primer archivo para comenzar la entrega o revisión.</p>
         </div>
       ) : (
@@ -990,9 +1183,8 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
             }
 
             return groups.map(({ groupId, items }) => {
-              const isCarouselGroup = groupId && items.length > 1 && items[0]?.asset_type === 'carousel'
-
-              if (isCarouselGroup) {
+              if (groupId) {
+                const managedSlide = items.length === 1 ? items[0] : items.find((item) => item.id === managedSlideId)
                 // Render carousel group
                 const firstAsset = items[0]
                 const isGroupExpanded = expandedAsset === groupId
@@ -1011,7 +1203,7 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
                       {/* Stacked thumbnails */}
                       <div className="relative w-10 h-8 shrink-0">
                         {items.slice(0, 3).map((item, idx) => {
-                          const v = item.versions?.[0]
+                          const v = currentVersionOf(item)
                           return (
                             <div
                               key={item.id}
@@ -1039,10 +1231,10 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
                         <div className="flex items-center gap-1.5">
                           <Layers className="h-3 w-3 text-purple-400 shrink-0" />
                           <p className="text-xs text-white/80 truncate">
-                            {firstAsset.nombre.replace(/\s*\(\d+\/\d+\)\s*$/, '') || "Carrusel"}
+                            {carouselBaseName(firstAsset.nombre) || "Carrusel"}
                           </p>
                         </div>
-                        <p className="text-[10px] text-white/30">{items.length} slides</p>
+                        <p className="text-[10px] text-white/30">{items.length === 1 ? "1 imagen" : `${items.length} imágenes`}</p>
                       </div>
 
                       <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium shrink-0 bg-purple-500/10 text-purple-300">
@@ -1054,7 +1246,7 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
                         <button
                           onClick={() => {
                             setEditingCarouselId(groupId)
-                            setEditingCarouselName(firstAsset.nombre.replace(/\s*\(\d+\/\d+\)\s*$/, '') || '')
+                            setEditingCarouselName(carouselBaseName(firstAsset.nombre))
                           }}
                           className="p-1 hover:bg-white/[0.06] rounded transition-colors text-white/40 hover:text-white"
                           title="Editar nombre"
@@ -1073,10 +1265,10 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
                         </button>
                         <button
                           onClick={async () => {
-                            if (confirm(`¿Eliminar este carrusel con ${items.length} slides?`)) {
-                              await deleteCarouselGroup(groupId)
-                              await refresh()
-                            }
+                            const accepted = await confirm({ title: "¿Eliminar este carrusel?", description: `Se borran sus ${items.length} imágenes, con versiones y comentarios.`, confirmText: "Eliminar", tone: "danger" })
+                            if (!accepted) return
+                            report("No se pudo eliminar el carrusel", await deleteCarouselGroup(groupId).catch(() => ({ success: false, error: undefined })))
+                            await refresh()
                           }}
                           className="p-1 hover:bg-red-500/10 rounded transition-colors text-white/40 hover:text-red-400"
                           title="Eliminar carrusel"
@@ -1096,13 +1288,12 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
                           className="flex-1 text-xs bg-white/[0.03] border border-white/10 rounded px-2 py-1.5 text-white placeholder:text-white/30 outline-none focus:border-quepia-cyan"
                           placeholder="Nombre del carrusel"
                           autoFocus
-                          onKeyDown={async (e) => {
-                            if (e.key === 'Enter' && editingCarouselName.trim()) {
-                              await renameCarouselAssets(groupId, editingCarouselName.trim())
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleRenameCarousel(groupId)
+                            if (e.key === 'Escape') {
+                              e.preventDefault()
                               setEditingCarouselId(null)
-                              await refresh()
                             }
-                            if (e.key === 'Escape') setEditingCarouselId(null)
                           }}
                         />
                         <button
@@ -1134,7 +1325,7 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
                         {/* Horizontal carousel preview */}
                         <div className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1 scrollbar-thin">
                           {items.map((item, idx) => {
-                            const v = item.versions?.[0]
+                            const v = currentVersionOf(item)
                             const thumbSrc = v?.thumbnail_url || v?.file_url
                             const isDragging = draggedItemId === item.id
                             const isDragTarget = dragOverItemId === item.id
@@ -1143,21 +1334,9 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
                                 key={item.id}
                                 draggable
                                 onDragStart={() => setDraggedItemId(item.id)}
-                                onDragEnd={async () => {
-                                  if (draggedItemId && dragOverItemId && draggedItemId !== dragOverItemId) {
-                                    const currentOrder = items.map(i => i.id)
-                                    const fromIdx = currentOrder.indexOf(draggedItemId)
-                                    const toIdx = currentOrder.indexOf(dragOverItemId)
-                                    if (fromIdx !== -1 && toIdx !== -1) {
-                                      const newOrder = [...currentOrder]
-                                      newOrder.splice(fromIdx, 1)
-                                      newOrder.splice(toIdx, 0, draggedItemId)
-                                      // Optimistic update - instant visual feedback
-                                      optimisticReorder(newOrder)
-                                      // Save to server in background (no await)
-                                      reorderCarouselAssets(newOrder)
-                                    }
-                                  }
+                                onDragEnd={() => {
+                                  const target = items.findIndex((candidate) => candidate.id === dragOverItemId)
+                                  if (draggedItemId && target !== -1) void handleReorder(groupId, items, draggedItemId, target)
                                   setDraggedItemId(null)
                                   setDragOverItemId(null)
                                 }}
@@ -1196,20 +1375,55 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
                                   </div>
                                 </div>
                                 <div className="mt-1">
-                                  <span
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      setManagedSlideId(managedSlideId === item.id ? null : item.id)
+                                    }}
+                                    aria-expanded={managedSlide?.id === item.id}
+                                    title="Cambiar estado, versión o acceso"
                                     className="text-[9px] px-1 py-0.5 rounded font-medium"
                                     style={{
                                       backgroundColor: APPROVAL_STATUS_COLORS[item.approval_status] + "1a",
                                       color: APPROVAL_STATUS_COLORS[item.approval_status],
                                     }}
                                   >
-                                    {APPROVAL_STATUS_LABELS[item.approval_status]}
-                                  </span>
+                                    {item.is_reference ? "Referencia" : APPROVAL_STATUS_LABELS[item.approval_status]}
+                                  </button>
                                 </div>
                               </div>
                             )
                           })}
                         </div>
+                        {managedSlide ? (
+                          <div className="mt-2 space-y-3 border-t border-white/[0.06] pt-3">
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-white/60">
+                              <span className="truncate">{managedSlide.nombre}</span>
+                              {items.length > 1 && (
+                                <span className="flex shrink-0 gap-1">
+                                  {([["Mover antes", -1], ["Mover después", 1]] as const).map(([label, step]) => {
+                                    const target = items.indexOf(managedSlide) + step
+                                    return (
+                                      <button
+                                        key={label}
+                                        type="button"
+                                        disabled={target < 0 || target >= items.length}
+                                        onClick={() => void handleReorder(groupId, items, managedSlide.id, target)}
+                                        className="rounded border border-white/10 px-2 py-1 text-[10px] hover:bg-white/[0.04] disabled:opacity-30"
+                                      >
+                                        {label}
+                                      </button>
+                                    )
+                                  })}
+                                </span>
+                              )}
+                            </div>
+                            {renderAssetControls(managedSlide)}
+                          </div>
+                        ) : (
+                          <p className="text-[10px] text-white/30">Tocá el estado de una imagen para cambiarlo o subir otra versión.</p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1219,8 +1433,7 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
               // Regular single asset or reel
               const asset = items[0]
               const isExpanded = expandedAsset === asset.id
-              const latestVersion = asset.versions?.[0]
-              const nextStatuses = statusTransitions[asset.approval_status]
+              const latestVersion = currentVersionOf(asset)
               const isReel = asset.asset_type === 'reel'
 
               return (
@@ -1281,6 +1494,9 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
                       {APPROVAL_STATUS_LABELS[asset.approval_status]}
                     </span>
 
+                    {asset.is_reference && (
+                      <span className="shrink-0 rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-white/45">Referencia</span>
+                    )}
                     {asset.access_revoked && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium shrink-0 bg-red-500/10 text-red-400">
                         Acceso revocado
@@ -1297,163 +1513,7 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
                   {/* Expanded content */}
                   {isExpanded && (
                     <div className="border-t border-white/[0.04] px-3 py-3 space-y-3">
-                      {/* Status transitions */}
-                      {nextStatuses.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {nextStatuses.map((status) => (
-                            <button
-                              key={status}
-                              onClick={() => updateApprovalStatus(asset.id, status)}
-                              className="text-[10px] px-2 py-1 rounded-lg border transition-colors hover:opacity-80"
-                              style={{
-                                borderColor: APPROVAL_STATUS_COLORS[status] + '40',
-                                color: APPROVAL_STATUS_COLORS[status],
-                                backgroundColor: APPROVAL_STATUS_COLORS[status] + '10',
-                              }}
-                            >
-                              → {APPROVAL_STATUS_LABELS[status]}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={async () => {
-                            await toggleAssetAccess(asset.id, !asset.access_revoked)
-                            await refresh()
-                          }}
-                          className={cn(
-                            "text-[10px] px-2 py-1 rounded-lg border transition-colors flex items-center gap-1",
-                            asset.access_revoked
-                              ? "border-emerald-500/30 text-emerald-300 bg-emerald-500/10"
-                              : "border-red-500/30 text-red-300 bg-red-500/10"
-                          )}
-                        >
-                          {asset.access_revoked ? (
-                            <>
-                              <RotateCcw className="h-3 w-3" /> Restaurar acceso
-                            </>
-                          ) : (
-                            <>
-                              <Ban className="h-3 w-3" /> Revocar acceso
-                            </>
-                          )}
-                        </button>
-                      </div>
-
-                      {/* Versions list */}
-                      <div>
-                        <p className="text-[10px] text-white/25 uppercase font-semibold tracking-wider mb-1.5">Versiones</p>
-                        <div className="space-y-1">
-                          {(asset.versions || []).map((v) => (
-                            <div key={v.id} className="flex items-center gap-2 py-1 px-1 rounded hover:bg-white/[0.03] group">
-                              <span className="text-[10px] text-white/30 w-6">v{v.version_number}</span>
-                              {(v.thumbnail_url || isImageUrl(v.file_url)) && (
-                                <div className="w-6 h-6 rounded overflow-hidden shrink-0 bg-white/5">
-                                  <img src={v.thumbnail_url || v.file_url} alt="" className="w-full h-full object-cover" />
-                                </div>
-                              )}
-                              <span className="text-xs text-white/60 flex-1 truncate">
-                                {v.notes || v.file_url.split('/').pop()}
-                              </span>
-                              <button
-                                onClick={(e) => { e.stopPropagation(); handleOpenAssetDetail(asset, v.id) }}
-                                className="opacity-0 group-hover:opacity-100 p-1 hover:bg-white/[0.06] rounded transition-all"
-                                title="Ver y anotar"
-                              >
-                                <Eye className="h-3 w-3 text-quepia-cyan" />
-                              </button>
-                              <a
-                                href={v.file_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                className="opacity-0 group-hover:opacity-100 p-1 hover:bg-white/[0.06] rounded transition-all"
-                                title="Abrir archivo"
-                              >
-                                <ExternalLink className="h-3 w-3 text-white/30" />
-                              </a>
-                              {v.drive_month_folder_link && (
-                                <a
-                                  href={v.drive_month_folder_link}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="opacity-0 group-hover:opacity-100 p-1 hover:bg-white/[0.06] rounded transition-all"
-                                  title="Abrir backup mensual en Drive"
-                                >
-                                  <CloudUpload className="h-3 w-3 text-emerald-300" />
-                                </a>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Upload new version */}
-                      {uploadingVersion === asset.id ? (
-                        <div className="space-y-2 pt-1">
-                          <input
-                            ref={versionFileRef}
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
-                            className="w-full text-xs bg-white/[0.03] border border-white/10 rounded px-2 py-1.5 text-white placeholder:text-white/30 outline-none focus:border-quepia-cyan"
-                          />
-                          <input
-                            type="text"
-                            value={versionNotes}
-                            onChange={(e) => setVersionNotes(e.target.value)}
-                            placeholder="Notas (opcional)"
-                            className="w-full text-xs bg-white/[0.03] border border-white/10 rounded px-2 py-1.5 text-white placeholder:text-white/30 outline-none focus:border-quepia-cyan"
-                            onKeyDown={(e) => { if (e.key === "Enter") handleAddVersion(asset.id, asset.current_version) }}
-                          />
-                          <div className="flex gap-2">
-                            <button
-                              onClick={() => handleAddVersion(asset.id, asset.current_version)}
-                              className="px-2 py-1 text-[10px] rounded bg-quepia-cyan text-black font-medium"
-                            >
-                              Subir v{asset.current_version + 1}
-                            </button>
-                            <button onClick={() => setUploadingVersion(null)} className="text-[10px] text-white/40">Cancelar</button>
-                          </div>
-                        </div>
-                      ) : (
-                        <button
-                          onClick={() => setUploadingVersion(asset.id)}
-                          className="text-[10px] text-quepia-cyan hover:underline flex items-center gap-1"
-                        >
-                          <Upload className="h-3 w-3" /> Nueva versión
-                        </button>
-                      )}
-
-                      {/* Open detail view (annotations) */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.04]">
-                        <div className="flex items-center gap-3">
-                          <button
-                            onClick={() => handleOpenAssetDetail(asset)}
-                            className="text-[10px] text-quepia-cyan hover:underline flex items-center gap-1"
-                          >
-                            <Eye className="h-3 w-3" /> Ver y anotar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCreativeStudioAssetId(asset.id)
-                              setShowCreativeStudio(true)
-                            }}
-                            className="flex items-center gap-1 text-[10px] text-pink-300/70 hover:text-pink-200"
-                          >
-                            <Sparkles className="h-3 w-3" /> Revisar con IA
-                          </button>
-                        </div>
-                        <button
-                          onClick={() => { if (confirm("¿Eliminar este asset?")) deleteAsset(asset.id) }}
-                          className="text-[10px] text-red-400/50 hover:text-red-400 flex items-center gap-1"
-                        >
-                          <Trash2 className="h-3 w-3" /> Eliminar
-                        </button>
-                      </div>
+                      {renderAssetControls(asset)}
                     </div>
                   )}
                 </div>
@@ -1470,11 +1530,8 @@ export function AssetPanel({ taskId, projectId, userId, onOpenAssetDetail }: Ass
           initialVersionId={selectedVersionForDetail}
           isOpen={true}
           onClose={() => {
-            setSelectedAssetForDetail(null)
+            setDetailAssetId(null)
             setSelectedVersionForDetail(undefined)
-          }}
-          onUpdate={() => {
-            // trigger refresh if needed
           }}
         />
       )}

@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { useParams, useRouter } from "next/navigation"
+import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { Calendar, CheckCircle2, Circle, Clock, AlertCircle, Loader2, MessageSquare, Send, X, AlignLeft, Tag, FileIcon, Eye, LayoutGrid, ChevronLeft, ChevronRight, List, Briefcase, Building2, Store, Globe, Laptop, Megaphone, Camera, PenTool, Music, Video, Code, Type, Folder, Hash, Sparkles } from "lucide-react"
 import { getPublicClientData, getPublicClientDataV2 } from "@/lib/sistema/hooks"
 import { EVENT_TYPE_COLORS, EVENT_TYPE_LABELS, PRIORITY_COLORS, PRIORITY_LABELS, APPROVAL_STATUS_COLORS, APPROVAL_STATUS_LABELS } from "@/types/sistema"
@@ -12,6 +12,7 @@ import { ClientAssetsView } from "@/components/sistema/quepia/client-assets-view
 import { ClientOnboardingOverlay } from "@/components/sistema/quepia/client-onboarding-overlay"
 import { useToast } from "@/components/ui/toast-provider"
 import { trackExperienceMetric } from "@/lib/sistema/experience-metrics"
+import { formatCivilDate } from "@/lib/sistema/zoned-datetime"
 
 interface ClientData {
     project?: {
@@ -70,6 +71,7 @@ export default function ClientViewPage() {
     const params = useParams()
     const token = params?.token as string
     const router = useRouter()
+    const focusTaskId = useSearchParams().get("tarea")
 
     const [data, setData] = useState<ClientData | null>(null)
     const [loading, setLoading] = useState(true)
@@ -97,8 +99,15 @@ export default function ClientViewPage() {
             return
         }
 
+        // Un corte al refrescar en segundo plano no borra lo que ya se estaba viendo.
+        const failed = !result || result.error
+        if (failed && silent) return
         setData(result)
         setLoading(false)
+        if (!failed && !silent) {
+            if (focusTaskId && result.client?.can_view_tasks) setActiveTab("assets")
+            else if (!result.client?.can_view_calendar && result.client?.can_view_tasks) setActiveTab("tasks")
+        }
 
         // Check Onboarding status (only for successful load)
         if (result && !result.error && token.length === 36) {
@@ -289,6 +298,7 @@ export default function ClientViewPage() {
                         token={token}
                         clientId={client.id}
                         clientName={client?.nombre || "Cliente"}
+                        canComment={client.can_comment}
                         onUpdate={() => fetchData(true)}
                     />
                 )}
@@ -297,6 +307,8 @@ export default function ClientViewPage() {
                         tasks={tasks || []}
                         token={token}
                         clientName={client?.nombre || "Cliente"}
+                        canComment={client.can_comment}
+                        focusTaskId={focusTaskId}
                         onUpdate={() => fetchData(true)}
                     />
                 )}
@@ -884,6 +896,7 @@ function ClientCalendarView({
                     onClose={() => setSelectedTask(null)}
                     token={token}
                     clientName={clientName}
+                    canComment={canComment}
                     onUpdate={onCommentAdded}
                 />
             )}
@@ -979,7 +992,7 @@ function ClientEventModal({
                                 <Calendar className="h-3.5 w-3.5" /> Fecha
                             </label>
                             <div className="text-sm text-white/80">
-                                {new Date(event.fecha_inicio).toLocaleDateString("es-AR", { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+                                {formatCivilDate(event.fecha_inicio, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
                             </div>
                         </div>
 
@@ -1058,7 +1071,7 @@ function ClientEventModal({
     )
 }
 
-function TasksView({ tasks, token, clientName, clientId, onUpdate }: { tasks: ClientData["tasks"], token: string, clientName: string, clientId: string, onUpdate: () => void }) {
+function TasksView({ tasks, token, clientName, clientId, canComment, onUpdate }: { tasks: ClientData["tasks"], token: string, clientName: string, clientId: string, canComment: boolean, onUpdate: () => void }) {
     const [selectedTask, setSelectedTask] = useState<Exclude<ClientData["tasks"], undefined>[0] | null>(null)
     const [hideCompletedTasks, setHideCompletedTasks] = useState(true)
     const normalizedTasks = tasks || []
@@ -1179,7 +1192,7 @@ function TasksView({ tasks, token, clientName, clientId, onUpdate }: { tasks: Cl
                                             {task.due_date && (
                                                 <span className="text-xs text-white/40 flex items-center gap-1">
                                                     <Clock className="h-3 w-3" />
-                                                    {new Date(task.due_date).toLocaleDateString("es-AR")}
+                                                    {formatCivilDate(task.due_date)}
                                                 </span>
                                             )}
                                             {task.assets && task.assets.length > 0 && (
@@ -1204,6 +1217,7 @@ function TasksView({ tasks, token, clientName, clientId, onUpdate }: { tasks: Cl
                     onClose={() => setSelectedTask(null)}
                     token={token}
                     clientName={clientName}
+                    canComment={canComment}
                     onUpdate={onUpdate}
                 />
             )}
@@ -1217,6 +1231,7 @@ function ClientTaskDetailModal({
     onClose,
     token,
     clientName,
+    canComment,
     onUpdate
 }: {
     task: Exclude<ClientData["tasks"], undefined>[0]
@@ -1224,6 +1239,7 @@ function ClientTaskDetailModal({
     onClose: () => void
     token: string,
     clientName: string,
+    canComment: boolean,
     onUpdate: () => void
 }) {
     const [viewingAssetId, setViewingAssetId] = useState<string | null>(null)
@@ -1234,14 +1250,6 @@ function ClientTaskDetailModal({
     const viewingAsset = viewingAssetId
         ? task.assets?.find(a => a.id === viewingAssetId) || null
         : null
-
-    console.log("ClientTaskDetailModal render:", {
-        taskId: task.id,
-        assetCount: task.assets?.length,
-        viewingAssetId,
-        foundAsset: !!viewingAsset,
-        assetRating: viewingAsset?.client_rating
-    })
 
     return (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
@@ -1270,7 +1278,7 @@ function ClientTaskDetailModal({
 
                     <div className="space-y-3">
                         <label className="text-xs text-white/40 flex items-center gap-1.5">
-                            <FileIcon className="h-3.5 w-3.5" /> Archivos / Assets
+                            <FileIcon className="h-3.5 w-3.5" /> Archivos
                         </label>
 
                         {!task.assets || task.assets.length === 0 ? (
@@ -1322,6 +1330,7 @@ function ClientTaskDetailModal({
                     onClose={() => setViewingAssetId(null)}
                     token={token}
                     clientName={clientName}
+                    canComment={canComment}
                     onUpdate={onUpdate}
                 />
             )}

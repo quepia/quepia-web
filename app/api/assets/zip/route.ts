@@ -5,7 +5,7 @@ import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { createClient } from "@/lib/sistema/supabase/server"
 import { createSignedUrl, isStoragePath, sanitizeFilename } from "@/lib/sistema/assets-storage"
 import { logAssetAccess } from "@/lib/sistema/asset-access-log"
-import { resolveClientToken } from "@/lib/sistema/auth/client-token"
+import { resolveClientAssetToken } from "@/lib/sistema/auth/client-token"
 import { extractGoogleDriveFileId, fetchDriveFile } from "@/lib/sistema/google-drive-backup"
 
 export const runtime = "nodejs"
@@ -45,7 +45,7 @@ export async function POST(request: Request) {
     let serverClient: Awaited<ReturnType<typeof createClient>> | null = null
 
     if (token) {
-      const access = await resolveClientToken(token)
+      const access = await resolveClientAssetToken(token)
       if (!access) return NextResponse.json({ error: "Acceso no autorizado" }, { status: 403 })
       clientAccessId = access.client_access_id
       projectId = access.project_id
@@ -83,7 +83,7 @@ export async function POST(request: Request) {
           file_url,
           drive_file_id,
           original_filename,
-          asset:sistema_assets(id, nombre, task_id, project_id, access_revoked)
+          asset:sistema_assets(id, nombre, task_id, project_id, access_revoked, is_reference)
         `)
         .in("id", versionIds)
 
@@ -92,7 +92,7 @@ export async function POST(request: Request) {
           const a = Array.isArray(v.asset) ? v.asset[0] : v.asset
           return { ...v, asset: a }
         })
-        .filter((v: any) => v.asset && !v.asset.access_revoked)
+        .filter((v: any) => v.asset && !v.asset.access_revoked && !(clientAccessId && v.asset.is_reference))
         .map((v: any) => ({
           version_id: v.id,
           asset_id: v.asset.id,
@@ -114,12 +114,13 @@ export async function POST(request: Request) {
           project_id,
           current_version,
           access_revoked,
+          is_reference,
           versions:sistema_asset_versions(id, version_number, storage_path, file_url, drive_file_id, original_filename)
         `)
         .eq("task_id", taskId)
 
       files = (assets || [])
-        .filter((a: any) => !a.access_revoked)
+        .filter((a: any) => !a.access_revoked && !(clientAccessId && a.is_reference))
         .map((a: any) => {
           const version = (a.versions || []).find((v: any) => v.version_number === a.current_version) || a.versions?.[0]
           if (!version) return null

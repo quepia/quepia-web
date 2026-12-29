@@ -1,7 +1,7 @@
 "use client"
 
 import { createClient } from "@/lib/sistema/supabase/client"
-import { serverCreateAsset, serverAddVersion } from "@/lib/sistema/actions/assets"
+import { serverCreateAssetWithVersion, serverAddVersion } from "@/lib/sistema/actions/assets"
 import { ASSET_BUCKET, sanitizeFilename } from "@/lib/sistema/assets-storage"
 
 const MAX_SUPABASE_FILE_SIZE = 100 * 1024 * 1024
@@ -211,7 +211,7 @@ export async function uploadAssetFileToSupabase(params: {
   onProgress?: (update: UploadProgressUpdate) => void
 }) {
   const { file, taskId, projectId, userId, assetId, assetName, currentVersion, notes, assetType, groupId, groupOrder, onProgress } = params
-  const uploadId = `${file.name}-${Date.now()}`
+  const uploadId = `${file.name}-${crypto.randomUUID()}`
 
   if (file.size > MAX_SUPABASE_FILE_SIZE) {
     onProgress?.({ id: uploadId, fileName: file.name, percent: 0, stage: "error", message: "Archivo supera 100MB" })
@@ -256,31 +256,7 @@ export async function uploadAssetFileToSupabase(params: {
 
   onProgress?.({ id: uploadId, fileName: file.name, percent: 90, stage: "saving" })
 
-  let finalAssetId = assetId
-  let versionNumber = currentVersion ? currentVersion + 1 : 1
-
-  if (!finalAssetId) {
-    const created = await serverCreateAsset({
-      task_id: taskId,
-      project_id: projectId,
-      nombre: assetName || file.name.replace(/\.[^/.]+$/, ""),
-      asset_type: assetType || 'single',
-      group_id: groupId || null,
-      group_order: groupOrder ?? 0,
-      created_by: userId,
-    })
-
-    if (!created.success || !created.data) {
-      throw new Error("Error creando asset")
-    }
-
-    finalAssetId = created.data.id
-    versionNumber = 1
-  }
-
-  const versionResult = await serverAddVersion({
-    asset_id: finalAssetId,
-    version_number: versionNumber,
+  const versionData = {
     file_url: storagePath,
     storage_path: storagePath,
     thumbnail_path: thumbnailPath,
@@ -290,60 +266,34 @@ export async function uploadAssetFileToSupabase(params: {
     file_size: file.size,
     notes: notes || null,
     uploaded_by: userId,
-  })
+  }
 
-  if (!versionResult.success) {
-    throw new Error(versionResult.error || "Error creando versión")
+  const saved = assetId
+    ? await serverAddVersion({ ...versionData, asset_id: assetId, version_number: (currentVersion || 0) + 1 })
+      .then((result) => ({ ...result, assetId, versionId: result.data?.id }))
+    : await serverCreateAssetWithVersion({
+      task_id: taskId,
+      project_id: projectId,
+      nombre: assetName || file.name.replace(/\.[^/.]+$/, ""),
+      asset_type: assetType || 'single',
+      group_id: groupId || null,
+      group_order: groupOrder ?? 0,
+      created_by: userId,
+    }, versionData).then((result) => ({ ...result, assetId: result.data?.asset.id, versionId: result.data?.version.id }))
+
+  if (!saved.success || !saved.assetId) {
+    throw new Error(saved.error || "No se pudo guardar el archivo")
   }
 
   onProgress?.({ id: uploadId, fileName: file.name, percent: 100, stage: "done" })
 
   return {
-    assetId: finalAssetId,
-    versionId: versionResult.data?.id,
+    assetId: saved.assetId,
+    versionId: saved.versionId,
     storagePath,
     thumbnailPath,
     previewPath,
   }
-}
-
-/**
- * Upload multiple files as a carousel group.
- * Each file becomes its own asset with asset_type='carousel' and the same group_id.
- */
-export async function uploadCarouselFiles(params: {
-  files: File[]
-  taskId: string
-  projectId: string
-  userId: string
-  carouselName?: string
-  onProgress?: (update: UploadProgressUpdate) => void
-}) {
-  const { files, taskId, projectId, userId, carouselName, onProgress } = params
-  const groupId = crypto.randomUUID()
-  const results: Awaited<ReturnType<typeof uploadAssetFile>>[] = []
-
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i]
-    const name = carouselName
-      ? `${carouselName} (${i + 1}/${files.length})`
-      : file.name.replace(/\.[^/.]+$/, "")
-
-    const result = await uploadAssetFile({
-      file,
-      taskId,
-      projectId,
-      userId,
-      assetName: name,
-      assetType: "carousel",
-      groupId,
-      groupOrder: i,
-      onProgress,
-    })
-    results.push(result)
-  }
-
-  return { groupId, results }
 }
 
 /**
@@ -487,10 +437,12 @@ export async function uploadAssetFileToDrive(params: {
   groupId?: string | null
   groupOrder?: number
   driveSubfolderName?: string
+  /** Material interno: nunca se muestra ni se entrega al cliente. */
+  isReference?: boolean
   onProgress?: (update: UploadProgressUpdate) => void
 }) {
-  const { file, taskId, projectId, userId, assetId, assetName, currentVersion, notes, assetType, groupId, groupOrder, driveSubfolderName, onProgress } = params
-  const uploadId = `drive-${file.name}-${Date.now()}`
+  const { file, taskId, projectId, userId, assetId, assetName, currentVersion, notes, assetType, groupId, groupOrder, driveSubfolderName, isReference, onProgress } = params
+  const uploadId = `drive-${file.name}-${crypto.randomUUID()}`
 
   if (!isSupportedFile(file)) {
     onProgress?.({ id: uploadId, fileName: file.name, percent: 0, stage: "error", message: "Formato no soportado" })
@@ -524,6 +476,7 @@ export async function uploadAssetFileToDrive(params: {
       assetType: assetType || "single",
       groupId: groupId || null,
       groupOrder: groupOrder ?? 0,
+      isReference: isReference === true,
       currentVersion: currentVersion || null,
       notes: notes || "Subido directamente a Google Drive",
       driveFileId: driveFile.id,
@@ -549,44 +502,20 @@ export async function uploadAssetFileToDrive(params: {
   }
 }
 
-export async function uploadCarouselFilesToDrive(params: {
-  files: File[]
-  taskId: string
-  projectId: string
-  userId: string
-  carouselName?: string
-  onProgress?: (update: UploadProgressUpdate) => void
-}) {
-  const { files, taskId, projectId, userId, carouselName, onProgress } = params
+/** Reserva el grupo y el lugar de cada imagen: una que falla se reintenta en el mismo sitio. */
+export function planCarousel(files: File[], carouselName?: string) {
   const groupId = crypto.randomUUID()
-  const firstName = files[0]?.name?.replace(/\.[^/.]+$/, "") || "carousel"
-  const baseName = carouselName?.trim() || firstName
-  const driveSubfolderName = `carousel-${sanitizeFilename(baseName) || "carousel"}-${groupId.slice(0, 8)}`
-  const results: Awaited<ReturnType<typeof uploadAssetFileToDrive>>[] = []
-
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i]
-    const name = carouselName
-      ? `${carouselName} (${i + 1}/${files.length})`
-      : file.name.replace(/\.[^/.]+$/, "")
-
-    const result = await uploadAssetFileToDrive({
+  const name = carouselName?.trim()
+  const baseName = name || files[0]?.name?.replace(/\.[^/.]+$/, "") || "carousel"
+  return {
+    groupId,
+    driveSubfolderName: `carousel-${sanitizeFilename(baseName) || "carousel"}-${groupId.slice(0, 8)}`,
+    items: files.map((file, index) => ({
       file,
-      taskId,
-      projectId,
-      userId,
-      assetName: name,
-      assetType: "carousel",
-      groupId,
-      groupOrder: i,
-      driveSubfolderName,
-      notes: "Carrusel subido directamente a Google Drive",
-      onProgress,
-    })
-    results.push(result)
+      groupOrder: index,
+      assetName: name ? `${name} (${index + 1}/${files.length})` : file.name.replace(/\.[^/.]+$/, ""),
+    })),
   }
-
-  return { groupId, results, driveSubfolderName }
 }
 
 export async function uploadReelFileToDrive(params: {
@@ -646,35 +575,13 @@ export async function createReelFromLink(params: {
     stage: "validating",
   })
 
-  const created = await serverCreateAsset({
+  const created = await serverCreateAssetWithVersion({
     task_id: taskId,
     project_id: projectId,
     nombre: reelName?.trim() || "Reel (link externo)",
     asset_type: "reel",
     created_by: userId,
-  })
-
-  if (!created.success || !created.data) {
-    onProgress?.({
-      id: uploadId,
-      fileName: reelName || normalizedUrl,
-      percent: 0,
-      stage: "error",
-      message: created.error || "Error creando asset",
-    })
-    throw new Error(created.error || "Error creando asset")
-  }
-
-  onProgress?.({
-    id: uploadId,
-    fileName: reelName || normalizedUrl,
-    percent: 80,
-    stage: "saving",
-  })
-
-  const versionResult = await serverAddVersion({
-    asset_id: created.data.id,
-    version_number: 1,
+  }, {
     file_url: normalizedUrl,
     storage_path: null,
     thumbnail_path: null,
@@ -686,15 +593,10 @@ export async function createReelFromLink(params: {
     uploaded_by: userId,
   })
 
-  if (!versionResult.success) {
-    onProgress?.({
-      id: uploadId,
-      fileName: reelName || normalizedUrl,
-      percent: 0,
-      stage: "error",
-      message: versionResult.error || "Error creando versión",
-    })
-    throw new Error(versionResult.error || "Error creando versión")
+  if (!created.success || !created.data) {
+    const message = created.error || "No se pudo guardar el enlace"
+    onProgress?.({ id: uploadId, fileName: reelName || normalizedUrl, percent: 0, stage: "error", message })
+    throw new Error(message)
   }
 
   onProgress?.({
@@ -705,8 +607,8 @@ export async function createReelFromLink(params: {
   })
 
   return {
-    assetId: created.data.id,
-    versionId: versionResult.data?.id,
+    assetId: created.data.asset.id,
+    versionId: created.data.version.id,
     storagePath: null,
     thumbnailPath: null,
     previewPath: null,
@@ -745,35 +647,13 @@ export async function createDriveFolderFromLink(params: {
     stage: "validating",
   })
 
-  const created = await serverCreateAsset({
+  const created = await serverCreateAssetWithVersion({
     task_id: taskId,
     project_id: projectId,
     nombre: folderName?.trim() || "Carpeta de Drive",
     asset_type: "folder",
     created_by: userId,
-  })
-
-  if (!created.success || !created.data) {
-    onProgress?.({
-      id: uploadId,
-      fileName: folderName || normalizedUrl,
-      percent: 0,
-      stage: "error",
-      message: created.error || "Error creando asset",
-    })
-    throw new Error(created.error || "Error creando asset")
-  }
-
-  onProgress?.({
-    id: uploadId,
-    fileName: folderName || normalizedUrl,
-    percent: 80,
-    stage: "saving",
-  })
-
-  const versionResult = await serverAddVersion({
-    asset_id: created.data.id,
-    version_number: 1,
+  }, {
     file_url: normalizedUrl,
     storage_path: null,
     thumbnail_path: null,
@@ -785,15 +665,10 @@ export async function createDriveFolderFromLink(params: {
     uploaded_by: userId,
   })
 
-  if (!versionResult.success) {
-    onProgress?.({
-      id: uploadId,
-      fileName: folderName || normalizedUrl,
-      percent: 0,
-      stage: "error",
-      message: versionResult.error || "Error creando versión",
-    })
-    throw new Error(versionResult.error || "Error creando versión")
+  if (!created.success || !created.data) {
+    const message = created.error || "No se pudo guardar el enlace"
+    onProgress?.({ id: uploadId, fileName: folderName || normalizedUrl, percent: 0, stage: "error", message })
+    throw new Error(message)
   }
 
   onProgress?.({
@@ -804,8 +679,8 @@ export async function createDriveFolderFromLink(params: {
   })
 
   return {
-    assetId: created.data.id,
-    versionId: versionResult.data?.id,
+    assetId: created.data.asset.id,
+    versionId: created.data.version.id,
     storagePath: null,
     thumbnailPath: null,
     previewPath: null,

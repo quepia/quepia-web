@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { inflateRawSync } from 'node:zlib'
 import { projectModule } from '../../../../scripts/lib/load-project-module.mjs'
 
-function loadRoute({ project = 'project', missing = false, storageOnly = false } = {}) {
+function loadRoute({ project = 'project', missing = false, storageOnly = false, expired = false } = {}) {
   const fetched = []
   const logged = []
   const versions = [
@@ -34,7 +34,8 @@ function loadRoute({ project = 'project', missing = false, storageOnly = false }
       extractGoogleDriveFileId: () => 'drive-id',
       fetchDriveFile: async id => { fetched.push(id); return new Response('drive-original') },
     },
-    '@/lib/sistema/actions/assets': { logAssetAccess: async params => logged.push(params) },
+    '@/lib/sistema/auth/client-token': { resolveClientAssetToken: async () => expired ? null : { client_access_id: 'client', project_id: 'project' } },
+    '@/lib/sistema/asset-access-log': { logAssetAccess: async params => logged.push(params) },
   })
   return { ...route, fetched, logged }
 }
@@ -106,5 +107,12 @@ test('Storage manifest signs authorized originals without fetching binary data',
 test('manifest cannot expose targets from another project', async () => {
   const route = loadRoute({ project: 'other-project', storageOnly: true })
   assert.equal((await route.POST(manifestRequest())).status, 403)
+  assert.deepEqual(route.fetched, [])
+})
+
+test('an expired client access cannot fetch any originals', async () => {
+  const route = loadRoute({ expired: true })
+  const response = await route.POST(request())
+  assert.equal(response.status, 403)
   assert.deepEqual(route.fetched, [])
 })

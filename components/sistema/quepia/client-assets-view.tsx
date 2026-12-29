@@ -1,7 +1,7 @@
 "use client"
 
 import { fetchAssetZip } from "@/lib/sistema/download-zip"
-import React, { useState, useEffect, useMemo, useRef } from "react"
+import React, { useState, useMemo, useRef } from "react"
 import {
     Search,
     CheckSquare2,
@@ -32,6 +32,9 @@ interface ClientAssetsViewProps {
     tasks: AssetTask[]
     token: string
     clientName: string
+    canComment: boolean
+    /** Tarea del enlace que mandó el equipo: se muestra primero. */
+    focusTaskId?: string | null
     onUpdate: () => void
 }
 
@@ -51,15 +54,22 @@ function getAssetSortTs(asset: Pick<TaskAssetItem, "version_created_at" | "asset
     return toTimestamp(asset.version_created_at) || toTimestamp(asset.asset_created_at)
 }
 
+/** Lo más nuevo primero; las piezas de un carrusel, en su orden. */
+function compareAssets(a: ClientAsset, b: ClientAsset) {
+    if (a.group_id && a.group_id === b.group_id) return (a.group_order ?? 0) - (b.group_order ?? 0)
+    return getAssetSortTs(b) - getAssetSortTs(a)
+}
+
 // ---- Sub-components for asset cards ----
 
 function AssetPreview({ item, className }: { item: ClientAsset; className?: string }) {
     const type = item.file_type || ""
-    const ext = (item.original_filename || item.file_url).split(".").pop()?.toLowerCase() || ""
+    const ext = (item.original_filename || item.file_url || "").split(".").pop()?.toLowerCase() || ""
     const isImage = type.startsWith("image/") || ["jpg", "jpeg", "png", "gif", "webp", "svg"].includes(ext)
     const isVideo = type.startsWith("video/") || ["mp4", "webm", "ogg", "mov"].includes(ext)
     const previewSrc = item.thumbnail_url || item.preview_url || item.file_url
 
+    if (!previewSrc) return <FileIcon className="h-10 w-10 text-white/20" />
     if (isImage && !isGoogleDriveUrl(previewSrc)) {
         return (
             <img
@@ -79,7 +89,7 @@ function AssetPreview({ item, className }: { item: ClientAsset; className?: stri
                 playsInline
                 loop
                 preload="none"
-                onMouseOver={e => e.currentTarget.play()}
+                onMouseOver={e => { void e.currentTarget.play().catch(() => undefined) }}
                 onMouseOut={e => { e.currentTarget.pause(); e.currentTarget.currentTime = 0 }}
             />
         )
@@ -167,7 +177,7 @@ function SingleAssetCard({
                 <div className="flex items-center justify-between">
                     <span className="text-[10px] text-white/40 bg-white/5 px-1.5 py-0.5 rounded">v{item.version_number}</span>
                     <span className="text-[10px] text-white/40">
-                        {item.file_type?.split("/")[1]?.toUpperCase() || "FILE"}
+                        {item.file_type?.split("/")[1]?.toUpperCase() || "ARCHIVO"}
                     </span>
                 </div>
             </div>
@@ -338,18 +348,12 @@ function CarouselCard({
 
 // ---- Main component ----
 
-export function ClientAssetsView({ tasks, token, clientName, onUpdate }: ClientAssetsViewProps) {
+export function ClientAssetsView({ tasks, token, clientName, canComment, focusTaskId, onUpdate }: ClientAssetsViewProps) {
     const { toast } = useToast()
     const [filterStatus, setFilterStatus] = useState<"all" | "pending" | "approved">("all")
     const [searchQuery, setSearchQuery] = useState("")
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-    const [viewer, setViewer] = useState<{
-        assets: TaskAssetItem[]
-        index: number
-        taskTitle: string
-        socialCopy?: string | null
-        taskId: string
-    } | null>(null)
+    const [viewing, setViewing] = useState<{ taskId: string; assetId: string } | null>(null)
 
     const tasksWithAssets = useMemo(() => {
         return tasks.map(task => {
@@ -375,7 +379,7 @@ export function ClientAssetsView({ tasks, token, clientName, onUpdate }: ClientA
                     }
                     return true
                 })
-                .sort((a, b) => getAssetSortTs(b) - getAssetSortTs(a))
+                .sort(compareAssets)
 
             return {
                 ...task,
@@ -384,33 +388,22 @@ export function ClientAssetsView({ tasks, token, clientName, onUpdate }: ClientA
         })
             .filter(task => task.assets && task.assets.length > 0)
             .sort((a, b) => {
+                if (focusTaskId && (a.id === focusTaskId) !== (b.id === focusTaskId)) return a.id === focusTaskId ? -1 : 1
                 const newestA = Math.max(...(a.assets || []).map(getAssetSortTs), 0)
                 const newestB = Math.max(...(b.assets || []).map(getAssetSortTs), 0)
                 return newestB - newestA
             })
-    }, [tasks, searchQuery, filterStatus])
+    }, [tasks, searchQuery, filterStatus, focusTaskId])
 
     const flatAssets = useMemo(() => tasksWithAssets.flatMap(task => task.assets || []), [tasksWithAssets])
 
-    useEffect(() => {
-        if (!viewer) return
-        const updatedTask = tasksWithAssets.find(t => t.id === viewer.taskId)
-        if (!updatedTask || !updatedTask.assets) {
-            setViewer(null)
-            return
-        }
-        const currentId = viewer.assets[viewer.index]?.id
-        const newIndex = updatedTask.assets.findIndex(a => a.id === currentId)
-        if (newIndex === -1) {
-            setViewer(null)
-        } else {
-            setViewer({
-                ...viewer,
-                assets: updatedTask.assets,
-                index: newIndex
-            })
-        }
-    }, [tasksWithAssets])
+    // El visor se arma con los datos vigentes, y sin los filtros: aprobar una pieza
+    // mirando «Pendientes» no lo cierra. El ZIP tampoco usa lo que quedó oculto.
+    const viewingTask = viewing ? tasks.find((task) => task.id === viewing.taskId) : undefined
+    const viewingAssets = (viewingTask?.assets || [])
+        .filter((asset) => !asset.access_revoked)
+        .sort(compareAssets)
+    const viewingIndex = viewingAssets.findIndex((asset) => asset.id === viewing?.assetId)
 
     const toggleSelected = (assetId: string) => {
         setSelectedIds(prev => {
@@ -520,7 +513,7 @@ export function ClientAssetsView({ tasks, token, clientName, onUpdate }: ClientA
                             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
                                 <div>
                                     <h3 className="text-base font-semibold text-white">{task.titulo}</h3>
-                                    <p className="text-xs text-white/45">{task.assets?.length || 0} assets · más recientes primero</p>
+                                    <p className="text-xs text-white/45">{task.assets?.length || 0} archivos · más recientes primero</p>
                                 </div>
                             </div>
 
@@ -548,13 +541,7 @@ export function ClientAssetsView({ tasks, token, clientName, onUpdate }: ClientA
                                                     allAssets={taskAssets}
                                                     selectedIds={selectedIds}
                                                     onToggleSelect={toggleSelected}
-                                                    onOpenViewer={(idx) => setViewer({
-                                                        assets: taskAssets as TaskAssetItem[],
-                                                        index: idx,
-                                                        taskTitle: task.titulo,
-                                                        socialCopy: task.social_copy,
-                                                        taskId: task.id
-                                                    })}
+                                                    onOpenViewer={(idx) => setViewing({ taskId: task.id, assetId: taskAssets[idx].id })}
                                                 />
                                             )
                                             return
@@ -570,13 +557,7 @@ export function ClientAssetsView({ tasks, token, clientName, onUpdate }: ClientA
                                                 isReel={isReel}
                                                 isSelected={selectedIds.has(item.id)}
                                                 onToggleSelect={() => toggleSelected(item.id)}
-                                                onClick={() => setViewer({
-                                                    assets: taskAssets as TaskAssetItem[],
-                                                    index,
-                                                    taskTitle: task.titulo,
-                                                    socialCopy: task.social_copy,
-                                                    taskId: task.id
-                                                })}
+                                                onClick={() => setViewing({ taskId: task.id, assetId: item.id })}
                                             />
                                         )
                                     })
@@ -590,19 +571,20 @@ export function ClientAssetsView({ tasks, token, clientName, onUpdate }: ClientA
             )}
 
             {/* Detail Viewer */}
-            {viewer && (
+            {viewingTask && viewingIndex !== -1 && (
                 <ClientAssetViewer
-                    asset={viewer.assets[viewer.index]}
-                    assets={viewer.assets}
-                    currentIndex={viewer.index}
-                    taskTitle={viewer.taskTitle}
-                    socialCopy={viewer.socialCopy}
-                    taskId={viewer.taskId}
-                    isOpen={!!viewer}
-                    onClose={() => setViewer(null)}
-                    onNavigate={(idx) => setViewer(prev => prev ? { ...prev, index: idx } : prev)}
+                    asset={viewingAssets[viewingIndex]}
+                    assets={viewingAssets}
+                    currentIndex={viewingIndex}
+                    taskTitle={viewingTask.titulo}
+                    socialCopy={viewingTask.social_copy}
+                    taskId={viewingTask.id}
+                    isOpen
+                    onClose={() => setViewing(null)}
+                    onNavigate={(idx) => setViewing({ taskId: viewingTask.id, assetId: viewingAssets[idx].id })}
                     token={token}
                     clientName={clientName}
+                    canComment={canComment}
                     onUpdate={onUpdate}
                 />
             )}

@@ -3,7 +3,7 @@
 import { createClient } from "@/lib/sistema/supabase/server"
 import { revalidatePath } from "next/cache"
 import type { Annotation, Asset, AssetInsert, AssetVersion, AssetVersionInsert, AssetWithVersions } from "@/types/sistema"
-import { ASSET_SIGNED_URL_TTL, createSignedUrl, isStoragePath } from "@/lib/sistema/assets-storage"
+import { signVersions } from "@/lib/sistema/asset-urls"
 
 function extractErrorMessage(error: unknown): string {
     if (error instanceof Error) return error.message
@@ -11,62 +11,48 @@ function extractErrorMessage(error: unknown): string {
     return String(error)
 }
 
-async function hydrateAssetUrls(assets: AssetWithVersions[]) {
-    const hydrated = await Promise.all(
-        assets.map(async (asset) => {
-            const versions = await Promise.all(
-                (asset.versions || []).map(async (version) => {
-                    const storagePath = version.storage_path || version.file_url
-                    const thumbnailPath = version.thumbnail_path || version.thumbnail_url
-                    const previewPath = version.preview_path || version.preview_url
+const NO_PERMISSION = "No se guardó: el archivo ya no existe o no tenés permiso para cambiarlo."
 
-                    const fileUrl = isStoragePath(storagePath)
-                        ? (await createSignedUrl(storagePath!, ASSET_SIGNED_URL_TTL))
-                        : storagePath
-
-                    const thumbnailUrl = isStoragePath(thumbnailPath)
-                        ? (await createSignedUrl(thumbnailPath!, ASSET_SIGNED_URL_TTL))
-                        : thumbnailPath
-
-                    const previewUrl = isStoragePath(previewPath)
-                        ? (await createSignedUrl(previewPath!, ASSET_SIGNED_URL_TTL))
-                        : previewPath
-
-                    return {
-                        ...version,
-                        file_url: fileUrl || version.file_url,
-                        thumbnail_url: thumbnailUrl || version.thumbnail_url,
-                        preview_url: previewUrl || version.preview_url,
-                        storage_path: storagePath,
-                        thumbnail_path: thumbnailPath,
-                        preview_path: previewPath
-                    }
-                })
-            )
-
-            return { ...asset, versions }
-        })
-    )
-
-    return hydrated
+async function hydrateAssetUrls(assets: AssetWithVersions[]): Promise<AssetWithVersions[]> {
+    const signed = await signVersions(assets.flatMap((asset) => asset.versions || [])) as AssetVersion[]
+    let position = 0
+    return assets.map((asset) => {
+        const count = asset.versions?.length || 0
+        position += count
+        return { ...asset, versions: signed.slice(position - count, position) }
+    })
 }
 
-export async function serverCreateAsset(asset: AssetInsert) {
+/**
+ * Crea la pieza junto con su primera versión. Si la versión no se puede guardar,
+ * la pieza recién creada se descarta: nunca queda una entrega vacía.
+ */
+export async function serverCreateAssetWithVersion(
+    asset: AssetInsert,
+    version: Omit<AssetVersionInsert, "asset_id" | "version_number">
+) {
     const supabase = await createClient()
     try {
-        const { data, error } = await supabase
-            .from("sistema_assets")
-            .insert(asset)
+        const { data: created, error } = await supabase.from("sistema_assets").insert(asset).select().single()
+        if (error) throw error
+
+        const { data: savedVersion, error: versionError } = await supabase
+            .from("sistema_asset_versions")
+            .insert({ ...version, asset_id: created.id, version_number: 1 })
             .select()
             .single()
-        if (error) throw error
-        return { success: true, data: data as Asset }
+        if (versionError) {
+            await supabase.from("sistema_assets").delete().eq("id", created.id)
+            throw versionError
+        }
+        return { success: true, data: { asset: created as Asset, version: savedVersion as AssetVersion } }
     } catch (error) {
         console.error("Error creating asset:", error)
         return { success: false, error: extractErrorMessage(error) }
     }
 }
 
+/** La base mueve la versión vigente y vuelve la pieza a revisión en la misma operación. */
 export async function serverAddVersion(version: AssetVersionInsert) {
     const supabase = await createClient()
     try {
@@ -75,14 +61,10 @@ export async function serverAddVersion(version: AssetVersionInsert) {
             .insert(version)
             .select()
             .single()
+        if (error?.code === "23505") {
+            return { success: false, error: "Alguien subió otra versión al mismo tiempo. Actualizá los archivos y volvé a intentar." }
+        }
         if (error) throw error
-
-        // Update asset current_version
-        await supabase
-            .from("sistema_assets")
-            .update({ current_version: version.version_number })
-            .eq("id", version.asset_id)
-
         return { success: true, data: data as AssetVersion }
     } catch (error) {
         console.error("Error adding version:", error)
@@ -126,13 +108,22 @@ export async function toggleAssetAccess(assetId: string, revoked: boolean) {
             ? { access_revoked: true, access_revoked_at: new Date().toISOString(), access_revoked_by: userData.user?.id || null }
             : { access_revoked: false, access_revoked_at: null, access_revoked_by: null }
 
-        const { error } = await supabase.from("sistema_assets").update(updates).eq("id", assetId)
+        const { data, error } = await supabase.from("sistema_assets").update(updates).eq("id", assetId).select("id").maybeSingle()
         if (error) throw error
+        if (!data) return { success: false, error: NO_PERMISSION }
         return { success: true }
     } catch (error) {
         console.error("Error updating asset access:", error)
         return { success: false, error: extractErrorMessage(error) }
     }
+}
+
+/** Una referencia es material interno: no se muestra ni se entrega al cliente. */
+export async function setAssetReference(assetId: string, isReference: boolean) {
+    const supabase = await createClient()
+    const { data, error } = await supabase.from("sistema_assets").update({ is_reference: isReference }).eq("id", assetId).select("id").maybeSingle()
+    if (error) return { success: false, error: extractErrorMessage(error) }
+    return data ? { success: true } : { success: false, error: NO_PERMISSION }
 }
 
 export async function getAnnotations(assetVersionId: string) {
@@ -204,12 +195,15 @@ export async function resolveAnnotation(id: string, resolved: boolean) {
             resolved_at: resolved ? new Date().toISOString() : null
         }
 
-        const { error } = await supabase
+        const { data, error } = await supabase
             .from("sistema_annotations")
             .update(updates)
             .eq("id", id)
+            .select("id")
+            .maybeSingle()
 
         if (error) throw error
+        if (!data) return { success: false, error: NO_PERMISSION }
         return { success: true }
     } catch (error) {
         console.error("Error updating annotation:", error)
@@ -231,6 +225,7 @@ export async function getPendingAssets() {
                 versions:sistema_asset_versions ( id, file_url, thumbnail_url, storage_path, thumbnail_path, preview_path, file_type, original_filename, created_at )
             `)
             .eq("access_revoked", false)
+            .eq("is_reference", false)
             .in("approval_status", ["pending_review", "changes_requested"])
             .order("updated_at", { ascending: false })
             .limit(10)
@@ -252,6 +247,7 @@ export async function approveAllPendingAssets() {
             .from("sistema_assets")
             .update({ approval_status: "approved_final" })
             .eq("access_revoked", false)
+            .eq("is_reference", false)
             .in("approval_status", ["pending_review", "changes_requested"])
             .select("id")
 
@@ -263,82 +259,30 @@ export async function approveAllPendingAssets() {
     }
 }
 
-/**
- * Reorder carousel assets by updating their group_order values.
- * @param assetIds Array of asset IDs in the desired order
- */
-export async function reorderCarouselAssets(assetIds: string[]) {
+/** Guarda el orden completo del carrusel: todo el grupo o nada. */
+export async function reorderCarouselAssets(groupId: string, assetIds: string[]) {
     const supabase = await createClient()
-
-    try {
-        // Update each asset's group_order based on its position in the array
-        const updates = assetIds.map((id, index) =>
-            supabase
-                .from("sistema_assets")
-                .update({ group_order: index })
-                .eq("id", id)
-        )
-
-        await Promise.all(updates)
-        return { success: true }
-    } catch (error) {
-        console.error("Error reordering assets:", error)
-        return { success: false, error: extractErrorMessage(error) }
-    }
+    const { error } = await supabase.rpc("sistema_reorder_carousel", { p_group_id: groupId, p_asset_ids: assetIds })
+    if (!error) return { success: true }
+    console.error("Error reordering assets:", error)
+    return { success: false, error: extractErrorMessage(error) }
 }
 
-/**
- * Rename all assets in a carousel group.
- * Updates the nombre field with the new name + position suffix.
- */
+/** Renombra todas las piezas del carrusel con su posición: todas o ninguna. */
 export async function renameCarouselAssets(groupId: string, newName: string) {
     const supabase = await createClient()
-
-    try {
-        // Get all assets in the group ordered by group_order
-        const { data: assets, error: fetchError } = await supabase
-            .from("sistema_assets")
-            .select("id, group_order")
-            .eq("group_id", groupId)
-            .order("group_order", { ascending: true })
-
-        if (fetchError) throw fetchError
-
-        // Update each asset's name with position suffix
-        const total = assets?.length || 0
-        const updates = (assets || []).map((asset, idx) =>
-            supabase
-                .from("sistema_assets")
-                .update({ nombre: `${newName} (${idx + 1}/${total})` })
-                .eq("id", asset.id)
-        )
-
-        await Promise.all(updates)
-        return { success: true }
-    } catch (error) {
-        console.error("Error renaming carousel:", error)
-        return { success: false, error: extractErrorMessage(error) }
-    }
+    const { error } = await supabase.rpc("sistema_rename_carousel", { p_group_id: groupId, p_name: newName })
+    if (!error) return { success: true }
+    console.error("Error renaming carousel:", error)
+    return { success: false, error: extractErrorMessage(error) }
 }
 
-/**
- * Delete all assets in a carousel group.
- */
 export async function deleteCarouselGroup(groupId: string) {
     const supabase = await createClient()
-
-    try {
-        const { error } = await supabase
-            .from("sistema_assets")
-            .delete()
-            .eq("group_id", groupId)
-
-        if (error) throw error
-        return { success: true }
-    } catch (error) {
-        console.error("Error deleting carousel group:", error)
-        return { success: false, error: extractErrorMessage(error) }
-    }
+    const { data, error } = await supabase.from("sistema_assets").delete().eq("group_id", groupId).select("id")
+    if (!error && data?.length) return { success: true }
+    if (error) console.error("Error deleting carousel group:", error)
+    return { success: false, error: error ? extractErrorMessage(error) : NO_PERMISSION }
 }
 
 /**

@@ -34,7 +34,7 @@ import { getLocalDateKey, getTaskDeadlineDateKey, isTaskDeadlineOverdue, toTaskD
 import { formatCivilDate, fromDateTimeInput, toDateTimeInput } from "@/lib/sistema/zoned-datetime"
 import { clearTaskDraft, getTaskDraft, getTaskDraftsVersion, setTaskDraft, subscribeTaskDrafts } from "@/lib/sistema/task-drafts"
 import { taskSaveQueue, type TaskSaveState } from "@/lib/sistema/task-save-queue"
-import { getKnownSiblingIds, publishTaskPatch } from "@/lib/sistema/task-sync"
+import { getKnownSiblingIds, publishTaskPatch, subscribeTaskPatches } from "@/lib/sistema/task-sync"
 import { describeWriteError, removeTask, writeTaskFields, writeYoutubeMetadata } from "@/lib/sistema/task-writes"
 import { createClient } from "@/lib/sistema/supabase/client"
 import { useSistemaUsers } from "@/lib/sistema/hooks"
@@ -259,6 +259,8 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
         }
     }, [taskId])
 
+    const [coverRevision, setCoverRevision] = useState(0)
+
     // Sin una lista explícita, las flechas recorren la columna de la tarea.
     const columnId = task?.column_id
     const knownSiblingIds = getKnownSiblingIds(taskId, columnId)
@@ -280,8 +282,12 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
     }, [columnId, needsSiblings])
 
     useEffect(() => {
-        if (showCopilot) void loadCopilotAssets()
-    }, [showCopilot, loadCopilotAssets])
+        if (!showCopilot) return
+        void loadCopilotAssets()
+        return subscribeTaskPatches((patchedId, patch) => {
+            if (patchedId === taskId && patch?.assets) void loadCopilotAssets()
+        })
+    }, [showCopilot, loadCopilotAssets, taskId])
 
     const youtubeThumbRef = youtubeData.thumbnail_path || youtubeData.thumbnail_url || null
     useEffect(() => {
@@ -1094,9 +1100,11 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                         {taskId && task?.project_id && userId && (
                                             <div className="mb-5 rounded-2xl border border-quepia-cyan/15 bg-[#12161b] p-4 shadow-[inset_0_1px_0_rgba(42,231,228,0.06)] sm:p-5">
                                                 <AssetPanel
+                                                    key={taskId}
                                                     taskId={taskId}
                                                     projectId={task.project_id}
                                                     userId={userId}
+                                                    refreshKey={coverRevision}
                                                 />
                                             </div>
                                         )}
@@ -1106,6 +1114,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                 taskId={taskId}
                                                 projectId={task.project_id}
                                                 onCoverChanged={() => {
+                                                    setCoverRevision((value) => value + 1)
                                                     void refresh()
                                                     onUpdate?.()
                                                 }}

@@ -2,7 +2,7 @@
 
 import { fetchAssetZip } from "@/lib/sistema/download-zip"
 import { createPortal } from "react-dom"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import {
     X,
     MessageSquare,
@@ -45,7 +45,10 @@ import {
     APPROVAL_STATUS_COLORS,
     type ApprovalStatus
 } from "@/types/sistema"
-import { addPublicAnnotation, updatePublicAssetStatus } from "@/lib/sistema/hooks"
+import { addClientAnnotation, decideClientAsset, rateClientAsset, type ClientPortalResult } from "@/lib/sistema/actions/client-portal"
+import { isTypingTarget, useAnnotationDraft } from "@/lib/sistema/hooks/useAnnotationDraft"
+import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
+import { splitSocialCopy } from "@/lib/sistema/social-copy"
 import { trackExperienceMetric } from "@/lib/sistema/experience-metrics"
 
 export interface ClientAsset {
@@ -83,6 +86,7 @@ interface ClientAssetViewerProps {
     onClose: () => void
     token: string
     clientName: string
+    canComment: boolean
     onUpdate: () => void // to refresh data
 }
 
@@ -98,6 +102,7 @@ export function ClientAssetViewer({
     onClose,
     token,
     clientName,
+    canComment,
     onUpdate
 }: ClientAssetViewerProps) {
     const { toast } = useToast()
@@ -106,12 +111,13 @@ export function ClientAssetViewer({
     const [localStatus, setLocalStatus] = useState<ApprovalStatus>(activeAsset.approval_status)
     const [localRating, setLocalRating] = useState<number | undefined>(activeAsset.client_rating)
 
-    // New annotation state
-    const [pendingAnnotation, setPendingAnnotation] = useState<{ x: number, y: number } | null>(null)
-    const [feedbackType, setFeedbackType] = useState<FeedbackType>("correction_minor")
-    const [feedbackContent, setFeedbackContent] = useState("")
+    const versionId = activeAsset.current_version_id
+    const { draft, setDraft, placeDraft } = useAnnotationDraft(versionId)
     const [submitting, setSubmitting] = useState(false)
     const [updatingStatus, setUpdatingStatus] = useState(false)
+    // Lo que responde el servidor puede llegar cuando ya se está mirando otra pieza.
+    const shownVersionRef = useRef(versionId)
+    useEffect(() => { shownVersionRef.current = versionId }, [versionId])
 
     // Selected annotation state
     const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null)
@@ -138,148 +144,96 @@ export function ClientAssetViewer({
         })
     }, [isOpen, activeAsset.current_version_id, token])
 
-    const handleAddAnnotationClick = (x: number, y: number) => {
-        setPendingAnnotation({ x, y })
+    const openDraft = (x: number, y: number) => {
+        if (!canComment) return
+        placeDraft(x, y)
         setSelectedAnnotationId(null)
-        if (!showSidebar) setShowSidebar(true)
+        setShowSidebar(true)
+    }
+    const handleAddAnnotationClick = openDraft
+    const handleGeneralComment = () => openDraft(-1, -1)
+
+    const reportFailure = (title: string, result: ClientPortalResult) => {
+        trackExperienceMetric("errors_shown")
+        toast({ title, description: result.error || "Probá de nuevo en un momento.", variant: result.stale ? "warning" : "error" })
+        if (result.stale) onUpdate()
     }
 
-    const handleGeneralComment = () => {
-        setPendingAnnotation({ x: -1, y: -1 })
-        setSelectedAnnotationId(null)
-        if (!showSidebar) setShowSidebar(true)
-    }
+    const OFFLINE: ClientPortalResult = { success: false, error: "No pudimos conectarnos. Revisá tu conexión y probá de nuevo." }
 
     const handleSaveAnnotation = async () => {
-        if (!pendingAnnotation || !feedbackContent.trim()) return
+        if (!draft?.content.trim() || submitting) return
+        const target = { versionId, draft }
 
         setSubmitting(true)
-        try {
-            const res = await addPublicAnnotation(
-                token,
-                activeAsset.current_version_id,
-                feedbackContent.trim(),
-                pendingAnnotation.x,
-                pendingAnnotation.y,
-                feedbackType,
-                clientName
-            )
+        const result = await addClientAnnotation({
+            token,
+            versionId,
+            content: draft.content.trim(),
+            x: draft.x,
+            y: draft.y,
+            feedbackType: draft.type,
+            authorName: clientName,
+        }).catch(() => OFFLINE)
+        setSubmitting(false)
 
-            if (res.success && res.data) {
-                // Optimistic update: add annotation to local state immediately
-                const newAnnotation: Annotation = {
-                    id: res.data.id,
-                    asset_version_id: activeAsset.current_version_id,
-                    author_id: null,
-                    author_name: clientName,
-                    x_percent: pendingAnnotation.x,
-                    y_percent: pendingAnnotation.y,
-                    feedback_type: feedbackType,
-                    contenido: feedbackContent.trim(),
-                    resolved: false,
-                    resolved_by: null,
-                    resolved_at: null,
-                    created_at: new Date().toISOString()
-                }
-                setAnnotations(prev => [...prev, newAnnotation])
-
-                // Also refresh parent data for consistency
-                onUpdate()
-                setPendingAnnotation(null)
-                setFeedbackContent("")
-                setFeedbackType("correction_minor")
-            } else {
-                console.error("Error saving annotation:", res.error)
-                trackExperienceMetric("errors_shown")
-                toast({
-                    title: "No se pudo guardar la nota",
-                    description: res.error || "Error desconocido",
-                    variant: "error"
-                })
+        if (!result.success) return reportFailure("No se pudo guardar la nota", result)
+        setDraft(null, target.versionId)
+        if (result.id && shownVersionRef.current === target.versionId) {
+            const saved: Annotation = {
+                id: result.id,
+                asset_version_id: target.versionId,
+                author_id: null,
+                author_name: clientName,
+                x_percent: target.draft.x,
+                y_percent: target.draft.y,
+                feedback_type: target.draft.type,
+                contenido: target.draft.content.trim(),
+                resolved: false,
+                resolved_by: null,
+                resolved_at: null,
+                created_at: new Date().toISOString(),
             }
-        } catch (e) {
-            console.error("Exception saving annotation:", e)
-            trackExperienceMetric("errors_shown")
-            toast({
-                title: "Error inesperado",
-                description: "No se pudo guardar la nota.",
-                variant: "error"
-            })
-        } finally {
-            setSubmitting(false)
+            setAnnotations((prev) => [...prev, saved])
         }
+        onUpdate()
     }
 
-    const handleStatusUpdate = async (status: ApprovalStatus) => {
-        if (updatingStatus) return
-        setUpdatingStatus(true)
+    const handleStatusUpdate = async (status: "approved_final" | "changes_requested") => {
+        if (updatingStatus || localStatus === status) return
         const previousStatus = localStatus
-        setLocalStatus(status) // Optimistic update
-        try {
-            const res = await updatePublicAssetStatus(token, activeAsset.id, status)
-            if (res.success) {
-                onUpdate()
-                if (status === "approved_final") {
-                    trackExperienceMetric("asset_approved")
-                }
-                if (status === "changes_requested") {
-                    trackExperienceMetric("asset_changes_requested")
-                }
-            } else {
-                setLocalStatus(previousStatus) // Revert on error
-                console.error("Error updating status:", res.error)
-                trackExperienceMetric("errors_shown")
-                toast({
-                    title: "No se pudo actualizar el estado",
-                    description: res.error || "Intenta nuevamente",
-                    variant: "error"
-                })
-            }
-        } catch (e) {
-            setLocalStatus(previousStatus) // Revert on error
-            console.error("Exception updating status:", e)
-            trackExperienceMetric("errors_shown")
-            toast({
-                title: "Error inesperado",
-                description: "No se pudo actualizar el estado.",
-                variant: "error"
-            })
-        } finally {
-            setUpdatingStatus(false)
+        setUpdatingStatus(true)
+        setLocalStatus(status)
+        const result = await decideClientAsset({
+            token,
+            assetId: activeAsset.id,
+            versionId,
+            status,
+            expectedStatus: previousStatus,
+        }).catch(() => OFFLINE)
+        setUpdatingStatus(false)
+
+        if (!result.success) {
+            if (shownVersionRef.current === versionId) setLocalStatus(previousStatus)
+            return reportFailure("No se pudo guardar tu decisión", result)
         }
+        trackExperienceMetric(status === "approved_final" ? "asset_approved" : "asset_changes_requested")
+        onUpdate()
     }
 
     const handleRating = async (rating: number) => {
-        if (updatingStatus) return
-        setUpdatingStatus(true)
+        if (updatingStatus || localRating === rating) return
         const previousRating = localRating
-        setLocalRating(rating) // Optimistic update
-        try {
-            const res = await updatePublicAssetStatus(token, activeAsset.id, localStatus, rating)
-            if (res.success) {
-                onUpdate()
-            } else {
-                setLocalRating(previousRating) // Revert on error
-                console.error("Error updating rating:", res.error)
-                trackExperienceMetric("errors_shown")
-                toast({
-                    title: "No se pudo enviar la calificación",
-                    description: res.error || "Intenta nuevamente",
-                    variant: "error"
-                })
-            }
-        } catch (e) {
-            setLocalRating(previousRating) // Revert on error
-            console.error("Exception updating rating:", e)
-            trackExperienceMetric("errors_shown")
-            toast({
-                title: "Error inesperado",
-                description: "No se pudo guardar tu calificación.",
-                variant: "error"
-            })
-        } finally {
-            setUpdatingStatus(false)
+        setUpdatingStatus(true)
+        setLocalRating(rating)
+        const result = await rateClientAsset({ token, assetId: activeAsset.id, versionId, rating }).catch(() => OFFLINE)
+        setUpdatingStatus(false)
+
+        if (!result.success) {
+            if (shownVersionRef.current === versionId) setLocalRating(previousRating)
+            return reportFailure("No se pudo guardar tu calificación", result)
         }
+        onUpdate()
     }
 
     const hasMultiple = !!assets && assets.length > 1
@@ -308,26 +262,32 @@ export function ClientAssetViewer({
         onNavigate(currentIndex + 1)
     }
 
+    const isTopLayer = useEscapeLayer(isOpen, onClose)
+
     useEffect(() => {
         const handleKeys = (e: KeyboardEvent) => {
-            if (e.key === "Escape") onClose()
+            if (!isTopLayer() || isTypingTarget(e.target)) return
             if (e.key === "ArrowLeft") handlePrev()
             if (e.key === "ArrowRight") handleNext()
         }
         if (isOpen) window.addEventListener("keydown", handleKeys)
         return () => window.removeEventListener("keydown", handleKeys)
-    }, [isOpen, onClose, currentIndex, canPrev, canNext])
+    }, [isOpen, isTopLayer, currentIndex, canPrev, canNext])
 
     const [downloadingAll, setDownloadingAll] = useState(false)
 
     // Download single asset
     const handleDownloadSingle = async () => {
-        const res = await fetch("/api/assets/download", {
+        const data = await fetch("/api/assets/download", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ token, versionId: activeAsset.current_version_id })
-        })
-        const data = await res.json()
+        }).then((res) => res.json()).catch(() => null)
+        if (!data?.url) {
+            trackExperienceMetric("errors_shown")
+            toast({ title: "No se pudo descargar el archivo", description: "Probá de nuevo en un momento.", variant: "error" })
+            return
+        }
         if (data?.url) {
             if (isExternalSource) {
                 window.open(data.url, "_blank", "noopener,noreferrer")
@@ -384,25 +344,16 @@ export function ClientAssetViewer({
         }
     }
 
-    // Download handler - decides single or carousel
-    const handleDownload = () => {
-        if (isCarouselItem && carouselGroup && carouselGroup.length > 1) {
-            handleDownloadCarousel()
-        } else {
-            handleDownloadSingle()
-        }
-    }
+    const { hashtags, text: onlyCopy } = splitSocialCopy(socialCopy)
 
     const handleCopy = (type: "all" | "copy" | "hashtags") => {
-        const full = socialCopy || ""
-        const tags = (full.match(/#\\w+/g) || []).join(" ")
-        const onlyCopy = full.replace(/#\\w+/g, "").replace(/\\s+/g, " ").trim()
-
-        const text = type === "hashtags" ? tags : type === "copy" ? onlyCopy : full
+        const text = type === "hashtags" ? hashtags.join(" ") : type === "copy" ? onlyCopy : socialCopy || ""
         if (!text) return
 
-        navigator.clipboard.writeText(text)
-        setCopied(type)
+        navigator.clipboard.writeText(text).then(
+            () => setCopied(type),
+            () => toast({ title: "No se pudo copiar", description: "Seleccioná el texto y copialo a mano.", variant: "error" })
+        )
         setTimeout(() => setCopied(null), 1500)
     }
 
@@ -418,7 +369,6 @@ export function ClientAssetViewer({
         return `${size.toFixed(size >= 10 || idx === 0 ? 0 : 1)} ${units[idx]}`
     }
 
-    const hashtags = (socialCopy || "").match(/#\w+/g) || []
 
     // Mounted check for portal
     const [mounted, setMounted] = useState(false)
@@ -445,20 +395,22 @@ export function ClientAssetViewer({
     const viewerContent = (
         <div
             className="fixed inset-0 z-[100] flex items-center justify-center bg-black/95 backdrop-blur-sm"
-            onTouchStart={(e) => setTouchStartX(e.touches[0]?.clientX ?? null)}
-            onTouchEnd={(e) => {
-                if (touchStartX === null) return
-                const endX = e.changedTouches[0]?.clientX ?? touchStartX
-                const delta = endX - touchStartX
-                if (delta > 60) handlePrev()
-                if (delta < -60) handleNext()
-                setTouchStartX(null)
-            }}
         >
             <div className="relative w-full h-full flex flex-col md:flex-row overflow-hidden">
 
                 {/* Main Canvas Area */}
-                <div className="flex-1 relative bg-[#050505] flex flex-col">
+                <div
+                    className="flex-1 relative bg-[#050505] flex flex-col"
+                    onTouchStart={(e) => setTouchStartX(e.touches[0]?.clientX ?? null)}
+                    onTouchEnd={(e) => {
+                        if (touchStartX === null) return
+                        const endX = e.changedTouches[0]?.clientX ?? touchStartX
+                        const delta = endX - touchStartX
+                        if (delta > 60) handlePrev()
+                        if (delta < -60) handleNext()
+                        setTouchStartX(null)
+                    }}
+                >
                     {/* Header Overlay - Mobile Optimized */}
                     <div className="absolute top-0 left-0 right-0 z-10 bg-gradient-to-b from-black/90 via-black/60 to-transparent pointer-events-none">
                         {/* Top Row: Close + Title + Download */}
@@ -576,7 +528,7 @@ export function ClientAssetViewer({
                                 <div className="flex items-center gap-2">
                                     <button
                                         onClick={() => handleStatusUpdate('approved_final')}
-                                        disabled={updatingStatus}
+                                        disabled={updatingStatus || localStatus === 'published'}
                                         className={cn(
                                             "px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors",
                                             localStatus === 'approved_final'
@@ -589,7 +541,7 @@ export function ClientAssetViewer({
                                     </button>
                                     <button
                                         onClick={() => handleStatusUpdate('changes_requested')}
-                                        disabled={updatingStatus}
+                                        disabled={updatingStatus || localStatus === 'published'}
                                         className={cn(
                                             "px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors",
                                             localStatus === 'changes_requested'
@@ -682,7 +634,7 @@ export function ClientAssetViewer({
                                                 src={embedUrl}
                                                 className="w-full h-full border-0"
                                                 allow="autoplay; fullscreen"
-                                                title="Asset Preview"
+                                                title={`Vista previa de ${activeAsset.nombre}`}
                                             />
                                         </div>
                                     )
@@ -759,7 +711,7 @@ export function ClientAssetViewer({
                                 <div className={cn("flex items-center gap-2", (!hasMultiple || isCarouselItem) && "flex-1 justify-center")}>
                                     <button
                                         onClick={() => handleStatusUpdate('approved_final')}
-                                        disabled={updatingStatus}
+                                        disabled={updatingStatus || localStatus === 'published'}
                                         className={cn(
                                             "px-4 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all",
                                             localStatus === 'approved_final'
@@ -772,7 +724,7 @@ export function ClientAssetViewer({
                                     </button>
                                     <button
                                         onClick={() => handleStatusUpdate('changes_requested')}
-                                        disabled={updatingStatus}
+                                        disabled={updatingStatus || localStatus === 'published'}
                                         className={cn(
                                             "px-4 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all",
                                             localStatus === 'changes_requested'
@@ -834,13 +786,13 @@ export function ClientAssetViewer({
                                     Comentarios
                                 </h3>
                                 <div className="flex items-center gap-2">
-                                    <button
+                                    {canComment && <button
                                         onClick={handleGeneralComment}
                                         className="text-[10px] bg-white/10 hover:bg-quepia-cyan/20 text-white/70 hover:text-quepia-cyan px-2 py-1 rounded transition-colors flex items-center gap-1"
                                     >
                                         <MessageSquare className="w-3 h-3" />
                                         Agregar
-                                    </button>
+                                    </button>}
                                     <span className="text-xs text-white/30">{annotations.length} notas</span>
                                     {/* Mobile close button */}
                                     <button
@@ -903,23 +855,23 @@ export function ClientAssetViewer({
                                 </div>
 
                                 {/* Creation Form */}
-                                {pendingAnnotation && (
+                                {draft && canComment && (
                                     <div className="bg-white/[0.05] border border-quepia-cyan/50 rounded-lg p-3 animate-in slide-in-from-right-2 fade-in duration-200">
                                         <div className="flex items-center justify-between mb-2">
                                             <span className="text-xs font-medium text-quepia-cyan uppercase tracking-wider">
-                                                {pendingAnnotation.x === -1 ? "Comentario General" : "Nueva Nota"}
+                                                {draft.x === -1 ? "Comentario general" : "Nueva nota"}
                                             </span>
-                                            <button onClick={() => setPendingAnnotation(null)} className="text-white/30 hover:text-white">
+                                            <button onClick={() => setDraft(null)} aria-label="Descartar nota" className="text-white/30 hover:text-white">
                                                 <X className="w-3 h-3" />
                                             </button>
                                         </div>
 
                                         <div className="space-y-3">
                                             <div>
-                                                <label className="text-[10px] text-white/40 mb-1 block">Tipo de feedback</label>
+                                                <label className="text-[10px] text-white/40 mb-1 block">Tipo de comentario</label>
                                                 <select
-                                                    value={feedbackType}
-                                                    onChange={(e) => setFeedbackType(e.target.value as FeedbackType)}
+                                                    value={draft.type}
+                                                    onChange={(e) => setDraft({ ...draft, type: e.target.value as FeedbackType })}
                                                     className="w-full bg-black/40 border border-white/10 rounded px-2 py-1.5 text-xs text-white/80 outline-none focus:border-quepia-cyan"
                                                 >
                                                     {(Object.entries(FEEDBACK_TYPE_LABELS) as [FeedbackType, string][]).map(([key, label]) => (
@@ -929,9 +881,11 @@ export function ClientAssetViewer({
                                             </div>
 
                                             <textarea
-                                                value={feedbackContent}
-                                                onChange={(e) => setFeedbackContent(e.target.value)}
-                                                placeholder="Describe el feedback..."
+                                                value={draft.content}
+                                                disabled={submitting}
+                                                onChange={(e) => setDraft({ ...draft, content: e.target.value })}
+                                                onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.currentTarget.blur() } }}
+                                                placeholder="Contanos qué cambiarías…"
                                                 autoFocus
                                                 className="w-full bg-black/40 border border-white/10 rounded px-3 py-2 text-sm text-white placeholder:text-white/20 min-h-[80px] outline-none focus:border-quepia-cyan resize-none"
                                             />
@@ -939,7 +893,7 @@ export function ClientAssetViewer({
                                             <div className="flex justify-end pt-1">
                                                 <button
                                                     onClick={handleSaveAnnotation}
-                                                    disabled={!feedbackContent.trim() || submitting}
+                                                    disabled={!draft.content.trim() || submitting}
                                                     className="bg-quepia-cyan text-black text-xs font-semibold px-4 py-2 rounded-md hover:bg-quepia-cyan/90 disabled:opacity-50 flex items-center gap-2"
                                                 >
                                                     {submitting ? "Guardando..." : "Guardar nota"}
@@ -972,7 +926,7 @@ export function ClientAssetViewer({
                                                             {FEEDBACK_TYPE_LABELS[ann.feedback_type]}
                                                         </span>
                                                         <span className="text-[10px] text-white/30">
-                                                            {new Date(ann.created_at).toLocaleTimeString("es-AR", { hour: '2-digit', minute: '2-digit' })}
+                                                            {new Date(ann.created_at).toLocaleString("es-AR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "America/Argentina/Cordoba" })}
                                                         </span>
                                                     </div>
                                                     <span className="text-[10px] text-white/40 block">
@@ -989,14 +943,14 @@ export function ClientAssetViewer({
                                 </div>
 
                                 {/* Empty State */}
-                                {!pendingAnnotation && annotations.length === 0 && (
+                                {!draft && annotations.length === 0 && (
                                     <div className="text-center py-10 text-white/20">
                                         <div className="w-12 h-12 rounded-full bg-white/5 mx-auto flex items-center justify-center mb-3">
                                             <AlertCircle className="w-6 h-6 opacity-30" />
                                         </div>
                                         <p className="text-sm">Sin comentarios</p>
                                         <p className="text-xs mt-1 max-w-[200px] mx-auto opacity-60">
-                                            {isImage ? "Haz clic en la imagen para agregar una nota." : "Usa notas para dejar feedback."}
+                                            {!canComment ? "Tu acceso es solo para ver y decidir." : isImage ? "Tocá la imagen para dejar una nota en ese punto." : "Usá «Agregar» para dejar un comentario."}
                                         </p>
                                     </div>
                                 )}

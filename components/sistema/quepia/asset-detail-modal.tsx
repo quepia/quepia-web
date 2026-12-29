@@ -7,11 +7,8 @@ import {
     CheckCircle2,
     AlertCircle,
     Send,
-    Trash2,
-    ChevronRight,
     Maximize2,
     Minimize2,
-    Columns2,
     GitCompare,
     Download,
 } from "lucide-react"
@@ -25,11 +22,14 @@ import {
 } from "@/lib/sistema/asset-link-utils"
 // Use the wrapper to avoid SSR issues
 import AnnotationCanvasWrapper from "./annotation-canvas-wrapper"
-import VersionComparison from "./version-comparison"
+import VersionComparison, { comparableVersions } from "./version-comparison"
+import { useToast } from "@/components/ui/toast-provider"
+import { currentVersionOf } from "@/lib/sistema/hooks/useAssets"
+import { useAnnotationDraft } from "@/lib/sistema/hooks/useAnnotationDraft"
+import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
 import { getAnnotations, createAnnotation, resolveAnnotation } from "@/lib/sistema/actions/assets"
 import {
     type AssetWithVersions,
-    type AssetVersion,
     type Annotation,
     type FeedbackType,
     FEEDBACK_TYPE_LABELS,
@@ -43,100 +43,86 @@ interface AssetDetailModalProps {
     initialVersionId?: string
     isOpen: boolean
     onClose: () => void
-    onUpdate?: () => void
 }
 
 export function AssetDetailModal({
     asset,
     initialVersionId,
     isOpen,
-    onClose,
-    onUpdate
+    onClose
 }: AssetDetailModalProps) {
-    const [activeVersionId, setActiveVersionId] = useState<string>(initialVersionId || asset.versions?.[0]?.id || "")
-    const [annotations, setAnnotations] = useState<Annotation[]>([])
-    const [loadingAnnotations, setLoadingAnnotations] = useState(false)
+    const { toast } = useToast()
+    const [pickedVersionId, setActiveVersionId] = useState(initialVersionId)
+    const activeVersion = asset.versions?.find(v => v.id === pickedVersionId) || currentVersionOf(asset)
+    const activeVersionId = activeVersion?.id || ""
 
-    // New annotation state
-    const [pendingAnnotation, setPendingAnnotation] = useState<{ x: number, y: number } | null>(null)
-    const [feedbackType, setFeedbackType] = useState<FeedbackType>("correction_minor")
-    const [feedbackContent, setFeedbackContent] = useState("")
+    // Cada respuesta queda atada a su versión: una lenta no pisa la que se está mirando.
+    const [notes, setNotes] = useState<Record<string, Annotation[] | "error">>({})
+    const [attempt, setAttempt] = useState(0)
+    const activeNotes = notes[activeVersionId]
+    const annotations = Array.isArray(activeNotes) ? activeNotes : []
+
+    const { draft, setDraft, placeDraft } = useAnnotationDraft(activeVersionId)
     const [submitting, setSubmitting] = useState(false)
-
-    // Selected annotation state
     const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null)
-
-    // UI state
     const [showSidebar, setShowSidebar] = useState(true)
     const [showComparison, setShowComparison] = useState(false)
+    const canCompare = comparableVersions(asset.versions).length > 1
 
-    const activeVersion = asset.versions?.find(v => v.id === activeVersionId)
-
-    useEffect(() => {
-        setActiveVersionId(initialVersionId || asset.versions?.[0]?.id || "")
-    }, [initialVersionId, asset])
+    useEscapeLayer(isOpen, onClose)
 
     useEffect(() => {
-        if (isOpen && activeVersionId) {
-            fetchAnnotations()
-        }
-    }, [isOpen, activeVersionId])
+        if (!isOpen || !activeVersionId) return
+        let cancelled = false
+        getAnnotations(activeVersionId)
+            .then(res => res.success && res.data ? res.data : "error" as const, () => "error" as const)
+            .then(data => { if (!cancelled) setNotes(prev => ({ ...prev, [activeVersionId]: data })) })
+        return () => { cancelled = true }
+    }, [isOpen, activeVersionId, attempt])
 
-    useEffect(() => {
-        const handleEsc = (e: KeyboardEvent) => {
-            if (e.key === "Escape") onClose()
-        }
-        if (isOpen) window.addEventListener("keydown", handleEsc)
-        return () => window.removeEventListener("keydown", handleEsc)
-    }, [isOpen, onClose])
+    const updateNotes = (versionId: string, change: (list: Annotation[]) => Annotation[]) =>
+        setNotes(prev => {
+            const list = prev[versionId]
+            return { ...prev, [versionId]: change(Array.isArray(list) ? list : []) }
+        })
 
-    const fetchAnnotations = async () => {
-        if (!activeVersionId) return
-        setLoadingAnnotations(true)
-        const res = await getAnnotations(activeVersionId)
-        if (res.success && res.data) {
-            setAnnotations(res.data)
-        }
-        setLoadingAnnotations(false)
-    }
-
-    const handleAddAnnotationClick = (x: number, y: number) => {
-        setPendingAnnotation({ x, y })
-        setSelectedAnnotationId(null) // clear selection to focus on creating
-        if (!showSidebar) setShowSidebar(true)
+    const startNote = (x: number, y: number) => {
+        placeDraft(x, y)
+        setSelectedAnnotationId(null)
+        setShowSidebar(true)
     }
 
     const handleSaveAnnotation = async () => {
-        if (!pendingAnnotation || !feedbackContent.trim() || !activeVersionId) return
+        if (!draft?.content.trim() || !activeVersionId || submitting) return
+        const versionId = activeVersionId
 
         setSubmitting(true)
         const res = await createAnnotation({
-            asset_version_id: activeVersionId,
-            x_percent: pendingAnnotation.x,
-            y_percent: pendingAnnotation.y,
-            feedback_type: feedbackType,
-            contenido: feedbackContent.trim()
-        })
-
-        if (res.success && res.data) {
-            setAnnotations([...annotations, res.data])
-            setPendingAnnotation(null)
-            setFeedbackContent("")
-            setFeedbackType("correction_minor") // reset to default
-        }
+            asset_version_id: versionId,
+            x_percent: draft.x,
+            y_percent: draft.y,
+            feedback_type: draft.type,
+            contenido: draft.content.trim()
+        }).catch(() => null)
         setSubmitting(false)
+
+        const saved = res?.success ? res.data : undefined
+        if (!saved) {
+            toast({ title: "No se guardó la nota", description: "Tu texto sigue ahí. Probá de nuevo.", variant: "error" })
+            return
+        }
+        updateNotes(versionId, list => [...list, saved])
+        setDraft(null, versionId)
     }
 
     const handleResolveToggle = async (ann: Annotation) => {
-        // Optimistic update
-        const newStatus = !ann.resolved
-        setAnnotations(annotations.map(a => a.id === ann.id ? { ...a, resolved: newStatus } : a))
-
-        const res = await resolveAnnotation(ann.id, newStatus)
+        const mark = (resolved: boolean) => updateNotes(ann.asset_version_id, list =>
+            list.map(a => a.id === ann.id ? { ...a, resolved } : a))
+        mark(!ann.resolved)
+        const res = await resolveAnnotation(ann.id, !ann.resolved).catch(() => ({ success: false as const, error: "No pudimos conectarnos. Probá de nuevo." }))
         if (!res.success) {
-            // Revert on error
-            setAnnotations(annotations.map(a => a.id === ann.id ? { ...a, resolved: !newStatus } : a))
-            alert("Error al actualizar estado")
+            mark(ann.resolved)
+            toast({ title: "No se actualizó la nota", description: res.error, variant: "error" })
         }
     }
 
@@ -192,14 +178,14 @@ export function AssetDetailModal({
                         <div className="pointer-events-auto flex items-center gap-2">
                             {asset.versions && asset.versions.length > 1 && (
                                 <>
-                                    <button
+                                    {canCompare && <button
                                         onClick={() => setShowComparison(true)}
                                         className="flex items-center gap-1.5 px-3 py-1.5 bg-black/50 hover:bg-white/10 rounded-lg text-white/70 hover:text-white transition-colors border border-white/10 text-xs"
                                         title="Comparar versiones"
                                     >
                                         <GitCompare className="w-3.5 h-3.5" />
                                         Comparar
-                                    </button>
+                                    </button>}
                                     <div className="bg-black/50 rounded-lg p-1 flex items-center gap-1 border border-white/10">
                                         {asset.versions.map(v => (
                                             <button
@@ -253,8 +239,8 @@ export function AssetDetailModal({
                         {isImage ? (
                             <AnnotationCanvasWrapper
                                 imageUrl={previewUrl}
-                                annotations={annotations}
-                                onAddAnnotation={handleAddAnnotationClick}
+                                annotations={annotations.filter(ann => ann.x_percent >= 0 && ann.y_percent >= 0)}
+                                onAddAnnotation={startNote}
                                 onSelectAnnotation={(ann) => {
                                     setSelectedAnnotationId(ann.id)
                                     if (!showSidebar) setShowSidebar(true)
@@ -302,26 +288,30 @@ export function AssetDetailModal({
                                 <MessageSquare className="w-4 h-4 text-quepia-cyan" />
                                 Comentarios
                             </h3>
-                            <span className="text-xs text-white/30">{annotations.length} notas</span>
+                            {!draft && (
+                                <button type="button" onClick={() => startNote(-1, -1)} className="text-xs text-quepia-cyan hover:underline">
+                                    Comentario general
+                                </button>
+                            )}
                         </div>
 
                         <div className="flex-1 overflow-y-auto p-4 space-y-6">
                             {/* Creation Form */}
-                            {pendingAnnotation && (
+                            {draft && (
                                 <div className="bg-white/[0.05] border border-quepia-cyan/50 rounded-lg p-3 animate-in slide-in-from-right-2 fade-in duration-200">
                                     <div className="flex items-center justify-between mb-2">
-                                        <span className="text-xs font-medium text-quepia-cyan uppercase tracking-wider">Nueva Nota</span>
-                                        <button onClick={() => setPendingAnnotation(null)} className="text-white/30 hover:text-white">
+                                        <span className="text-xs font-medium text-white/70">{draft.x < 0 ? "Comentario general" : "Nota en la imagen"}</span>
+                                        <button type="button" aria-label="Descartar nota" onClick={() => setDraft(null)} className="text-white/30 hover:text-white">
                                             <X className="w-3 h-3" />
                                         </button>
                                     </div>
 
                                     <div className="space-y-3">
                                         <div>
-                                            <label className="text-[10px] text-white/40 mb-1 block">Tipo de feedback</label>
+                                            <label className="text-[10px] text-white/40 mb-1 block">Tipo de comentario</label>
                                             <select
-                                                value={feedbackType}
-                                                onChange={(e) => setFeedbackType(e.target.value as FeedbackType)}
+                                                value={draft.type}
+                                                onChange={(e) => setDraft({ ...draft, type: e.target.value as FeedbackType })}
                                                 className="w-full bg-black/40 border border-white/10 rounded px-2 py-1.5 text-xs text-white/80 outline-none focus:border-quepia-cyan"
                                             >
                                                 {(Object.entries(FEEDBACK_TYPE_LABELS) as [FeedbackType, string][]).map(([key, label]) => (
@@ -331,9 +321,9 @@ export function AssetDetailModal({
                                         </div>
 
                                         <textarea
-                                            value={feedbackContent}
-                                            onChange={(e) => setFeedbackContent(e.target.value)}
-                                            placeholder="Describe el feedback..."
+                                            value={draft.content}
+                                            onChange={(e) => setDraft({ ...draft, content: e.target.value })}
+                                            placeholder="Escribí tu comentario"
                                             autoFocus
                                             className="w-full bg-black/40 border border-white/10 rounded px-3 py-2 text-sm text-white placeholder:text-white/20 min-h-[80px] outline-none focus:border-quepia-cyan resize-none"
                                         />
@@ -341,7 +331,7 @@ export function AssetDetailModal({
                                         <div className="flex justify-end pt-1">
                                             <button
                                                 onClick={handleSaveAnnotation}
-                                                disabled={!feedbackContent.trim() || submitting}
+                                                disabled={!draft.content.trim() || submitting}
                                                 className="bg-quepia-cyan text-black text-xs font-semibold px-4 py-2 rounded-md hover:bg-quepia-cyan/90 disabled:opacity-50 flex items-center gap-2"
                                             >
                                                 {submitting ? "Guardando..." : "Guardar nota"}
@@ -383,13 +373,21 @@ export function AssetDetailModal({
                                 </div>
                             )}
 
-                            {!pendingAnnotation && annotations.length === 0 && !loadingAnnotations && (
+                            {!activeNotes && <p className="text-xs text-white/40">Cargando notas…</p>}
+                            {activeNotes === "error" && (
+                                <p role="alert" className="text-xs text-red-300">
+                                    No se pudieron cargar las notas.{" "}
+                                    <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Reintentar</button>
+                                </p>
+                            )}
+
+                            {!draft && Array.isArray(activeNotes) && annotations.length === 0 && (
                                 <div className="text-center py-10 text-white/20">
                                     <div className="w-12 h-12 rounded-full bg-white/5 mx-auto flex items-center justify-center mb-3">
                                         <AlertCircle className="w-6 h-6 opacity-30" />
                                     </div>
                                     <p className="text-sm">Sin anotaciones</p>
-                                    <p className="text-xs mt-1 max-w-[200px] mx-auto opacity-60">Haz clic en cualquier parte de la imagen para agregar una nota.</p>
+                                    <p className="text-xs mt-1 max-w-[200px] mx-auto opacity-60">{isImage ? "Hacé clic en la imagen para marcar un punto o dejá un comentario general." : "Dejá un comentario general sobre este archivo."}</p>
                                 </div>
                             )}
                         </div>
@@ -397,19 +395,14 @@ export function AssetDetailModal({
                 )}
             </div>
 
-            {/* Version Comparison Modal */}
-            <VersionComparison
-                isOpen={showComparison}
-                onClose={() => setShowComparison(false)}
-                versions={asset.versions || []}
-                assetName={asset.nombre}
-                annotations={annotations.reduce((acc, ann) => {
-                    const versionId = ann.asset_version_id
-                    if (!acc[versionId]) acc[versionId] = []
-                    acc[versionId].push(ann)
-                    return acc
-                }, {} as Record<string, Annotation[]>)}
-            />
+            {showComparison && (
+                <VersionComparison
+                    onClose={() => setShowComparison(false)}
+                    versions={asset.versions || []}
+                    currentVersionId={currentVersionOf(asset)?.id}
+                    assetName={asset.nombre}
+                />
+            )}
         </div>
     )
 }
@@ -450,7 +443,7 @@ function AnnotationItem({
                             {FEEDBACK_TYPE_LABELS[annotation.feedback_type]}
                         </span>
                         <span className="text-[10px] text-white/30">
-                            {new Date(annotation.created_at).toLocaleTimeString("es-AR", { hour: '2-digit', minute: '2-digit' })}
+                            {new Date(annotation.created_at).toLocaleString("es-AR", { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Cordoba' })}
                         </span>
                     </div>
                 </div>
@@ -460,7 +453,7 @@ function AnnotationItem({
                 {annotation.contenido}
             </p>
 
-            <div className="flex items-center justify-end mt-2 pt-2 border-t border-white/[0.03] gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+            <div className="flex items-center justify-end mt-2 pt-2 border-t border-white/[0.03] gap-2">
                 <button
                     onClick={(e) => { e.stopPropagation(); onResolve() }}
                     className={cn(

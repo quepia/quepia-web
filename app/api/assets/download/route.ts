@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { createClient } from "@/lib/sistema/supabase/server"
 import { createSignedUrl, isStoragePath } from "@/lib/sistema/assets-storage"
 import { logAssetAccess } from "@/lib/sistema/asset-access-log"
-import { resolveClientToken } from "@/lib/sistema/auth/client-token"
+import { resolveClientAssetToken } from "@/lib/sistema/auth/client-token"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
         id,
         storage_path,
         file_url,
-        asset:sistema_assets(id, task_id, project_id, access_revoked)
+        asset:sistema_assets(id, task_id, project_id, access_revoked, is_reference)
       `)
       .eq("id", versionId)
       .single()
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
     let source: "admin" | "client" = "client"
 
     if (token) {
-      const access = await resolveClientToken(token)
+      const access = await resolveClientAssetToken(token)
       if (!access || access.project_id !== assetData.project_id) {
         return NextResponse.json({ error: "Acceso no autorizado" }, { status: 403 })
       }
