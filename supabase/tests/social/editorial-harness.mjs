@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { PGlite } from "@electric-sql/pglite"
 import { IDS, SOCIAL_MIGRATIONS } from "./harness.mjs"
+import { applyBoardBaseline, applyDirectOperationFunctions } from "./production-parity.mjs"
 
 const root = resolve(import.meta.dirname, "../../..")
 const migrationsDir = join(root, "supabase/migrations")
@@ -24,6 +25,7 @@ const EDITORIAL_MIGRATIONS = [
   "20260727212000_mcp_tasks_write_rpcs.sql",
   "20260727213000_mcp_tasks_detail_rpcs.sql",
   "20260727214000_mcp_tasks_notifications_and_access.sql",
+  "20260727220000_mcp_tasks_notify_without_email.sql",
   "20261006152837_mcp_story_task_contract.sql",
   "20261210180000_mcp_editorial_schema_and_reconciliation.sql",
   "20261210181000_mcp_editorial_rpcs_and_allowlist.sql",
@@ -32,9 +34,11 @@ const EDITORIAL_MIGRATIONS = [
   "20261210184000_mcp_capability_denials_by_redirect.sql",
   "20261211231616_mcp_task_publications_summary.sql",
   "20261211231722_mcp_tasks_get_task_publications.sql",
+  "20261229170000_task_deadline_explicit_clear.sql",
   "20261229171500_mcp_editorial_timezone_cost.sql",
   "20261229171700_social_publish_reconcile_and_audit.sql",
   "20261229180500_mcp_editorial_calendar_filters.sql",
+  "20261229190000_mcp_tasks_safe_undo_and_history.sql",
 ]
 
 export async function createEditorialDb() {
@@ -562,6 +566,9 @@ export async function createEditorialDb() {
     VALUES ('social.publish.write', 'Publicar en redes vía Zernio.', true)
     ON CONFLICT (capability) DO NOTHING;
   `)
+
+  await applyBoardBaseline(db)
+  await applyDirectOperationFunctions(db)
 
   for (const name of [...ZERNIO_BASE_MIGRATIONS, ...SOCIAL_MIGRATIONS, ...EDITORIAL_MIGRATIONS]) {
     try {
