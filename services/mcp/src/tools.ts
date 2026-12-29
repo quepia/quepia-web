@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod/v4";
-import { HttpError } from "./errors.js";
+import { HttpError, newTraceId } from "./errors.js";
 import {
   addLinksInputSchema,
   addSubtasksInputSchema,
@@ -790,14 +790,38 @@ function resultFromEnvelope(envelope: RpcEnvelope): CallToolResult {
 }
 
 function internalToolError(error: unknown): CallToolResult {
-  const code = error instanceof HttpError ? error.code : "internal_error";
-  const message =
-    error instanceof HttpError
-      ? error.message
-      : "The tool could not complete the request";
+  if (error instanceof HttpError) {
+    return resultFromEnvelope({
+      ok: false,
+      error: {
+        code: error.code,
+        message: `${error.message} Código de seguimiento: ${error.traceId}.`,
+        details: {
+          ...error.details,
+          trace_id: error.traceId,
+          ...(error.retryAfterSeconds !== undefined
+            ? { retry_after_seconds: error.retryAfterSeconds }
+            : {}),
+        },
+      },
+    });
+  }
+  const traceId = newTraceId();
+  console.error(
+    JSON.stringify({
+      level: "error",
+      event: "mcp.tool_failed",
+      trace_id: traceId,
+      cause: error instanceof Error ? error.name : typeof error,
+    }),
+  );
   return resultFromEnvelope({
     ok: false,
-    error: { code, message },
+    error: {
+      code: "internal_error",
+      message: `Hubo una falla interna y no sabemos si la acción se completó. Comprobalo antes de repetirla. Código de seguimiento: ${traceId}.`,
+      details: { trace_id: traceId },
+    },
   });
 }
 

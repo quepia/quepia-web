@@ -56,4 +56,21 @@ describe("fresh database access context", () => {
       ),
     ).toThrow("grant expired");
   });
+
+  it.each([
+    ["invalid_session", 401],
+    ["unauthenticated", 401],
+    ["authorization_failed", 503],
+    ["mcp_disabled", 503],
+    ["missing_capability", 403],
+    ["client_not_allowed", 403],
+    ["forbidden", 403],
+  ])("maps the %s denial to HTTP %i", (code, status) => {
+    expect(() =>
+      accessContextFromEnvelope(
+        { ok: false, error: { code, message: "x" } },
+        identity,
+      ),
+    ).toThrow(expect.objectContaining({ code, status }));
+  });
 });

@@ -50,10 +50,14 @@ const CORS_EXPOSED_HEADERS = [
   "Mcp-Session-Id",
 ].join(", ");
 
-function jsonRpcError(message: string, code = -32_000): object {
+function jsonRpcError(
+  message: string,
+  code = -32_000,
+  data?: Record<string, unknown>,
+): object {
   return {
     jsonrpc: "2.0",
-    error: { code, message },
+    error: { code, message, ...(data ? { data } : {}) },
     id: null,
   };
 }
@@ -139,16 +143,73 @@ function validateOrigin(
   return normalized;
 }
 
+// Los valores vienen de afuera: se registran sólo si tienen forma de versión o
+// de nombre de producto, y recortados.
+function safeToken(value: unknown, pattern: RegExp): string | null {
+  if (typeof value !== "string") return null;
+  return pattern.test(value) ? value : "malformed";
+}
+
+function logProtocolVersion(
+  source: "header" | "initialize",
+  requested: unknown,
+  request: Request,
+  supported: boolean,
+  traceId?: string,
+  clientName?: unknown,
+): void {
+  const product = request.header("User-Agent")?.split(/[\s(]/, 1)[0];
+  console.warn(
+    JSON.stringify({
+      level: supported ? "info" : "warn",
+      event: "mcp.protocol_version",
+      source,
+      requested: safeToken(requested, /^[0-9A-Za-z.-]{1,32}$/),
+      supported,
+      http_method: request.method,
+      client: safeToken(clientName, /^[\w .:/@-]{1,64}$/),
+      user_agent: safeToken(product, /^[\w.:/@-]{1,64}$/),
+      ...(traceId ? { trace_id: traceId } : {}),
+    }),
+  );
+}
+
+function logInitialize(config: AppConfig, request: Request): void {
+  const messages: unknown[] = Array.isArray(request.body)
+    ? request.body
+    : [request.body];
+  for (const message of messages.slice(0, 5)) {
+    if (typeof message !== "object" || message === null) continue;
+    const { method, params } = message as {
+      method?: unknown;
+      params?: { protocolVersion?: unknown; clientInfo?: { name?: unknown } };
+    };
+    if (method !== "initialize") continue;
+    const requested = params?.protocolVersion;
+    logProtocolVersion(
+      "initialize",
+      requested,
+      request,
+      typeof requested === "string" && config.protocolVersions.has(requested),
+      undefined,
+      params?.clientInfo?.name,
+    );
+  }
+}
+
 function validateProtocolVersion(config: AppConfig, request: Request): void {
   const version = request.header("MCP-Protocol-Version");
   if (version && !config.protocolVersions.has(version)) {
-    throw new HttpError(
+    const failure = new HttpError(
       400,
       "unsupported_protocol_version",
       `Unsupported MCP protocol version. Supported versions: ${[
         ...config.protocolVersions,
       ].join(", ")}`,
+      { details: { supported: [...config.protocolVersions] } },
     );
+    logProtocolVersion("header", version, request, false, failure.traceId);
+    throw failure;
   }
 }
 
@@ -193,9 +254,25 @@ function securityMiddleware(config: AppConfig) {
       request.setTimeout(config.requestTimeoutMs);
       response.setTimeout(config.requestTimeoutMs, () => {
         if (!response.headersSent) {
-          response
-            .status(504)
-            .json(jsonRpcError("Request timed out", -32_001));
+          const failure = new HttpError(
+            504,
+            "request_timeout",
+            "Se agotó la espera y no sabemos si la acción llegó a completarse. Si era una escritura, repetila con la misma idempotency_key o mirá las operaciones recientes.",
+          );
+          console.error(
+            JSON.stringify({
+              level: "error",
+              event: "mcp.request_timeout",
+              trace_id: failure.traceId,
+              request_id: request.requestId,
+            }),
+          );
+          response.status(504).json(
+            jsonRpcError(failure.message, -32_001, {
+              code: failure.code,
+              trace_id: failure.traceId,
+            }),
+          );
         } else {
           response.end();
         }
@@ -303,6 +380,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
 
   app.post("/mcp", async (request, response, next) => {
     const security = requireSecurityContext(request);
+    logInitialize(config, request);
     const server = createMcpServer(
       security.access,
       security.database,
@@ -350,7 +428,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
 
   const errorHandler: ErrorRequestHandler = (
     error,
-    _request,
+    request,
     response,
     _next,
   ) => {
@@ -394,8 +472,17 @@ export function createApp(dependencies: AppDependencies): express.Express {
       console.error(
         JSON.stringify({
           level: "error",
+          event: "mcp.request_failed",
+          trace_id: httpError.traceId,
+          request_id: request.requestId,
+          status: httpError.status,
           code: httpError.code,
           message: errorMessage(httpError),
+          // Un error inesperado se reemplaza por uno genérico; su clase es la
+          // única pista que se puede registrar sin arriesgar datos.
+          ...(error instanceof HttpError
+            ? {}
+            : { cause: error instanceof Error ? error.name : typeof error }),
         }),
       );
     } else if (httpError.status === 401 || httpError.status === 403) {
@@ -408,14 +495,26 @@ export function createApp(dependencies: AppDependencies): express.Express {
         JSON.stringify({
           level: "warn",
           event: "mcp.request_rejected",
+          trace_id: httpError.traceId,
+          request_id: request.requestId,
           status: httpError.status,
           code: httpError.code,
         }),
       );
     }
-    response
-      .status(httpError.status)
-      .json(jsonRpcError(httpError.message));
+    if (httpError.retryAfterSeconds !== undefined) {
+      response.setHeader("Retry-After", String(httpError.retryAfterSeconds));
+    }
+    response.status(httpError.status).json(
+      jsonRpcError(httpError.message, -32_000, {
+        ...httpError.details,
+        code: httpError.code,
+        trace_id: httpError.traceId,
+        ...(httpError.retryAfterSeconds !== undefined
+          ? { retry_after_seconds: httpError.retryAfterSeconds }
+          : {}),
+      }),
+    );
   };
   app.use(errorHandler);
 

@@ -2019,7 +2019,7 @@ UPDATE private.mcp_config SET value = 'false'::JSONB WHERE key = 'read_only';
 UPDATE private.mcp_client_policies
 SET rate_limit_read_per_minute = 1
 WHERE client_id = '00000000-0000-4000-8000-000000000201';
-DELETE FROM private.mcp_rate_budgets
+DELETE FROM private.mcp_rate_slots
 WHERE user_id = '00000000-0000-4000-8000-000000000101'
   AND capability = 'accounting.read';
 
@@ -2046,7 +2046,7 @@ RESET ROLE;
 UPDATE private.mcp_client_policies
 SET rate_limit_read_per_minute = 100
 WHERE client_id = '00000000-0000-4000-8000-000000000201';
-DELETE FROM private.mcp_rate_budgets
+DELETE FROM private.mcp_rate_slots
 WHERE user_id = '00000000-0000-4000-8000-000000000101'
   AND capability = 'accounting.read';
 SET LOCAL ROLE mcp_authenticated;

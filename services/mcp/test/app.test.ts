@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/http-app.js";
 import type { TokenVerifier } from "../src/auth.js";
+import { accessContextFromEnvelope } from "../src/database.js";
 import { HttpError } from "../src/errors.js";
 import {
   accessContext,
@@ -313,5 +314,76 @@ describe("HTTP security and discovery", () => {
       });
       expect(response.status).toBe(400);
     });
+  });
+
+  it.each([
+    ["invalid_session", 401, 'error="invalid_token"'],
+    ["authorization_failed", 503, null],
+  ])("answers %s so the client reacts properly", async (code, status, challenge) => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    const database = databaseMock(accessContext());
+    database.getContext = async () =>
+      accessContextFromEnvelope(
+        { ok: false, error: { code, message: "x" } },
+        await tokenVerifier("t"),
+      );
+    const app = createApp({
+      config: testConfig(),
+      tokenVerifier,
+      databaseFactory: databaseFactory(database),
+    });
+    await withHttpServer(app, async (baseUrl) => {
+      const response = await postMcp(baseUrl, initializeRequest());
+      expect(response.status).toBe(status);
+      const header = response.headers.get("www-authenticate");
+      if (challenge) {
+        expect(header).toContain(challenge);
+      } else {
+        expect(header).toBeNull();
+        expect(Number(response.headers.get("retry-after"))).toBeGreaterThan(0);
+      }
+      await expect(response.json()).resolves.toMatchObject({
+        error: { data: { code, trace_id: expect.stringMatching(/^[0-9a-f]{8}$/) } },
+      });
+    });
+    errorLog.mockRestore();
+  });
+
+  it("logs the protocol version each client asks for, without raw input", async () => {
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const app = createApp({
+      config: testConfig(),
+      tokenVerifier,
+      databaseFactory: databaseFactory(databaseMock(accessContext())),
+    });
+    await withHttpServer(app, async (baseUrl) => {
+      await postMcp(baseUrl, initializeRequest(), {
+        "MCP-Protocol-Version": "2099-01-01",
+        "User-Agent": "claude-code/9.9 (secret stuff)",
+      });
+      await postMcp(baseUrl, initializeRequest(), {
+        "MCP-Protocol-Version": "x y Bearer abc",
+      });
+      await postMcp(baseUrl, initializeRequest());
+    });
+    const entries = log.mock.calls
+      .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
+      .filter((entry) => entry.event === "mcp.protocol_version");
+    log.mockRestore();
+    expect(entries).toMatchObject([
+      {
+        source: "header",
+        requested: "2099-01-01",
+        supported: false,
+        user_agent: "claude-code/9.9",
+      },
+      { source: "header", requested: "malformed", supported: false },
+      {
+        source: "initialize",
+        requested: "2025-11-25",
+        supported: true,
+        client: "test-client",
+      },
+    ]);
   });
 });

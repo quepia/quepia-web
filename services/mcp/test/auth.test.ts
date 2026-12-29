@@ -1,5 +1,6 @@
 import {
   createLocalJWKSet,
+  errors as joseErrors,
   exportJWK,
   generateKeyPair,
   SignJWT,
@@ -119,5 +120,36 @@ describe("Supabase OAuth JWT verification", () => {
       status: 401,
       code: "invalid_token",
     });
+  });
+
+  it("reports an unreachable JWKS as a temporary failure, not a bad token", async () => {
+    const keys = await keyMaterial();
+    const failures = [
+      new joseErrors.JWKSTimeout(),
+      new joseErrors.JOSEError("Expected 200 OK from the JSON Web Key Set"),
+      new TypeError("fetch failed"),
+    ];
+    for (const failure of failures) {
+      const verifier = createTokenVerifier(testConfig(), async () => {
+        throw failure;
+      });
+      await expect(
+        verifier(await token(keys.privateKey)),
+      ).rejects.toMatchObject({ status: 503, code: "auth_unavailable" });
+    }
+  });
+
+  it("keeps rejecting unknown keys and malformed tokens with 401", async () => {
+    const keys = await keyMaterial();
+    const verifier = createTokenVerifier(
+      testConfig(),
+      createLocalJWKSet({ keys: [] }),
+    );
+    for (const value of [await token(keys.privateKey), "not-a-jwt"]) {
+      await expect(verifier(value)).rejects.toMatchObject({
+        status: 401,
+        code: "invalid_token",
+      });
+    }
   });
 });

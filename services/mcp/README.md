@@ -65,6 +65,13 @@ active OAuth client, active user session, grant expiry/revocation, global
 read-only switch, and capability grant on every invocation.
 `grant_expires_at` is nullable because the internal grant normally follows the
 OAuth grant lifecycle instead of creating a second independent deadline.
+Any granted capability is enough to connect, and `read_only` reflects only the
+global switch: each tool still requires its own capability, both when it is
+listed and inside its RPC.
+
+Authorization never waits on another call of the same user. Rate usage takes one
+numbered row per call in `private.mcp_rate_slots`, reserved with a non-blocking
+advisory lock, and `mcp_connections.last_seen_at` moves at most once a minute.
 
 Tool-to-RPC mapping:
 
@@ -131,6 +138,22 @@ competitors, opportunities, research freshness, and bounded evidence sources.
 Consumers such as Claude must apply the user's explicit request first, then the
 brief, then approved strategy, and finally research evidence. Draft documents
 are reported as pending updates but are not exposed as active strategy.
+
+### Failures
+
+| Situation | Code | HTTP during connection |
+| --- | --- | --- |
+| Expired or closed session | `invalid_token`, `invalid_session` | `401` `invalid_token` |
+| Missing capability or client | `missing_capability`, `client_not_allowed` | `403` `insufficient_scope` |
+| JWKS or authorization outage | `auth_unavailable`, `authorization_failed` | `503` + `Retry-After` |
+| Postgres timeout or lost answer | `database_timeout` | `504` |
+| Locked rows | `database_busy` | `503` |
+| Rejected value | `invalid_data` | `422` |
+
+Tool errors carry `details.saved` (`no`, `unknown` or `not_applicable`),
+`details.next_step` and `details.trace_id`. Search the runtime logs for that
+`trace_id`; messages that may quote user values are never logged. The
+`mcp.protocol_version` event records which version each client requests.
 
 When `read_only` is active every write tool disappears and only the read tools
 remain, including the two that list what the MCP wrote recently.

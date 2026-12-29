@@ -42,8 +42,6 @@ function describeTokenFailure(
     diagnosis.reason = "signature_invalid";
   } else if (error instanceof joseErrors.JWKSNoMatchingKey) {
     diagnosis.reason = "jwks_no_matching_key";
-  } else if (error instanceof joseErrors.JWKSTimeout) {
-    diagnosis.reason = "jwks_unreachable";
   } else if (error instanceof joseErrors.JWTClaimValidationFailed) {
     diagnosis.reason = "claim_invalid";
     diagnosis.claim = error.claim;
@@ -84,6 +82,33 @@ function describeTokenFailure(
   return diagnosis;
 }
 
+// La clave pública no se pudo consultar: no dice nada sobre el token.
+class SigningKeysUnavailableError extends Error {
+  constructor(options: ErrorOptions) {
+    super("Signing keys are unavailable", options);
+    this.name = "SigningKeysUnavailableError";
+  }
+}
+
+// Distingue «no hay clave para este token» (token inválido) de «no pude leer
+// las claves» (falla pasajera de red o de Supabase).
+function withTransientKeyErrors(resolveKey: JWTVerifyGetKey): JWTVerifyGetKey {
+  return async (header, input) => {
+    try {
+      return await resolveKey(header, input);
+    } catch (error) {
+      if (
+        error instanceof joseErrors.JWKSNoMatchingKey ||
+        error instanceof joseErrors.JWKSMultipleMatchingKeys ||
+        error instanceof joseErrors.JOSENotSupported
+      ) {
+        throw error;
+      }
+      throw new SigningKeysUnavailableError({ cause: error });
+    }
+  };
+}
+
 export function readBearerToken(request: Pick<Request, "headers">): string {
   const header = request.headers.authorization;
   if (typeof header !== "string") {
@@ -101,13 +126,14 @@ export function createTokenVerifier(
   config: AppConfig,
   keyResolver?: JWTVerifyGetKey,
 ): TokenVerifier {
-  const resolveKey =
+  const resolveKey = withTransientKeyErrors(
     keyResolver ??
-    createRemoteJWKSet(new URL(config.supabaseJwksUrl), {
-      timeoutDuration: Math.min(config.requestTimeoutMs, 5_000),
-      cooldownDuration: 30_000,
-      cacheMaxAge: 10 * 60_000,
-    });
+      createRemoteJWKSet(new URL(config.supabaseJwksUrl), {
+        timeoutDuration: Math.min(config.requestTimeoutMs, 5_000),
+        cooldownDuration: 30_000,
+        cacheMaxAge: 10 * 60_000,
+      }),
+  );
 
   return async (token: string): Promise<AuthIdentity> => {
     try {
@@ -152,6 +178,30 @@ export function createTokenVerifier(
           }),
         );
         throw error;
+      }
+
+      if (error instanceof SigningKeysUnavailableError) {
+        const failure = new HttpError(
+          503,
+          "auth_unavailable",
+          "No se pudo verificar la sesión por una falla pasajera. Reintentá en unos segundos; no hace falta reconectar.",
+          { retryAfterSeconds: 5 },
+        );
+        const cause = error.cause;
+        console.error(
+          JSON.stringify({
+            level: "error",
+            event: "mcp.jwks_unavailable",
+            trace_id: failure.traceId,
+            reason:
+              cause instanceof joseErrors.JOSEError
+                ? cause.code
+                : cause instanceof Error
+                  ? cause.name
+                  : "unknown",
+          }),
+        );
+        throw failure;
       }
 
       console.warn(JSON.stringify(describeTokenFailure(error, token, config)));

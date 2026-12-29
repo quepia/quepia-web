@@ -23,6 +23,17 @@ function audienceMatches(aud: unknown, expected: string): boolean {
   )
 }
 
+/** Supabase no respondió: no dice nada sobre la validez del token. */
+function isTransientAuthError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false
+  const { name, status } = error as { name?: unknown; status?: unknown }
+  return (
+    name === "AuthRetryableFetchError" ||
+    status === 429 ||
+    (typeof status === "number" && status >= 500)
+  )
+}
+
 /**
  * Entradas web que acepta el servicio MCP (facturación, publicación social).
  * Una cookie de sesión no autoriza nada: solo el token OAuth explícito, con el
@@ -53,17 +64,24 @@ export async function mcpOAuthBearerClient(request: Request): Promise<McpBearerR
   // getClaims lanza (en vez de devolver error) si el token no tiene forma de
   // JWT; eso también es un token inválido, no una falla del servidor.
   let claims: Record<string, unknown> | undefined
-  let failed = false
+  let failure: unknown
   try {
     const { data, error } = await client.auth.getClaims(token)
     claims = data?.claims as Record<string, unknown> | undefined
-    failed = Boolean(error)
-  } catch {
-    failed = true
+    failure = error
+  } catch (error) {
+    failure = error ?? new Error("getClaims failed")
+  }
+  if (failure && isTransientAuthError(failure)) {
+    return {
+      status: 503,
+      error: { code: "AUTH_UNAVAILABLE", message: "No se pudo verificar la sesión por una falla pasajera. No se hizo ningún cambio; reintentá en unos segundos." },
+    }
+  }
+  if (failure || !claims) {
+    return { status: 401, error: { code: "INVALID_TOKEN", message: "La sesión del MCP venció o no es válida. Reconectá el conector." } }
   }
   if (
-    failed ||
-    !claims ||
     claims.role !== MCP_DATABASE_ROLE ||
     typeof claims.client_id !== "string" ||
     !claims.client_id ||

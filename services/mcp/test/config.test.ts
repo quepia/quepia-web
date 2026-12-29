@@ -68,4 +68,20 @@ describe("configuration", () => {
       }),
     ).toThrow("MCP_APPROVAL_BASE_URL must not contain username or password");
   });
+
+  it("never declares a protocol version the installed SDK lacks", () => {
+    const config = loadConfig({
+      ...environment("sb_publishable_example"),
+      MCP_PROTOCOL_VERSIONS: "2099-01-01,2025-11-25,2025-03-26",
+    });
+    expect([...config.protocolVersions]).toEqual(["2025-11-25", "2025-03-26"]);
+  });
+
+  it("waits longer than the 8 s Postgres statement timeout", () => {
+    const config = loadConfig(environment("sb_publishable_example"));
+    expect(config.databaseTimeoutMs).toBeGreaterThan(8_000);
+    expect(config.requestTimeoutMs).toBeGreaterThan(
+      config.databaseTimeoutMs * 2,
+    );
+  });
 });

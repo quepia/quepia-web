@@ -1,3 +1,4 @@
+import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod/v4";
 
 const positiveInteger = z.coerce.number().int().positive();
@@ -15,8 +16,10 @@ const environmentSchema = z.object({
     .default("2025-11-25,2025-06-18,2025-03-26"),
   MCP_OAUTH_SCOPES: z.string().default("openid"),
   MCP_REQUEST_BODY_LIMIT_BYTES: positiveInteger.default(65_536),
-  MCP_REQUEST_TIMEOUT_MS: positiveInteger.default(15_000),
-  MCP_DB_TIMEOUT_MS: positiveInteger.default(8_000),
+  MCP_REQUEST_TIMEOUT_MS: positiveInteger.default(25_000),
+  // Postgres corta a los 8 s y deshace todo. Esperar un poco más permite recibir
+  // esa respuesta y asegurar que no se guardó nada, en vez de quedar en duda.
+  MCP_DB_TIMEOUT_MS: positiveInteger.default(10_000),
   SUPABASE_URL: z.url(),
   SUPABASE_PUBLISHABLE_KEY: z.string().min(1),
   SUPABASE_JWKS_URL: z.url().optional(),
@@ -169,7 +172,13 @@ export function loadConfig(
       ? configuredHosts
       : [resource.host.toLowerCase()],
   );
-  const protocolVersions = new Set(parseCsv(parsed.MCP_PROTOCOL_VERSIONS));
+  // Declarar una versión que el SDK no implementa dejaría conectar a clientes
+  // que después fallan; se descarta en vez de impedir el arranque.
+  const protocolVersions = new Set(
+    parseCsv(parsed.MCP_PROTOCOL_VERSIONS).filter((version) =>
+      SUPPORTED_PROTOCOL_VERSIONS.includes(version),
+    ),
+  );
   if (!protocolVersions.has("2025-11-25")) {
     throw new Error("MCP_PROTOCOL_VERSIONS must include 2025-11-25");
   }
