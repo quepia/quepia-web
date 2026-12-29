@@ -82,6 +82,8 @@ export async function createAccountingDb() {
   for (const name of ["mcp_accounting_record_expense", "mcp_accounting_record_income"]) await db.exec(fn(direct, `public.${name}`))
   await db.exec(file("_accounting_subscriptions.sql"))
   await db.exec(file("_mcp_accounting_money_safety.sql"))
+  await db.exec("ALTER TABLE private.mcp_operations ADD CONSTRAINT mcp_operations_operation_type_allowed CHECK (operation_type IN ('accounting.create_expense', 'accounting.create_income', 'tasks.create_task'))")
+  await db.exec(file("_mcp_accounting_reads_and_mark_paid.sql"))
 
   const call = async (name, request) =>
     (await db.query(`SELECT public.${name}($1::JSONB) AS r`, [JSON.stringify(request)])).rows[0].r

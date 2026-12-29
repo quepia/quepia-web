@@ -32,6 +32,7 @@ const expectedMigrationSuffixes = [
   "_mcp_editorial_schema_and_reconciliation.sql",
   "_mcp_editorial_rpcs_and_allowlist.sql",
   "_mcp_accounting_money_safety.sql",
+  "_mcp_accounting_reads_and_mark_paid.sql",
 ];
 // These migrations are already applied remotely and must remain byte-for-byte
 // immutable. Further fixes belong in a new forward-only migration.

@@ -7,6 +7,7 @@ import type { McpWebSession } from "@/lib/mcp/server"
 export const MCP_ACTIVITY_KINDS = [
   "accounting.create_expense",
   "accounting.create_income",
+  "accounting.mark_income_paid",
   "accounting.create_transfer",
   "tasks.create_task",
   "tasks.create_tasks_batch",

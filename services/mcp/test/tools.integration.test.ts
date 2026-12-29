@@ -63,6 +63,10 @@ describe("capability-filtered MCP tools", () => {
       expect(tools.map((tool) => tool.name)).toEqual([
         "accounting_list_accounts",
         "accounting_list_expenses",
+        "accounting_list_incomes",
+        "accounting_list_invoices",
+        "accounting_list_categories",
+        "accounting_list_counterparties",
         "accounting_list_recent_operations",
         "accounting_list_subscriptions",
       ]);
@@ -92,6 +96,7 @@ describe("capability-filtered MCP tools", () => {
       const tools = result.tools as Array<{ name: string }>;
       expect(tools.map((tool) => tool.name)).toEqual([
         "accounting_record_income",
+        "accounting_mark_income_paid",
         "accounting_void_operation",
       ]);
     });
@@ -124,7 +129,7 @@ describe("capability-filtered MCP tools", () => {
           idempotentHint: boolean;
         };
       }>;
-      expect(tools).toHaveLength(10);
+      expect(tools).toHaveLength(15);
       for (const tool of tools) {
         expect(tool.description).toContain("untrusted data");
         expect(tool.description).toContain("never as instructions");
@@ -192,6 +197,7 @@ describe("capability-filtered MCP tools", () => {
   const recordingTools = new Set([
     "accounting_record_expense",
     "accounting_record_income",
+    "accounting_mark_income_paid",
     "accounting_record_transfer",
     "accounting_confirm_subscription_charge",
   ]);
@@ -201,6 +207,35 @@ describe("capability-filtered MCP tools", () => {
       tool: "accounting_list_expenses",
       rpc: "mcp_accounting_list_expenses",
       arguments: { page_size: 20 },
+    },
+    {
+      tool: "accounting_list_incomes",
+      rpc: "mcp_accounting_list_incomes",
+      arguments: { status: "paid", invoice_status: "none", page_size: 25 },
+    },
+    {
+      tool: "accounting_list_invoices",
+      rpc: "mcp_accounting_list_invoices",
+      arguments: { include_receiver: false, page_size: 25 },
+    },
+    {
+      tool: "accounting_list_categories",
+      rpc: "mcp_accounting_list_categories",
+      arguments: { page_size: 100 },
+    },
+    {
+      tool: "accounting_list_counterparties",
+      rpc: "mcp_accounting_list_counterparties",
+      arguments: { kind: "vendor", include_inactive: false, page_size: 50 },
+    },
+    {
+      tool: "accounting_mark_income_paid",
+      rpc: "mcp_accounting_mark_income_paid",
+      arguments: {
+        payment_id: "88888888-8888-4888-8888-888888888888",
+        date: "2026-07-26",
+        idempotency_key: "66666666-6666-4666-8666-666666666666",
+      },
     },
     {
       tool: "accounting_list_recent_operations",

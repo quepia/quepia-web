@@ -79,6 +79,11 @@ Tool-to-RPC mapping:
 | --- | --- | --- |
 | `accounting_list_accounts` | `accounting.read` | `mcp_accounting_list_accounts` |
 | `accounting_list_expenses` | `accounting.read` | `mcp_accounting_list_expenses` |
+| `accounting_list_incomes` | `accounting.read` | `mcp_accounting_list_incomes` |
+| `accounting_list_invoices` | `accounting.read` | `mcp_accounting_list_invoices` |
+| `accounting_list_categories` | `accounting.read` | `mcp_accounting_list_categories` |
+| `accounting_list_counterparties` | `accounting.read` | `mcp_accounting_list_counterparties` |
+| `accounting_mark_income_paid` | `accounting.income.write` | `mcp_accounting_mark_income_paid` |
 | `accounting_list_recent_operations` | `accounting.read` | `mcp_accounting_list_recent_operations` |
 | `accounting_record_expense` | `accounting.expense.write` | `mcp_accounting_record_expense` |
 | `accounting_record_income` | `accounting.income.write` | `mcp_accounting_record_income` |
@@ -184,7 +189,8 @@ its operation; the service validates the `operation_id` and adds `review_url`
 from the trusted `MCP_APPROVAL_BASE_URL`, never deriving it from Host, tool
 input, or database output. `accounting_void_operation` and
 `tasks_void_operation` reverse one operation by id: the accounting one removes
-the row it created, and the task one replays that operation's undo trail, which
+the row it created (or returns an income marked as paid to its previous state),
+and the task one replays that operation's undo trail, which
 can span several rows. Undo refuses to run when a person edited the task after
 the MCP wrote it, and it never touches work entered by a person.
 

@@ -28,6 +28,7 @@ interface VoidApiResponse {
 const KIND_LABELS: Record<McpActivityKind, string> = {
   "accounting.create_expense": "Gasto",
   "accounting.create_income": "Cobro",
+  "accounting.mark_income_paid": "Cobro marcado como pagado",
   "accounting.create_transfer": "Transferencia",
   "tasks.create_task": "Tarea nueva",
   "tasks.create_tasks_batch": "Lote de tareas",
@@ -46,6 +47,7 @@ const KIND_LABELS: Record<McpActivityKind, string> = {
 const KIND_ICONS: Record<McpActivityKind, typeof ReceiptText> = {
   "accounting.create_expense": ReceiptText,
   "accounting.create_income": TrendingUp,
+  "accounting.mark_income_paid": TrendingUp,
   "accounting.create_transfer": ArrowLeftRight,
   "tasks.create_task": SquareCheck,
   "tasks.create_tasks_batch": Layers,

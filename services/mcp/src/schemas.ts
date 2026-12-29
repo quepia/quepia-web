@@ -82,6 +82,85 @@ export const listExpensesInputSchema = z
     },
   );
 
+const listPaging = {
+  page_size: z.number().int().min(1).max(100).default(25),
+  cursor: cursorSchema.optional(),
+};
+const listQuerySchema = z.string().trim().min(1).max(200).optional();
+const orderedDates = (value: { date_from?: string | undefined; date_to?: string | undefined }) =>
+  !value.date_from || !value.date_to || value.date_from <= value.date_to;
+const orderedDatesIssue = {
+  message: "date_from must not be after date_to",
+  path: ["date_from"],
+};
+
+export const listIncomesInputSchema = z
+  .object({
+    date_from: isoDateSchema
+      .describe("Payment date; for unpaid incomes, the expected date.")
+      .optional(),
+    date_to: isoDateSchema.optional(),
+    period: z
+      .string()
+      .regex(/^20\d{2}-(0[1-9]|1[0-2])$/, "period must use YYYY-MM")
+      .describe("Month the income belongs to, YYYY-MM.")
+      .optional(),
+    status: z.enum(["pending", "paid", "overdue", "cancelled"]).optional(),
+    invoice_status: z
+      .enum(["none", "manual", "in_progress", "authorized", "conflict", "credited"])
+      .describe(
+        "none: no invoice. manual: a number typed by a person, not issued here. in_progress: sent to ARCA, unconfirmed. credited: invoice fully cancelled by credit notes.",
+      )
+      .optional(),
+    account_id: uuidSchema.optional(),
+    project_id: uuidSchema.optional(),
+    currency: currencySchema.optional(),
+    query: listQuerySchema.describe("Searches client, notes and invoice number."),
+    ...listPaging,
+  })
+  .strict()
+  .refine(orderedDates, orderedDatesIssue);
+
+export const listInvoicesInputSchema = z
+  .object({
+    date_from: isoDateSchema.describe("Voucher date.").optional(),
+    date_to: isoDateSchema.optional(),
+    status: z
+      .enum(["pending", "authorized", "rejected", "indeterminate", "conflict", "discarded", "credited"])
+      .describe("Omit it to leave out rejected and discarded attempts.")
+      .optional(),
+    payment_id: uuidSchema.optional(),
+    project_id: uuidSchema.optional(),
+    query: listQuerySchema.describe("Searches client, receiver, description and number."),
+    include_receiver: z
+      .boolean()
+      .default(false)
+      .describe(
+        "true only when the receiver's stored tax data is needed, for example to invoice the same client again.",
+      ),
+    ...listPaging,
+  })
+  .strict()
+  .refine(orderedDates, orderedDatesIssue);
+
+export const listCategoriesInputSchema = z
+  .object({
+    query: listQuerySchema,
+    page_size: z.number().int().min(1).max(100).default(100),
+    cursor: cursorSchema.optional(),
+  })
+  .strict();
+
+export const listCounterpartiesInputSchema = z
+  .object({
+    query: listQuerySchema,
+    kind: z.enum(["team_member", "freelancer", "vendor", "partner", "other"]).optional(),
+    include_inactive: z.boolean().default(false),
+    page_size: z.number().int().min(1).max(100).default(50),
+    cursor: cursorSchema.optional(),
+  })
+  .strict();
+
 function requireExactlyOne(
   context: z.RefinementCtx,
   idValue: unknown,
@@ -422,6 +501,32 @@ export const voidOperationInputSchema = z
     reason: z.string().trim().min(1).max(500).optional(),
   })
   .strict();
+
+export const markIncomePaidInputSchema = z
+  .object({
+    payment_id: uuidSchema.describe("From accounting_list_incomes."),
+    date: isoDateSchema.describe("Day the money was received; not in the future."),
+    account_id: uuidSchema.optional(),
+    account_query: z
+      .string()
+      .trim()
+      .min(1)
+      .max(160)
+      .describe("Only when the money entered an account other than the one already set.")
+      .optional(),
+    payment_method: z.string().trim().min(1).max(50).optional(),
+    idempotency_key: idempotencyKeySchema,
+  })
+  .strict()
+  .superRefine((value, context) => {
+    rejectBoth(
+      context,
+      value.account_id,
+      value.account_query,
+      "account_id",
+      "account_query",
+    );
+  });
 
 export const voidAccountingOperationInputSchema = z
   .object({
