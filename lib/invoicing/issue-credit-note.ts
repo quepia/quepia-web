@@ -24,6 +24,7 @@ export interface CreditNoteRow {
   environment: "test" | "production"
   status: "pending" | "authorized" | "rejected" | "indeterminate" | "conflict" | "discarded"
   idempotency_key: string
+  request_key?: string | null
   mode: "total" | "partial"
   amount_cents: number
   description: string
@@ -40,7 +41,7 @@ export interface CreditNoteRow {
 }
 
 export type IssueCreditNoteResult =
-  | { ok: true; outcome: "authorized"; creditNote: CreditNoteRow; invoice?: InvoiceRow; message: string }
+  | { ok: true; outcome: "authorized" | "already_authorized"; creditNote: CreditNoteRow; invoice?: InvoiceRow; message: string }
   | {
       ok: false
       outcome: "rejected" | "indeterminate" | "conflict" | "invalid_input" | "not_configured" | "unavailable" | "denied"
@@ -48,11 +49,12 @@ export type IssueCreditNoteResult =
       invoice?: InvoiceRow
       code: string
       message: string
+      details?: Record<string, unknown>
     }
 
 type Envelope = {
   ok: boolean
-  data?: { credit_note?: CreditNoteRow; invoice?: InvoiceRow; resumed?: boolean }
+  data?: { credit_note?: CreditNoteRow; invoice?: InvoiceRow; resumed?: boolean; already_authorized?: boolean }
   error?: { code: string; message: string; details?: Record<string, unknown> } | null
 }
 
@@ -174,6 +176,8 @@ export async function issueCreditNote(
     description: request.description,
     ...(request.mode === "partial" && request.amount ? { amount_cents: amountToCents(request.amount) } : {}),
     ...(request.voucher_date ? { voucher_date: request.voucher_date } : {}),
+    ...(request.idempotency_key ? { idempotency_key: request.idempotency_key } : {}),
+    ...(request.confirm_repeat ? { confirm_repeat: true } : {}),
   })
 
   if (!begin.ok || !begin.data?.credit_note || !begin.data.invoice) {
@@ -182,12 +186,24 @@ export async function issueCreditNote(
       outcome: "denied",
       code: begin.error?.code ?? "credit_note_begin_failed",
       message: begin.error ? beginErrorMessage(begin.error) : "No se pudo iniciar la nota de crédito.",
+      ...(begin.error?.details ? { details: begin.error.details } : {}),
     }
   }
 
   const note = begin.data.credit_note
   const invoice = begin.data.invoice
   const resumed = Boolean(begin.data.resumed)
+
+  // El mismo pedido ya terminó: se devuelve esa nota sin volver a ARCA.
+  if (begin.data.already_authorized) {
+    return {
+      ok: true,
+      outcome: "already_authorized",
+      creditNote: note,
+      invoice,
+      message: "Esta nota de crédito ya estaba autorizada; no se emitió otra.",
+    }
+  }
 
   let input: CreditNoteInput
   try {

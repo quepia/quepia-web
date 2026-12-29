@@ -131,7 +131,11 @@ export function creditNoteResultResponse(result: IssueCreditNoteResult): NextRes
     {
       ok: false,
       data: { outcome: result.outcome, credit_note: result.creditNote, invoice: result.invoice },
-      error: { code: result.code, message: result.message },
+      error: {
+        code: result.code,
+        message: result.message,
+        ...(result.details ? { details: result.details } : {}),
+      },
     },
     status,
   )

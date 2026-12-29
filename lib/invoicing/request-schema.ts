@@ -87,9 +87,14 @@ export const issueCreditNoteRequestSchema = z
       .string()
       .trim()
       .regex(/^\d{1,10}(\.\d{1,2})?$/, "Usá un importe como 1500.50")
+      .refine((value) => Number(value) > 0, "El importe tiene que ser mayor que cero")
       .optional(),
     description: z.string().trim().min(1).max(500),
     voucher_date: isoDate.optional(),
+    // Una por nota: repetir el pedido con la misma clave devuelve esa nota.
+    idempotency_key: z.uuid().optional(),
+    // Emite otra parcial igual a una reciente; solo vale junto con la clave.
+    confirm_repeat: z.boolean().optional(),
   })
   .strict()
   .superRefine((value, context) => {
@@ -98,6 +103,13 @@ export const issueCreditNoteRequestSchema = z
     }
     if (value.mode === "total" && value.amount) {
       context.addIssue({ code: "custom", message: "Una nota total no lleva importe", path: ["amount"] })
+    }
+    if (value.confirm_repeat && !value.idempotency_key) {
+      context.addIssue({
+        code: "custom",
+        message: "Repetir una nota igual necesita una clave nueva",
+        path: ["idempotency_key"],
+      })
     }
   })
 

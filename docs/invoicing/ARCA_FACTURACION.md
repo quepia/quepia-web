@@ -44,6 +44,14 @@ su diálogo con el botón **Nota de crédito** (o desde Claude con
 - **Parcial**: acredita un importe. Postgres controla, con la factura
   bloqueada, que la suma de las notas nunca supere el total; cuando la
   alcanza, la factura también queda anulada.
+- Cada nota lleva su propia `idempotency_key`. Repetir el pedido con la misma
+  clave devuelve la nota original; con otro contenido se rechaza. Mientras haya
+  una nota sin confirmar, no se empieza otra distinta. Una parcial por el mismo
+  importe que otra autorizada hace menos de 15 minutos (o en cualquier momento,
+  si el pedido no trae clave) se frena con `possible_duplicate_credit_note`
+  hasta que se confirme con `confirm_repeat`.
+- Un cobro con número de factura cargado a mano no se factura en producción
+  (`manual_invoice_exists`): primero hay que borrar ese número del cobro.
 - Una nota se emite contra una factura del mismo entorno (prueba o producción)
   y hereda de ella el receptor y el período, como exige ARCA.
 - Cada nota tiene su PDF (Nota de Crédito C, código 013, con el comprobante

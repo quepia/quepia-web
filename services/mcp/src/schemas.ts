@@ -172,6 +172,7 @@ export const recordIncomeInputSchema = z
     period: z
       .string()
       .regex(/^\d{4}-(?:0[1-9]|1[0-2])$/, "period must use YYYY-MM")
+      .describe("Month the income belongs to, YYYY-MM. Defaults to the month of date.")
       .optional(),
     account_id: uuidSchema.optional(),
     account_query: z.string().trim().min(1).max(120).optional(),
@@ -271,12 +272,34 @@ export const issueCreditNoteInputSchema = z
       .string()
       .trim()
       .regex(/^\d{1,10}(\.\d{1,2})?$/, "amount must be pesos like 1500.50")
+      .refine((value) => Number(value) > 0, "amount must be greater than zero")
+      .describe("Pesos to credit, greater than zero, like 1500.50. Only for mode partial.")
       .optional(),
     description: z.string().trim().min(1).max(500),
     voucher_date: isoDateSchema.optional(),
+    // Opcional en el esquema solo para no cortar a los agentes que ya tienen
+    // cargada la versión anterior; la base frena sus repeticiones dudosas.
+    idempotency_key: idempotencyKeySchema
+      .describe(
+        "Always send it: one new UUID per credit note, reused unchanged on every retry of that same note.",
+      )
+      .optional(),
+    confirm_repeat: z
+      .boolean()
+      .describe(
+        "true only after possible_duplicate_credit_note, when the user confirmed a second note for the same amount. Needs a new idempotency_key.",
+      )
+      .optional(),
   })
   .strict()
   .superRefine((value, context) => {
+    if (value.confirm_repeat && !value.idempotency_key) {
+      context.addIssue({
+        code: "custom",
+        message: "confirm_repeat needs a new idempotency_key",
+        path: ["idempotency_key"],
+      });
+    }
     if ((value.mode === "partial") !== Boolean(value.amount)) {
       context.addIssue({
         code: "custom",
@@ -377,7 +400,11 @@ export const confirmSubscriptionChargeInputSchema = z
     subscription_id: uuidSchema,
     date: isoDateSchema,
     amount: moneySchema.optional(),
-    period: isoDateSchema.optional(),
+    period: isoDateSchema
+      .describe(
+        "Billing date being paid, YYYY-MM-DD, exactly as next_charge_date shows it (not a YYYY-MM month).",
+      )
+      .optional(),
     account_id: uuidSchema.optional(),
     account_query: z.string().trim().min(1).max(120).optional(),
     update_subscription_amount: z.boolean().optional(),
@@ -393,6 +420,19 @@ export const voidOperationInputSchema = z
   .object({
     operation_id: uuidSchema,
     reason: z.string().trim().min(1).max(500).optional(),
+  })
+  .strict();
+
+export const voidAccountingOperationInputSchema = z
+  .object({
+    operation_id: uuidSchema,
+    reason: z.string().trim().min(1).max(500).optional(),
+    confirm_edited: z
+      .boolean()
+      .describe(
+        "true only after record_edited_after, when the user saw the later edits and still wants the record deleted.",
+      )
+      .optional(),
   })
   .strict();
 

@@ -21,7 +21,7 @@
     "security:test": "node --test lib/security/*.test.mjs supabase/tests/security/*.test.mjs",
     "ai:vertex:test": "node --env-file=.env.local scripts/test-vertex-ai.mjs",
     "accounting:verify": "node scripts/verify-accounting-integrity.mjs",
-    "invoicing:test": "node --test supabase/tests/invoicing/*.test.mjs",
+    "invoicing:test": "node --test supabase/tests/invoicing/*.test.mjs lib/invoicing/*.test.mjs",
     "drive:backfill": "node scripts/backfill-google-drive-backup.mjs",
     "drive:ensure-folders": "node scripts/ensure-google-drive-client-folders.mjs",
     "portfolio:download": "node scripts/myportfolio-bulk-download.mjs",

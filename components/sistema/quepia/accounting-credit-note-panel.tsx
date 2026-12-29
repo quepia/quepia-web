@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Loader2 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 
@@ -60,7 +60,9 @@ export function CreditNotePanel({ invoice, creditNotes, isTest, onIssued }: Cred
     const [amount, setAmount] = useState("")
     const [description, setDescription] = useState(`Anulación de la ${invoiceLabel}`)
     const [submitting, setSubmitting] = useState(false)
-    const [result, setResult] = useState<{ ok: boolean; message: string; noteId?: string } | null>(null)
+    const [result, setResult] = useState<{ ok: boolean; message: string; noteId?: string; canRepeat?: boolean } | null>(null)
+    // Una clave por nota: mientras el pedido sea el mismo, reintentar no emite otra.
+    const attempt = useRef<{ signature: string; key: string } | null>(null)
 
     const normalizedAmount = normalizeAmount(amount)
     const amountCents = normalizedAmount ? Math.round(Number(normalizedAmount) * 100) : 0
@@ -70,7 +72,7 @@ export function CreditNotePanel({ invoice, creditNotes, isTest, onIssued }: Cred
             : null
     const valid = description.trim().length > 0 && (mode === "total" || (Boolean(normalizedAmount) && !amountError))
 
-    const submit = async (retry?: PaymentCreditNote) => {
+    const submit = async (retry?: PaymentCreditNote, confirmRepeat = false) => {
         if (submitting || (!retry && !valid)) return
         setSubmitting(true)
         setResult(null)
@@ -88,18 +90,30 @@ export function CreditNotePanel({ invoice, creditNotes, isTest, onIssued }: Cred
                     description: description.trim(),
                     ...(mode === "partial" ? { amount: normalizedAmount } : {}),
                 }
+            const signature = JSON.stringify(body)
+            if (!retry && attempt.current?.signature !== signature) {
+                attempt.current = { signature, key: crypto.randomUUID() }
+            }
             const response = await fetch("/api/invoicing/credit-notes", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body),
+                body: JSON.stringify({
+                    ...body,
+                    ...(!retry && attempt.current ? { idempotency_key: attempt.current.key } : {}),
+                    ...(confirmRepeat ? { confirm_repeat: true } : {}),
+                }),
             })
             const json = await response.json().catch(() => null)
             setResult({
                 ok: Boolean(json?.ok),
                 message: json?.data?.message ?? json?.error?.message ?? "No se pudo emitir la nota de crédito.",
                 noteId: json?.ok ? json?.data?.credit_note?.id : undefined,
+                canRepeat: json?.error?.code === "possible_duplicate_credit_note",
             })
-            if (json?.ok) setShowForm(false)
+            if (json?.ok) {
+                attempt.current = null
+                setShowForm(false)
+            }
             onIssued()
         } catch {
             setResult({ ok: false, message: "No se pudo contactar al servidor. Reintentá: nunca se duplica." })
@@ -143,6 +157,15 @@ export function CreditNotePanel({ invoice, creditNotes, isTest, onIssued }: Cred
                         >
                             Ver PDF
                         </a>
+                    )}
+                    {result.canRepeat && valid && (
+                        <button
+                            onClick={() => submit(undefined, true)}
+                            disabled={submitting}
+                            className="mt-2 block underline underline-offset-2 disabled:opacity-50"
+                        >
+                            Emitir otra igual
+                        </button>
                     )}
                 </p>
             )}

@@ -2,7 +2,7 @@
 // web/MCP, retomar sin duplicar, store del SDK y protección de cobros.
 import test from "node:test"
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { readFileSync, readdirSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { PGlite } from "@electric-sql/pglite"
 
@@ -58,6 +58,15 @@ for (const name of [
   "20260929120000_invoicing_settings.sql",
 ]) {
   await db.exec(readFileSync(join(root, "supabase/migrations", name), "utf8"))
+}
+// La migración de arreglos toca también suscripciones y anulaciones, que se
+// prueban en accounting-mcp.test.mjs: acá van solo sus partes de facturación.
+{
+  const sql = readFileSync(
+    join(root, "supabase/migrations", readdirSync(join(root, "supabase/migrations")).find((name) => name.endsWith("_mcp_accounting_money_safety.sql"))),
+    "utf8",
+  )
+  await db.exec(sql.slice(sql.indexOf("-- 1. Notas"), sql.indexOf("-- 3. Suscripciones")))
 }
 
 const WEB_ADMIN = { sub: IDS.admin, role: "authenticated" }
@@ -378,7 +387,11 @@ test("una nota total anula la factura, limpia el número del cobro y permite ree
   assert.notEqual(reissue.data.invoice.id, invoice.id)
   assert.equal(reissue.data.already_authorized, false)
 
-  const secondNote = await call(WEB_ADMIN, "accounting_credit_note_begin", noteRequest(invoice))
+  // Repetir el pedido devuelve la nota ya autorizada; otra clave se rechaza.
+  const repeated = await call(WEB_ADMIN, "accounting_credit_note_begin", noteRequest(invoice))
+  assert.equal(repeated.data.already_authorized, true)
+  assert.equal(repeated.data.credit_note.id, begin.data.credit_note.id)
+  const secondNote = await call(WEB_ADMIN, "accounting_credit_note_begin", noteRequest(invoice, { idempotency_key: crypto.randomUUID() }))
   assert.equal(secondNote.error.code, "invoice_not_creditable")
 
   // Los comprobantes de producción, anulados o no, impiden borrar el cobro.
@@ -477,4 +490,125 @@ test("no se pasa a producción sin credenciales de producción completas", async
   const ready = await call(WEB_ADMIN, "invoicing_settings_save", { settings: { active_environment: "production" } })
   assert.equal(ready.data.settings.active_environment, "production")
   await call(WEB_ADMIN, "invoicing_settings_save", { settings: { active_environment: "test" } })
+})
+
+const creditedCents = async (invoiceId) => {
+  const { rows } = await db.query(
+    "SELECT COALESCE(sum(amount_cents), 0)::int AS total FROM public.accounting_credit_notes WHERE invoice_id = $1 AND status = 'authorized'",
+    [invoiceId],
+  )
+  return rows[0].total
+}
+const beginNote = (invoice, extra, claims = MCP_ADMIN) =>
+  call(claims, "accounting_credit_note_begin", noteRequest(invoice, { mode: "partial", ...extra }))
+
+test("repetir una parcial con su clave devuelve la misma nota aunque la respuesta se haya perdido", async () => {
+  const { invoice } = await authorizedInvoice("test", "1000.00")
+  const request = { amount_cents: 20000, idempotency_key: crypto.randomUUID() }
+  const first = await beginNote(invoice, request)
+  assert.equal(first.data.resumed, false, JSON.stringify(first))
+  const pending = await beginNote(invoice, request)
+  assert.equal(pending.data.resumed, true)
+  await authorizeNote(first.data.credit_note.id, 31)
+
+  const retry = await beginNote(invoice, request)
+  assert.equal(retry.data.already_authorized, true)
+  assert.equal(retry.data.credit_note.id, first.data.credit_note.id)
+  assert.equal(await creditedCents(invoice.id), 20000)
+
+  const changed = await beginNote(invoice, { ...request, amount_cents: 5000 })
+  assert.equal(changed.error.code, "idempotency_conflict")
+  const { invoice: other } = await authorizedInvoice("test", "1000.00")
+  assert.equal((await beginNote(other, request)).error.code, "idempotency_conflict")
+})
+
+test("sin clave, la misma parcial no se emite dos veces", async () => {
+  const { invoice } = await authorizedInvoice("test", "1000.00")
+  const first = await beginNote(invoice, { amount_cents: 20000 })
+  await authorizeNote(first.data.credit_note.id, 32)
+  const retry = await beginNote(invoice, { amount_cents: 20000 })
+  assert.equal(retry.error.code, "possible_duplicate_credit_note")
+  assert.equal(retry.error.details.credit_note_id, first.data.credit_note.id)
+  // Ni pidiendo la repetición sin clave.
+  assert.equal(
+    (await beginNote(invoice, { amount_cents: 20000, confirm_repeat: true })).error.code,
+    "possible_duplicate_credit_note",
+  )
+  assert.equal(await creditedCents(invoice.id), 20000)
+})
+
+test("dos parciales legítimas se emiten, y dos iguales seguidas piden confirmación", async () => {
+  const { invoice } = await authorizedInvoice("test", "1000.00")
+  const first = await beginNote(invoice, { amount_cents: 20000, idempotency_key: crypto.randomUUID() })
+  await authorizeNote(first.data.credit_note.id, 33)
+  const different = await beginNote(invoice, { amount_cents: 30000, idempotency_key: crypto.randomUUID() })
+  assert.equal(different.ok, true, JSON.stringify(different))
+  await authorizeNote(different.data.credit_note.id, 34)
+
+  const equal = { amount_cents: 20000, idempotency_key: crypto.randomUUID() }
+  assert.equal((await beginNote(invoice, equal)).error.code, "possible_duplicate_credit_note")
+  const confirmed = await beginNote(invoice, { ...equal, confirm_repeat: true })
+  assert.equal(confirmed.ok, true, JSON.stringify(confirmed))
+  await authorizeNote(confirmed.data.credit_note.id, 35)
+  // El reintento de la confirmada, con o sin el aviso, devuelve la misma.
+  assert.equal((await beginNote(invoice, equal)).data.credit_note.id, confirmed.data.credit_note.id)
+  assert.equal(await creditedCents(invoice.id), 70000)
+
+  // Pasado el rato, otra igual con clave nueva ya no parece un reintento.
+  await db.query("UPDATE public.accounting_credit_notes SET authorized_at = now() - interval '1 day' WHERE invoice_id = $1", [invoice.id])
+  assert.equal((await beginNote(invoice, { amount_cents: 20000, idempotency_key: crypto.randomUUID() })).ok, true)
+})
+
+test("una nota abierta no se retoma con otro importe, detalle ni clave", async () => {
+  const { invoice } = await authorizedInvoice("test", "1000.00")
+  const key = crypto.randomUUID()
+  const open = await beginNote(invoice, { amount_cents: 20000, idempotency_key: key })
+  for (const extra of [
+    { amount_cents: 5000 },
+    { amount_cents: 20000, description: "Otro ajuste" },
+    { amount_cents: 20000, idempotency_key: crypto.randomUUID() },
+    { amount_cents: 20000, voucher_date: "2026-01-01" },
+    { mode: "total" },
+  ]) {
+    const result = await beginNote(invoice, extra)
+    assert.equal(result.error?.code, "credit_note_in_progress", JSON.stringify([extra, result]))
+    assert.match(result.error.message, /200\.00/)
+    assert.equal(result.error.details.idempotency_key, key)
+  }
+  // La web reintenta la nota abierta sin clave.
+  const web = await beginNote(invoice, { amount_cents: 20000 }, WEB_ADMIN)
+  assert.equal(web.data.credit_note.id, open.data.credit_note.id)
+})
+
+test("una nota abierta sin clave adopta la del reintento", async () => {
+  const { invoice } = await authorizedInvoice("test", "1000.00")
+  const open = await beginNote(invoice, { amount_cents: 20000 })
+  const request = { amount_cents: 20000, idempotency_key: crypto.randomUUID() }
+  assert.equal((await beginNote(invoice, request)).data.credit_note.id, open.data.credit_note.id)
+  await authorizeNote(open.data.credit_note.id, 36)
+  assert.equal((await beginNote(invoice, request)).data.already_authorized, true)
+})
+
+test("una nota rechazada libera su clave y un importe cero no pasa", async () => {
+  const { invoice } = await authorizedInvoice("test", "1000.00")
+  const request = { amount_cents: 20000, idempotency_key: crypto.randomUUID() }
+  const first = await beginNote(invoice, request)
+  await call(WEB_ADMIN, "accounting_credit_note_complete", { credit_note_id: first.data.credit_note.id, status: "rejected" })
+  const retry = await beginNote(invoice, request)
+  assert.equal(retry.data.resumed, false)
+  assert.notEqual(retry.data.credit_note.id, first.data.credit_note.id)
+  assert.equal((await beginNote(invoice, { amount_cents: 0 })).error.code, "invalid_amount")
+  assert.equal((await beginNote(invoice, {})).error.code, "invalid_amount")
+  assert.equal((await beginNote(invoice, { amount_cents: 1, idempotency_key: "x" })).error.code, "invalid_idempotency_key")
+})
+
+test("un cobro con número de factura manual no se factura de nuevo", async () => {
+  const paymentId = await payment()
+  await db.query("UPDATE public.accounting_client_payments SET invoice_number = 'C 00003-00000001' WHERE id = $1", [paymentId])
+  const blocked = await call(MCP_ADMIN, "accounting_invoice_begin", beginRequest(paymentId, "production"))
+  assert.equal(blocked.error?.code, "manual_invoice_exists")
+  const { rows } = await db.query("SELECT count(*)::int AS n FROM public.accounting_invoices WHERE payment_id = $1", [paymentId])
+  assert.equal(rows[0].n, 0)
+  await db.query("UPDATE public.accounting_client_payments SET invoice_number = ' ' WHERE id = $1", [paymentId])
+  assert.equal((await call(MCP_ADMIN, "accounting_invoice_begin", beginRequest(paymentId, "production"))).ok, true)
 })

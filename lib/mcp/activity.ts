@@ -224,6 +224,14 @@ export async function getMcpActivity(
   }
 }
 
+// Motivos por los que la base no anula un movimiento contable.
+const VOID_DENIALS: Record<string, string> = {
+  payment_has_invoice:
+    "No se anuló: este cobro tiene comprobantes de ARCA. Si hay que corregir la factura, emití una nota de crédito desde el cobro en Contabilidad.",
+  record_edited_after:
+    "No se anuló: alguien editó este movimiento después de registrarlo y se perderían esos cambios. Si igual querés borrarlo, hacelo desde Contabilidad.",
+}
+
 export async function voidMcpOperation(
   session: McpWebSession,
   operationId: string,
@@ -253,6 +261,8 @@ export async function voidMcpOperation(
   try {
     const envelope = parseMcpRpcEnvelope(data)
     if (!envelope.ok) {
+      const reason = VOID_DENIALS[envelope.error.code]
+      if (reason) throw new McpWebError("NOT_APPROVABLE", reason, 409)
       throw mapSupabaseMcpError(envelope.error)
     }
 

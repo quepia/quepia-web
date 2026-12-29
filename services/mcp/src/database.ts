@@ -162,19 +162,19 @@ const INVOICE_ERRORS: WebErrorMessages = {
   service: "El servicio de facturación",
   timeoutCode: "invoice_timeout",
   timeout:
-    "La factura se sigue procesando y puede haberse emitido. Repetí el mismo pedido, sin cambiar ningún dato, para obtener el resultado.",
+    "La factura se sigue procesando y puede haberse emitido. Repetí la misma llamada con el mismo payment_id: devuelve esa factura, no emite otra.",
   unreachableCode: "invoice_service_unreachable",
   unreachable:
-    "Se cortó la comunicación con el servicio de facturación y no sabemos si llegó a emitir. Repetí el mismo pedido, sin cambiar ningún dato.",
+    "Se cortó la conexión con el servicio de facturación y no se sabe si la factura se emitió. Repetí la misma llamada con el mismo payment_id: devuelve esa factura, no emite otra.",
   invalidCode: "invalid_invoice_response",
 };
 
 const CREDIT_NOTE_ERRORS: WebErrorMessages = {
   ...INVOICE_ERRORS,
   timeout:
-    "La nota de crédito se sigue procesando y puede haberse emitido. Antes de repetir, sobre todo si es parcial, comprobá en el panel de facturación si ya figura.",
+    "La nota de crédito se sigue procesando y puede haberse emitido. Repetí la misma llamada con la misma idempotency_key para conocer su resultado. No uses una clave nueva: podría emitir otra nota.",
   unreachable:
-    "Se cortó la comunicación con el servicio de facturación y no sabemos si llegó a emitir. Antes de repetir, sobre todo si la nota es parcial, comprobá en el panel si ya figura.",
+    "Se cortó la conexión con el servicio de facturación y no se sabe si la nota de crédito se emitió. Repetí la misma llamada con la misma idempotency_key. No uses una clave nueva: podría emitir otra nota.",
 };
 
 const SOCIAL_PUBLISHING_ERRORS: WebErrorMessages = {

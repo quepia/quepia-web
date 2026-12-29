@@ -148,6 +148,18 @@ describe("accounting_issue_credit_note", () => {
     ).toBe(false);
   });
 
+  it("rejects zero amounts and an unkeyed repeat", () => {
+    const base = { invoice_id: INVOICE_ID, description: "Ajuste", mode: "partial" };
+    const key = "77777777-7777-4777-8777-777777777777";
+    const parse = (extra: object) => issueCreditNoteInputSchema.safeParse({ ...base, ...extra }).success;
+    expect(parse({ amount: "0" })).toBe(false);
+    expect(parse({ amount: "0.00" })).toBe(false);
+    expect(parse({ amount: "200.00", idempotency_key: key })).toBe(true);
+    expect(parse({ amount: "200.00", idempotency_key: "x" })).toBe(false);
+    expect(parse({ amount: "200.00", confirm_repeat: true })).toBe(false);
+    expect(parse({ amount: "200.00", confirm_repeat: true, idempotency_key: key })).toBe(true);
+  });
+
   it("forwards the request to the web issuer", async () => {
     const database = databaseMock(
       accessContext({ capabilities: new Set(["accounting.invoice.write"]) }),
@@ -158,7 +170,12 @@ describe("accounting_issue_credit_note", () => {
       tokenVerifier,
       databaseFactory: databaseFactory(database),
     });
-    const toolArguments = { invoice_id: INVOICE_ID, mode: "total", description: "Anulación" };
+    const toolArguments = {
+      invoice_id: INVOICE_ID,
+      mode: "total",
+      description: "Anulación",
+      idempotency_key: "77777777-7777-4777-8777-777777777777",
+    };
 
     await withHttpServer(app, async (baseUrl) => {
       const response = await postMcp(baseUrl, {

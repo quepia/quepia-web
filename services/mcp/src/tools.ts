@@ -54,6 +54,7 @@ import {
   tasksPreviewBatchUpdateInputSchema,
   updateSubtaskInputSchema,
   updateTaskInputSchema,
+  voidAccountingOperationInputSchema,
   voidOperationInputSchema,
 } from "./schemas.js";
 import {
@@ -1111,7 +1112,7 @@ export function createMcpServer(
       {
         title: "Issue the ARCA invoice for a client payment",
         description: descriptionWithWarning(
-          "Issues the electronic invoice (Factura C) in ARCA for one payment already recorded as paid in ARS, using the payment_id returned by accounting_record_income. This creates a real fiscal document that cannot be deleted, only corrected with a credit note, so call it only when the user asked to invoice that payment in this conversation, and confirm the receiver first: consumidor_final without document unless the user gave a CUIT or DNI. The service period defaults to the payment's month and the invoice date to today in Buenos Aires. description is the product or service line printed on the PDF (ARCA does not receive it); pass the user's wording when they give one, otherwise it defaults to the services of that month. Repeating the call for the same payment_id never issues twice: it returns the existing invoice or resumes the same reserved number. Report outcome, voucher number, CAE and environment back to the user; an environment of test means ARCA homologation with no fiscal validity.",
+          "Issues the electronic invoice (Factura C) in ARCA for one payment already recorded as paid in ARS, using the payment_id returned by accounting_record_income. This creates a real fiscal document that cannot be deleted, only corrected with a credit note, so call it only when the user asked to invoice that payment in this conversation, and confirm the receiver first: consumidor_final without document unless the user gave a CUIT or DNI. The service period defaults to the payment's month and the invoice date to today in Buenos Aires. description is the product or service line printed on the PDF (ARCA does not receive it); pass the user's wording when they give one, otherwise it defaults to the services of that month. A payment whose invoice_number was typed by hand is rejected with manual_invoice_exists. Repeating the call for the same payment_id never issues twice: it returns the existing invoice or resumes the same reserved number. Report outcome, voucher number, CAE and environment back to the user; an environment of test means ARCA homologation with no fiscal validity.",
         ),
         inputSchema: issueInvoiceInputSchema,
         outputSchema: rpcEnvelopeOutputSchema,
@@ -1138,7 +1139,7 @@ export function createMcpServer(
       {
         title: "Issue an ARCA credit note for an invoice",
         description: descriptionWithWarning(
-          "Issues a credit note (Nota de Crédito C) in ARCA against an invoice issued by this system, identified by invoice_id (the invoice.id that accounting_issue_invoice returns; calling accounting_issue_invoice again with the same payment_id returns it without issuing). ARCA never cancels an invoice: this credit note is itself a real fiscal document that cannot be deleted, so call it only when the user explicitly asked to correct or cancel that invoice in this conversation, and confirm mode and amount first. mode total credits the whole invoice and frees the payment to be invoiced again; mode partial credits amount (pesos, e.g. 1500.50). Notes never exceed the invoice total. description is the line printed on the PDF. Repeating the call for the same invoice while a note is unconfirmed resumes that note and never issues twice. Report the outcome, number, CAE and environment; test means ARCA homologation with no fiscal validity.",
+          "Issues a credit note (Nota de Crédito C) in ARCA against an invoice issued by this system, identified by invoice_id (the invoice.id that accounting_issue_invoice returns; calling accounting_issue_invoice again with the same payment_id returns it without issuing). ARCA never cancels an invoice: this credit note is itself a real fiscal document that cannot be deleted, so call it only when the user explicitly asked to correct or cancel that invoice in this conversation, and confirm mode and amount first. mode total credits the whole invoice and frees the payment to be invoiced again; mode partial credits amount (pesos, e.g. 1500.50). Notes never exceed the invoice total. description is the line printed on the PDF. Send a new idempotency_key for each note and reuse that same key, with the same arguments, whenever you retry: it returns the original note instead of issuing another, while a different key or no key can issue a second one. A request that differs from an unconfirmed note is rejected; finish that note first. On possible_duplicate_credit_note show the existing note to the user and do not retry unless they confirm they want another. Report the outcome, number, CAE and environment; test means ARCA homologation with no fiscal validity.",
         ),
         inputSchema: issueCreditNoteInputSchema,
         outputSchema: rpcEnvelopeOutputSchema,
@@ -1165,9 +1166,9 @@ export function createMcpServer(
       {
         title: "Void an MCP accounting write",
         description: descriptionWithWarning(
-          "Undoes a movement recorded by this MCP by removing the row that operation created. It cannot touch accounting entered by a person.",
+          "Undoes a movement recorded by this MCP by removing the row that operation created. It cannot touch accounting entered by a person. It refuses with record_edited_after, listing the changes, when someone edited the row later, and with payment_has_invoice when an income has ARCA vouchers: those are corrected with a credit note, never deleted.",
         ),
-        inputSchema: voidOperationInputSchema,
+        inputSchema: voidAccountingOperationInputSchema,
         outputSchema: rpcEnvelopeOutputSchema,
         annotations: {
           readOnlyHint: false,
@@ -1231,7 +1232,7 @@ export function createMcpServer(
       {
         title: "Confirm a subscription charge",
         description: descriptionWithWarning(
-          "Records one real debit of a subscription as an expense (type subscription, the subscription's category and account) for its next pending billing period, or for period when given, and changes the account balance. amount defaults to the subscription amount; when the real debit differed, pass the real amount, and pass update_subscription_amount true only if the user says the new price is permanent. Each period can be confirmed once. It returns an operation_id: undo a wrong confirmation with accounting_void_operation, which deletes the expense and leaves the period pending again. Only confirm debits the user reported in this conversation.",
+          "Records one real debit of a subscription as an expense (type subscription, the subscription's category and account) for its next pending billing period, or for period when given, and changes the account balance. amount defaults to the subscription amount; when the real debit differed, pass the real amount, and pass update_subscription_amount true only if the user says the new price is permanent. Each period can be confirmed once, and retrying with the same idempotency_key returns the original result. On possible_duplicate_charge nothing was recorded: ask the user whether it is a different debit and only then repeat with period. It returns an operation_id: undo a wrong confirmation with accounting_void_operation, which deletes the expense and leaves the period pending again. Only confirm debits the user reported in this conversation.",
         ),
         inputSchema: confirmSubscriptionChargeInputSchema,
         outputSchema: rpcEnvelopeOutputSchema,
