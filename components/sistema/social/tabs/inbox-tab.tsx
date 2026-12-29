@@ -2,11 +2,12 @@
 
 import { useVisiblePolling } from "@/lib/hooks/use-visible-polling"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Bot, Lock, MessageCircle, MessagesSquare, Send, StickyNote, User } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 import { formatDateTime, paramsQuery, relativeAge, socialFetch, useSocialData, SocialApiError } from "../social-api"
 import { Button, Empty, ErrorState, Loading, MetricTile, PLATFORM_LABEL, Select } from "../social-ui"
+import { friendlyZernioError } from "@/lib/zernio/friendly-error"
 import type { TabProps } from "../social-module"
 
 type ThreadRow = {
@@ -36,6 +37,7 @@ type AttentionResult = { result: {
 } }
 
 const STATUS_LABEL: Record<string, string> = { new: "Nuevo", assigned: "Asignado", in_progress: "En atención", waiting: "Esperando respuesta", resolved: "Resuelto" }
+const DELIVERY_LABEL: Record<string, string> = { sent: "enviado", delivered: "entregado", read: "leído", failed: "no entregado", pending: "enviando" }
 const ORIGIN_LABEL: Record<string, string> = {
   contact: "Contacto", quepia_admin: "Admin (Quepia)", zernio_automation: "Automatización", zernio_human: "Humano en Zernio", external_unknown: "Autoría desconocida",
 }
@@ -122,6 +124,19 @@ function ThreadPanel({ threadId, onChanged }: { threadId: string; onChanged: () 
   const data = detail.data
   const lastInbound = useMemo(() => [...(data?.interactions ?? [])].reverse().find((item) => item.direction === "inbound"), [data])
 
+  // El envío termina del lado del servidor: mientras esté en curso se consulta
+  // seguido, hasta 45 s. Después alcanza con el aviso y la actualización normal.
+  const { reload } = detail
+  const inFlight = data?.outbox.filter((item) => ["pending", "sending", "ambiguous"].includes(item.status)).map((item) => item.id).join(",") ?? ""
+  const [slowFor, setSlowFor] = useState("")
+  useEffect(() => {
+    if (!inFlight) return
+    const timer = setTimeout(() => setSlowFor(inFlight), 45_000)
+    return () => clearTimeout(timer)
+  }, [inFlight])
+  const slow = Boolean(inFlight) && slowFor === inFlight
+  useVisiblePolling(reload, slow ? 30_000 : 2_500, Boolean(inFlight) && !detail.loading)
+
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true)
     setError(null)
@@ -166,7 +181,7 @@ function ThreadPanel({ threadId, onChanged }: { threadId: string; onChanged: () 
               <div className="mb-0.5 flex items-center gap-1 text-[11px] text-[#a3a3a3]">
                 {item.origin === "zernio_automation" ? <Bot className="h-3 w-3" /> : <User className="h-3 w-3" />}
                 {item.direction === "inbound" ? (item.author_name || `@${item.author_username ?? "contacto"}`) : ORIGIN_LABEL[item.origin]}
-                · {formatDateTime(item.occurred_at)}{item.delivery_status ? ` · ${item.delivery_status}` : ""}
+                · {formatDateTime(item.occurred_at)}{item.delivery_status ? ` · ${DELIVERY_LABEL[item.delivery_status] ?? item.delivery_status}` : ""}
               </div>
               {item.is_deleted ? <em className="text-[#a3a3a3]">Mensaje eliminado por el remitente</em> : <p className="whitespace-pre-wrap text-white/85">{item.body}</p>}
               {item.attachments.length > 0 && <div className="mt-1 text-[11px] text-[#a3a3a3]">Adjuntos: {item.attachments.map((attachment) => attachment.original_type || attachment.type).join(", ")}</div>}
@@ -191,7 +206,7 @@ function ThreadPanel({ threadId, onChanged }: { threadId: string; onChanged: () 
           </div>
           {data.outbox.filter((item) => item.status !== "sent").map((item) => (
             <p key={item.id} className={cn("mt-2 text-xs", item.status === "failed" ? "text-red-300" : "text-amber-300")}>
-              {item.status === "ambiguous" ? "Envío sin confirmar: se está conciliando con Zernio antes de permitir reenviar." : item.status === "failed" ? `No enviado: ${item.last_error}` : "Enviando…"}
+              {item.status === "ambiguous" ? "Envío sin confirmar: se está conciliando con Zernio antes de permitir reenviar." : item.status === "failed" ? `No enviado: ${friendlyZernioError(item.last_error)}` : slow ? "Está tardando más de lo normal. Sigue en cola y se reintenta solo: no hace falta escribirlo de nuevo." : "Enviando…"}
             </p>
           ))}
           <ErrorState error={error} />

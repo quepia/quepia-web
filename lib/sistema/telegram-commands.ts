@@ -5,6 +5,7 @@ import { notifyTaskAssignment } from '@/lib/sistema/actions/notifications'
 import { sendProposalEmail } from '@/lib/sistema/actions/proposals'
 import { syncEfemeridesCalendarioActual } from '@/lib/sistema/actions/efemerides'
 import { createProjectFromLead } from '@/lib/sistema/actions/crm'
+import { shortIdRange } from '@/lib/sistema/short-id'
 import { getTaskDeadlineDateKey, toTaskDeadlineTimestamp } from '@/lib/sistema/task-deadlines'
 
 // ─── Utilities ────────────────────────────────────────────────────────────────
@@ -23,17 +24,20 @@ async function expandIdFromTable(
   table: string,
   prefix: string
 ): Promise<string | null> {
-  if (prefix.length === 36) return prefix
+  const range = shortIdRange(prefix)
+  if (!range) return null
+  if (range.from === range.to) return range.from
 
   const { data, error } = await supabase
     .from(table)
     .select('id')
-    .ilike('id', `${prefix}%`)
-    .limit(1)
-    .single()
+    .gte('id', range.from)
+    .lte('id', range.to)
+    .limit(2)
 
-  if (error || !data) return null
-  return data.id
+  // Dos coincidencias: no se adivina a cuál se refería.
+  if (error || data?.length !== 1) return null
+  return data[0].id
 }
 
 function prioLabel(p: string | null) {

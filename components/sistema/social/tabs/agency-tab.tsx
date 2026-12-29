@@ -51,6 +51,8 @@ export function AgencyTab({ scope, scopes }: TabProps) {
 
   return (
     <div className="space-y-4">
+      {attention.error && <ErrorState error={new Error("No se pudieron cargar los pendientes de respuesta.")} onRetry={attention.reload} />}
+      {coverage.error && <ErrorState error={new Error("No se pudo cargar la salud de las cuentas ni el estado de la sincronización.")} onRetry={coverage.reload} />}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-6">
         <MetricTile label="Publicaciones" value={data.comparison.posts_published?.current} delta={delta(data.comparison.posts_published)} hint="Una publicación multiplataforma cuenta una vez por cuenta." />
         <MetricTile label="Pendientes sin responder" value={attention.data?.result.pending_now.threads} hint="Hilos con mensajes/comentarios entrantes sin respuesta, incluidos los sin asignar." />

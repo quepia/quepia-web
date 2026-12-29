@@ -82,7 +82,7 @@ export function AnalyticsTab({ scope }: TabProps) {
           ]} />
         </div>
       }>
-        {series.loading && !series.data ? <Loading /> : <ErrorState error={series.error} />}
+        {series.loading && !series.data ? <Loading /> : <ErrorState error={series.error} onRetry={series.reload} />}
         {series.data && (
           <>
             <LineChart title={metric === "followers" ? "Seguidores acumulados de las cuentas del alcance" : `Total por ${granularity === "day" ? "día" : granularity === "week" ? "semana" : "mes"}`}
@@ -96,6 +96,7 @@ export function AnalyticsTab({ scope }: TabProps) {
         )}
       </Panel>
       <Panel title="Insights de cuenta (Instagram)" description={overview.data?.result.account_insights.note}>
+        {overview.loading && !overview.data ? <Loading /> : <ErrorState error={overview.error} onRetry={overview.reload} />}
         {overview.data && overview.data.result.account_insights.rows.length === 0 && <p className="text-sm text-[#a3a3a3]">Sin ventanas de insights contenidas en el período (se sincronizan ventanas de 7 y 30 días completos).</p>}
         <div className="grid gap-2 md:grid-cols-4">
           {overview.data?.result.account_insights.rows.map((row) => (

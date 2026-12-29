@@ -17,6 +17,7 @@ import {
   SquareCheck,
   TrendingUp,
 } from "lucide-react"
+import { useConfirm } from "@/components/ui/confirm-provider"
 import type { McpActivityEntry, McpActivityKind } from "@/lib/mcp/activity"
 
 interface VoidApiResponse {
@@ -92,6 +93,7 @@ function formatTimestamp(value: string | null): string {
     return "—"
   }
   return new Intl.DateTimeFormat("es-AR", {
+    timeZone: "America/Argentina/Cordoba",
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",
@@ -125,6 +127,8 @@ export function ActivityList({
 
 function ActivityRow({ entry }: { entry: McpActivityEntry }) {
   const router = useRouter()
+  const { confirm } = useConfirm()
+  const isTask = entry.module === "tasks"
   const [isVoiding, setIsVoiding] = useState(false)
   const [voided, setVoided] = useState(entry.status === "voided")
   const [message, setMessage] = useState<string | null>(null)
@@ -132,6 +136,16 @@ function ActivityRow({ entry }: { entry: McpActivityEntry }) {
   const Icon = KIND_ICONS[entry.kind]
 
   async function voidOperation() {
+    const accepted = await confirm({
+      title: isTask ? "¿Anular este cambio?" : "¿Anular este movimiento?",
+      description: isTask
+        ? `Se deshace “${entry.description ?? entry.taskTitle ?? KIND_LABELS[entry.kind]}”${entry.rowCount && entry.rowCount > 1 ? ` y sus ${entry.rowCount} filas` : ""} en el tablero.`
+        : `Se anula ${formatAmount(entry.amount, entry.currency)} y se corrige el saldo de la cuenta.`,
+      confirmText: "Anular",
+      cancelText: "Volver",
+      tone: "danger",
+    })
+    if (!accepted) return
     setIsVoiding(true)
     setMessage(null)
 
@@ -162,17 +176,17 @@ function ActivityRow({ entry }: { entry: McpActivityEntry }) {
       if (!response.ok || !result.ok) {
         setMessage(
           result.error?.message ??
-            "No se pudo anular el movimiento. Volvé a cargar la página.",
+            `No se pudo anular el ${isTask ? "cambio" : "movimiento"}. Volvé a cargar la página.`,
         )
         return
       }
 
       setVoided(true)
-      setMessage("Movimiento anulado y saldo corregido.")
+      setMessage(isTask ? "Cambio anulado." : "Movimiento anulado y saldo corregido.")
       router.refresh()
     } catch {
       setMessage(
-        "No pudimos contactar al control plane. El movimiento sigue registrado.",
+        "Se cortó la conexión y no sabemos si se anuló. Volvé a cargar la página para ver cómo quedó.",
       )
     } finally {
       setIsVoiding(false)

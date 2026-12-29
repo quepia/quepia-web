@@ -29,7 +29,7 @@ export const GET = adminRoute(async ({ request }) => {
   for (const result of [accounts, tasks, projects, oldest, failing]) if (result.error) throw result.error
 
   let query = admin.from("sistema_zernio_publications")
-    .select("id, zernio_post_id, project_id, task_id, content, scheduled_for, timezone, status, account_ids, platform_results, error_message, created_at, updated_at, last_verified_at, last_sync_error, task:sistema_tasks(titulo), project:sistema_projects(nombre)", { count: "exact" })
+    .select("id, zernio_post_id, project_id, task_id, content, scheduled_for, timezone, status, account_ids, platform_results, error_message, created_at, updated_at, last_verified_at, last_sync_error, task:sistema_tasks(titulo, task_type), project:sistema_projects(nombre)", { count: "exact" })
   if (status) query = query.eq("status", status)
   if (account) query = query.contains("account_ids", [account])
   if (search) {

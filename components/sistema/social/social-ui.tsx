@@ -3,6 +3,7 @@
 import { useMemo, useState, type ReactNode } from "react"
 import { AlertTriangle, CircleDashed, CircleSlash, Clock, HelpCircle, Info, Loader2, ShieldAlert } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { friendlyZernioError } from "@/lib/zernio/friendly-error"
 import { formatValue, type SocialApiError } from "./social-api"
 
 export const SERIES_COLOR = "#159e9b" // validado sobre #0a0a0a (L y contraste)
@@ -54,7 +55,7 @@ export function ErrorState({ error, onRetry }: { error: SocialApiError | Error |
     <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-500/20 bg-red-500/[0.06] px-3 py-2 text-sm text-red-200">
       {forbidden ? <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" /> : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />}
       <div className="flex-1">
-        <p>{forbidden ? "Este módulo es exclusivo de administradores globales activos de Quepia." : error.message}</p>
+        <p>{forbidden ? "Este módulo es exclusivo de administradores globales activos de Quepia." : friendlyZernioError(error.message)}</p>
         {"code" in error && error.code && !forbidden && <p className="text-xs text-red-200/60">Código: {String(error.code)}</p>}
       </div>
       {onRetry && !forbidden && <button onClick={onRetry} className="text-xs underline">Reintentar</button>}

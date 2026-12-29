@@ -1,9 +1,11 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { AlertTriangle, Pause, Play, Plus, TestTube2 } from "lucide-react"
 import { paramsQuery, socialFetch, useSocialData, SocialApiError } from "../social-api"
 import { Button, Empty, ErrorState, Loading, Panel, PLATFORM_LABEL, Select } from "../social-ui"
+import { useVisiblePolling } from "@/lib/hooks/use-visible-polling"
+import { friendlyZernioError } from "@/lib/zernio/friendly-error"
 import type { TabProps } from "../social-module"
 
 type Conflict = { automation_id: string; name: string; status: string; severity: "blocking" | "warning"; reason: string }
@@ -33,6 +35,16 @@ export function AutomationsTab({ scope, scopes }: TabProps) {
   const [creating, setCreating] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const current = list.data?.automations.find((item) => item.id === selected) ?? null
+  // Activar y pausar termina en Zernio: se consulta seguido hasta 45 s.
+  const changing = list.data?.automations.filter((item) => ["pending_activation", "pending_pause"].includes(item.status)).map((item) => `${item.id}:${item.status}`).join(",") ?? ""
+  const [slowFor, setSlowFor] = useState("")
+  useEffect(() => {
+    if (!changing) return
+    const timer = setTimeout(() => setSlowFor(changing), 45_000)
+    return () => clearTimeout(timer)
+  }, [changing])
+  const slow = Boolean(changing) && slowFor === changing
+  useVisiblePolling(list.reload, slow ? 30_000 : 2_500, Boolean(changing) && !list.loading)
 
   return (
     <div className="space-y-4">
@@ -42,6 +54,7 @@ export function AutomationsTab({ scope, scopes }: TabProps) {
       </p>
       <div className="flex justify-end"><Button onClick={() => { setCreating(true); setSelected(null) }}><Plus className="h-4 w-4" /> Nueva regla</Button></div>
       {creating && <AutomationEditor scopes={scopes} admins={inventory.data?.admins ?? []} onDone={(id) => { setCreating(false); list.reload(); if (id) setSelected(id) }} />}
+      {slow && <p role="status" className="text-xs text-amber-200">Zernio está tardando en confirmar el cambio. Sigue en cola y se reintenta solo.</p>}
       <Panel title="Reglas">
         {list.loading && !list.data ? <Loading /> : <ErrorState error={list.error} onRetry={list.reload} />}
         {list.data && list.data.automations.length === 0 && <Empty>No hay reglas en este alcance.</Empty>}
@@ -206,7 +219,7 @@ function AutomationDetail({ automation, scopes, admins, onChanged }: { automatio
       </>
     )}>
       {!managed && <p className="mb-3 text-xs text-amber-200">Regla creada fuera de Quepia en esta cuenta. Se muestra para detectar conflictos y doble motor; se administra desde Zernio.</p>}
-      {automation.last_error && <p className="mb-3 text-xs text-red-300">Último error: {automation.last_error}</p>}
+      {automation.last_error && <p className="mb-3 text-xs text-red-300">Último error: {friendlyZernioError(automation.last_error)}</p>}
       {automation.conflicts.length > 0 && (
         <ul className="mb-3 space-y-1 text-xs">
           {automation.conflicts.map((conflict) => (

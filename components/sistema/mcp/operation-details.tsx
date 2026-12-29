@@ -28,6 +28,13 @@ const STATUS_LABELS: Record<McpExpenseOperation["status"], string> = {
   revoked: "Revocada",
 }
 
+function formatExpiration(value: string) {
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString("es-AR", {
+    timeZone: "America/Argentina/Cordoba", dateStyle: "medium", timeStyle: "short",
+  })
+}
+
 function terminalState(operation: McpExpenseOperation) {
   if (operationIsExpired(operation)) {
     return {
@@ -130,7 +137,7 @@ export function OperationDetails({
         <div className="grid gap-px bg-white/10 sm:grid-cols-2">
           <Detail label="Estado" value={STATUS_LABELS[operation.status]} />
           <Detail label="Riesgo" value={String(operation.riskLevel)} />
-          <Detail label="Expiración" value={operation.expiresAt} />
+          <Detail label="Expiración" value={formatExpiration(operation.expiresAt)} />
           <Detail label="Hash del payload" value={operation.payloadHash} mono />
         </div>
 

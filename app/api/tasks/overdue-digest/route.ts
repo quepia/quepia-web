@@ -185,7 +185,7 @@ export async function GET(request: Request) {
       })
       const todayTasks = userTasks.filter((task) => getTaskDeadlineDateKey(task) === todayKey)
 
-      if (!user?.email || overdueTasks.length === 0 || !emailEnabled || alreadySent.has(userId)) {
+      if (!user?.email || overdueTasks.length === 0 || (!emailEnabled && !inAppEnabled) || alreadySent.has(userId)) {
         skipped += 1
         continue
       }
@@ -201,7 +201,8 @@ export async function GET(request: Request) {
         }
       })
 
-      const emailResult = await sendEmail({
+      // El aviso interno y el correo son independientes: apagar uno no apaga el otro.
+      const emailResult = !emailEnabled ? null : await sendEmail({
         type: "daily_digest",
         to: user.email,
         data: {
@@ -214,20 +215,19 @@ export async function GET(request: Request) {
         },
       })
 
-      if (!emailResult.success) {
-        failed += 1
+      if (emailResult && !emailResult.success) {
         console.error("[OverdueDigest] Email failed:", {
           userId,
           email: user.email,
           error: emailResult.error,
         })
-        continue
       }
 
       const overdueTitle = `Tenés ${overdueTasks.length} tarea${overdueTasks.length === 1 ? "" : "s"} vencida${overdueTasks.length === 1 ? "" : "s"}`
 
+      let inAppFailed = false
       if (inAppEnabled) {
-        await supabase.from("sistema_notifications").insert({
+        const { error: notificationError } = await supabase.from("sistema_notifications").insert({
           user_id: userId,
           type: "system",
           title: overdueTitle,
@@ -240,6 +240,16 @@ export async function GET(request: Request) {
             dueTodayTaskIds: todayTasks.map((task) => task.id),
           },
         })
+        if (notificationError) {
+          inAppFailed = true
+          console.error("[OverdueDigest] In-app notification failed:", { userId, error: notificationError.message })
+        }
+      }
+
+      // Sin registrar la corrida, un nuevo intento del día puede completar lo que faltó.
+      if (inAppFailed || (emailResult && !emailResult.success)) {
+        failed += 1
+        continue
       }
 
       const { error: runError } = await supabase
@@ -250,7 +260,7 @@ export async function GET(request: Request) {
           notification_date: todayKey,
           overdue_task_ids: overdueTasks.map((task) => task.id),
           due_today_task_ids: todayTasks.map((task) => task.id),
-          email_id: "id" in emailResult ? emailResult.id || null : null,
+          email_id: emailResult && "id" in emailResult ? emailResult.id || null : null,
         })
 
       if (runError) {

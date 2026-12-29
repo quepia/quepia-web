@@ -84,7 +84,7 @@ export function AiTab({ scope, scopes }: TabProps) {
         {openRun && <AnalysisReport key={openRun} runId={openRun} />}
       </div>
       <Panel title="Análisis anteriores">
-        {history.loading && !history.data ? <Loading /> : <ErrorState error={history.error} />}
+        {history.loading && !history.data ? <Loading /> : <ErrorState error={history.error} onRetry={history.reload} />}
         <ul className="space-y-1">
           {history.data?.map((row) => (
             <li key={row.id}>
@@ -127,13 +127,21 @@ function Section({ title, icon: Icon, items, kind, onRef }: { title: string; ico
 function AnalysisReport({ runId }: { runId: string }) {
   const stored = useSocialData<Stored>(`/api/admin/social/analyses/${runId}`)
   const [evidenceOpen, setEvidenceOpen] = useState<number | null>(null)
+  const [reviewing, setReviewing] = useState<string | null>(null)
+  const [reviewError, setReviewError] = useState<SocialApiError | null>(null)
   if (stored.loading && !stored.data) return <Loading label="Cargando análisis" />
-  if (!stored.data) return <ErrorState error={stored.error} />
+  if (!stored.data) return <ErrorState error={stored.error} onRetry={stored.reload} />
   const { run, evidence, insights } = stored.data
   const report = run.result
   const review = async (id: string, status: string) => {
-    await socialFetch(`/api/admin/social/insights/${id}`, { method: "PATCH", json: { status } })
-    stored.reload()
+    setReviewing(id)
+    setReviewError(null)
+    try {
+      await socialFetch(`/api/admin/social/insights/${id}`, { method: "PATCH", json: { status } })
+      stored.reload()
+    } catch (failure) {
+      setReviewError(failure instanceof SocialApiError ? failure : new SocialApiError(0, "network", "No se pudo guardar. Reintentá."))
+    } finally { setReviewing(null) }
   }
   return (
     <Panel title={run.question} description={`${formatDateTime(run.started_at)} · ${run.actor_name} · modelo ${run.model ?? "—"} · ${run.prompt_version ?? ""} · tokens ${run.input_tokens ?? "—"}/${run.output_tokens ?? "—"}${run.estimated_cost_usd !== null ? ` · USD ${run.estimated_cost_usd}` : " · costo no configurado"}`}>
@@ -162,8 +170,8 @@ function AnalysisReport({ runId }: { runId: string }) {
                 <span className="truncate text-[#a3a3a3]">{insight.statement}</span>
                 <span className="flex shrink-0 gap-1">
                   {["accepted", "rejected", "done"].map((status) => (
-                    <button key={status} onClick={() => review(insight.id, status)}
-                      className={cn("rounded px-1.5 py-0.5", insight.review_status === status ? "bg-white/15 text-white" : "text-[#a3a3a3] hover:bg-white/[0.06]")}>
+                    <button key={status} disabled={reviewing === insight.id} onClick={() => void review(insight.id, status)}
+                      className={cn("rounded px-1.5 py-0.5 disabled:opacity-40", insight.review_status === status ? "bg-white/15 text-white" : "text-[#a3a3a3] hover:bg-white/[0.06]")}>
                       {status === "accepted" ? "Aceptar" : status === "rejected" ? "Descartar" : "Hecho"}
                     </button>
                   ))}
@@ -171,6 +179,7 @@ function AnalysisReport({ runId }: { runId: string }) {
               </li>
             ))}
           </ul>
+          <ErrorState error={reviewError} />
         </div>
       )}
       <details className="mt-4" open={evidenceOpen !== null}>

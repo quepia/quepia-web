@@ -15,10 +15,11 @@ export function publishRequestId(store: Store, taskId: string, body: string, cre
 }
 
 /** ¿Quedó en duda si Zernio lo recibió? `response` es null si no llegó una respuesta legible. */
-export function isUncertainPublish(response: { details?: unknown } | null) {
+export function isUncertainPublish(response: { details?: unknown; publication?: { status?: string } } | null) {
   if (!response) return true
   const details = response.details as { outcome?: unknown } | undefined
-  return details?.outcome === "unconfirmed"
+  // «preparing» en una repetición: Zernio todavía no dijo si aquel envío le llegó.
+  return details?.outcome === "unconfirmed" || response.publication?.status === "preparing"
 }
 
 export function forgetPublishRequest(store: Store, taskId: string) {

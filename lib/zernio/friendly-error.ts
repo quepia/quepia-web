@@ -23,11 +23,14 @@ const RULES: Array<[RegExp, string]> = [
   [/unknown error|unexpected|internal (server )?error|try again|temporar|unavailable|estado 5\d\d|\b50[0-4]\b/i, "La red tuvo un problema momentáneo. Reintentá en unos minutos."],
 ]
 
-const SPANISH = /[áéíóúñ¿¡]|\b(el|la|los|las|un|una|para|este|esta|esa|ese|cuenta|publicación)\b/i
+const SPANISH = /[áéíóúñ¿¡]|\b(el|la|los|las|un|una|para|este|esta|esa|ese|cuenta|publicación|se|por|con|permitid[oa]|autorizad[oa]|pendiente|inexistente|operación)\b/i
 
 /** Mensaje para mostrar. Lo que ya está en español queda igual. */
 export function friendlyZernioError(message: string | null | undefined): string {
+  // Los mensajes propios se escribieron también para la IA: se saca su jerga.
   const text = String(message || "").trim()
+    .replace(/ con (social_retry_publication|una idempotency_key nueva)/g, "")
+    .replace(/ usá otra idempotency_key/g, " usá «Reutilizar como nueva»")
   if (!text) return "No se informó el motivo. Actualizá el estado y reintentá."
   if (SPANISH.test(text) && !/idempotency/i.test(text)) return text
   const rule = RULES.find(([pattern]) => pattern.test(text))

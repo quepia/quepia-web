@@ -4,6 +4,10 @@ import dynamic from "next/dynamic"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, CheckCircle2, Crop, ExternalLink, Film, Loader2, Pencil, Plus, Radio, RefreshCw, RotateCcw, Send, Sparkles, Timer, Trash2, X } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { useConfirm } from "@/components/ui/confirm-provider"
+import { useToast } from "@/components/ui/toast-provider"
+import { friendlyZernioError } from "@/lib/zernio/friendly-error"
+import { forgetPublishRequest, isUncertainPublish, publishRequestId } from "@/lib/zernio/publish-request"
 import { defaultZernioMediaEdit, type ZernioMediaEdit } from "@/lib/zernio/media-formats"
 import { ZERNIO_TIME_ZONE } from "@/lib/zernio/publishing-rules"
 import { ReelCoverPanel } from "@/components/sistema/quepia/reel-cover-panel"
@@ -135,8 +139,12 @@ const ASSET_STATUS_LABELS: Record<string, string> = {
   published: "Publicado",
 }
 
+const FIVE_MINUTES = 5 * 60_000
+/** Solo para sugerir horarios nuevos: uno ya guardado se muestra tal cual. */
+const roundUp = (timestamp: number) => Math.ceil(timestamp / FIVE_MINUTES) * FIVE_MINUTES
+
 function dateTimeLocalValue(timestamp: number) {
-  const date = new Date(Math.ceil(timestamp / (5 * 60_000)) * 5 * 60_000)
+  const date = new Date(timestamp)
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-CA", {
       timeZone: ZERNIO_TIME_ZONE,
@@ -155,15 +163,15 @@ function dateTimeLocalValue(timestamp: number) {
 }
 
 function defaultScheduleValue() {
-  return dateTimeLocalValue(Date.now() + 60 * 60 * 1000)
+  return dateTimeLocalValue(roundUp(Date.now() + 60 * 60 * 1000))
 }
 
 function minimumScheduleValue() {
-  return dateTimeLocalValue(Date.now() + 5 * 60 * 1000)
+  return dateTimeLocalValue(Date.now() + FIVE_MINUTES)
 }
 
 function maximumMediaScheduleValue() {
-  return dateTimeLocalValue(Date.now() + (7 * 24 * 60 * 60 * 1000) - (5 * 60 * 1000))
+  return dateTimeLocalValue(Date.now() + (7 * 24 * 60 * 60 * 1000) - FIVE_MINUTES)
 }
 
 function findPublicationUrls(value: unknown): string[] {
@@ -195,6 +203,7 @@ export function ZernioPublishingPanel({
   socialCopy,
   onPublished,
   initialPublicationId,
+  reuseInitialPublication = false,
   initialAssetId,
   initialPublicationType = "feed",
 }: {
@@ -203,9 +212,13 @@ export function ZernioPublishingPanel({
   socialCopy: string
   onPublished?: () => void
   initialPublicationId?: string
+  /** Usa la publicación inicial como base de una nueva, en vez de editarla. */
+  reuseInitialPublication?: boolean
   initialAssetId?: string
   initialPublicationType?: "feed" | "story"
 }) {
+  const { confirm } = useConfirm()
+  const { toast } = useToast()
   const [timingLoading, setTimingLoading] = useState(false)
   const [timingError, setTimingError] = useState("")
   const [timingResult, setTimingResult] = useState<{ note: string; suggestions: { scheduledFor: string; reason: string; basis: string }[]; sources: { title: string; url: string }[] } | null>(null)
@@ -215,7 +228,13 @@ export function ZernioPublishingPanel({
   const [action, setAction] = useState<string | null>(null)
   const [error, setError] = useState("")
   const [success, setSuccess] = useState("")
-  const [content, setContent] = useState(socialCopy)
+  const [content, setContentValue] = useState(socialCopy)
+  // Lo que se escribió (o se cargó de otra publicación) no se pisa si cambia el copy de la tarea.
+  const contentTouched = useRef(false)
+  const setContent = useCallback((value: string, touched = true) => {
+    contentTouched.current = touched
+    setContentValue(value)
+  }, [])
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>([])
   const [selectedAssets, setSelectedAssets] = useState<string[]>([])
   const [mediaEdits, setMediaEdits] = useState<Record<string, ZernioMediaEdit>>({})
@@ -226,6 +245,8 @@ export function ZernioPublishingPanel({
   const [scheduleMaximum, setScheduleMaximum] = useState(maximumMediaScheduleValue)
   const [instagramOptions, setInstagramOptions] = useState<InstagramOptionsDraft>({ ...DEFAULT_INSTAGRAM_OPTIONS, publicationType: initialPublicationType })
   const [editingPublicationId, setEditingPublicationId] = useState<string | null>(null)
+  // Abierto sobre una publicación: no se envía nada hasta terminar de cargarla.
+  const [ready, setReady] = useState(!initialPublicationId)
   const [historyAction, setHistoryAction] = useState<string | null>(null)
   const initializedAssetTaskRef = useRef<string | null>(null)
 
@@ -242,11 +263,11 @@ export function ZernioPublishingPanel({
     setScheduledFor(`${date}T${hour}:${minute}`)
   }
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (verify = false) => {
     setLoading(true)
     setError("")
     try {
-      const response = await fetch(`/api/zernio/publish?taskId=${encodeURIComponent(taskId)}`, { cache: "no-store" })
+      const response = await fetch(`/api/zernio/publish?taskId=${encodeURIComponent(taskId)}${verify ? "&verify=1" : ""}`, { cache: "no-store" })
       const data = await response.json().catch(() => null)
       if (!response.ok) throw new Error(data?.error || "No se pudo cargar Zernio")
       const next = data as PublishingContext
@@ -271,7 +292,7 @@ export function ZernioPublishingPanel({
         return current.filter((id) => available.has(id))
       })
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "No se pudo cargar Zernio")
+      setError(loadError instanceof Error ? friendlyZernioError(loadError.message) : "No se pudo cargar Zernio")
     } finally {
       setLoading(false)
     }
@@ -282,8 +303,8 @@ export function ZernioPublishingPanel({
   }, [load])
 
   useEffect(() => {
-    setContent(socialCopy)
-  }, [socialCopy])
+    if (!contentTouched.current) setContent(socialCopy, false)
+  }, [socialCopy, setContent])
 
   const unapprovedSelected = useMemo(
     () => (context?.assets || []).filter((asset) =>
@@ -370,7 +391,7 @@ export function ZernioPublishingPanel({
       if (!response.ok) throw new Error(data?.error || "No se pudo activar Zernio")
       await load()
     } catch (activateError) {
-      setError(activateError instanceof Error ? activateError.message : "No se pudo activar Zernio")
+      setError(activateError instanceof Error ? friendlyZernioError(activateError.message) : "No se pudo activar Zernio")
     } finally {
       setAction(null)
     }
@@ -389,7 +410,7 @@ export function ZernioPublishingPanel({
       if (!response.ok || !data?.authUrl) throw new Error(data?.error || "No se pudo iniciar la conexión")
       window.location.assign(data.authUrl)
     } catch (connectError) {
-      setError(connectError instanceof Error ? connectError.message : "No se pudo iniciar la conexión")
+      setError(connectError instanceof Error ? friendlyZernioError(connectError.message) : "No se pudo iniciar la conexión")
       setAction(null)
     }
   }
@@ -399,74 +420,109 @@ export function ZernioPublishingPanel({
       ? "guardar los cambios"
       : mode === "now" ? "publicar ahora" : mode === "draft" ? "guardar este borrador" : "programar esta publicación"
     const approvalWarning = unapprovedSelected.length > 0
-      ? `\n\n${unapprovedSelected.length} asset(s) no tienen aprobación final. Como administrador podés continuar bajo tu criterio.`
+      ? ` ${unapprovedSelected.length} archivo(s) no tienen aprobación final.`
       : ""
-    if (!window.confirm(`¿Confirmás que querés ${label} en ${selectedAccounts.length} cuenta(s)?${approvalWarning}`)) return
+    const when = mode === "schedule" ? ` Sale el ${new Date(`${scheduledFor}:00-03:00`).toLocaleString("es-AR", { timeZone: ZERNIO_TIME_ZONE, dateStyle: "full", timeStyle: "short" })}.` : ""
+    if (!await confirm({
+      title: `¿${label.charAt(0).toUpperCase()}${label.slice(1)}?`,
+      description: `${selectedAccounts.length} cuenta(s): ${selectedAccountLabel}.${when}${approvalWarning}`,
+      confirmText: editingPublicationId ? "Guardar" : mode === "now" ? "Publicar" : mode === "draft" ? "Guardar borrador" : "Programar",
+      cancelText: "Volver",
+    })) return
 
     setAction("publish")
     setError("")
     setSuccess("")
     try {
-      const response = await fetch("/api/zernio/publish", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          taskId,
-          publicationId: editingPublicationId,
-          content,
-          accountIds: selectedAccounts,
-          assetIds: selectedAssets,
-          mediaEdits: selectedAssets.map((assetId) => mediaEdits[assetId] || defaultZernioMediaEdit(assetId)),
-          scheduledFor: mode === "schedule" ? scheduledFor : null,
-          publishingMode: mode,
-          instagramOptions: {
-            publicationType: instagramOptions.publicationType,
-            shareToFeed: instagramOptions.shareToFeed,
-            commentsEnabled: instagramOptions.commentsEnabled,
-            isAiGenerated: instagramOptions.isAiGenerated,
-            locationId: instagramOptions.locationId,
-            collaborators: instagramOptions.collaborators.split(",").map((value) => value.trim()).filter(Boolean),
-            userTags: instagramOptions.userTags
-              .filter((tag) => tag.username.trim())
-              .map((tag) => ({
-                username: tag.username,
-                ...(selectedIsReel ? {} : {
-                  x: tag.xPercent / 100,
-                  y: tag.yPercent / 100,
-                  mediaIndex: tag.mediaIndex,
-                }),
-              })),
-            audioName: instagramOptions.audioName,
-            muteAudio: instagramOptions.muteAudio,
-            audioConfiguration: instagramOptions.audio ? {
-              audioId: instagramOptions.audio.audioId,
-              audioVolume: instagramOptions.audioVolume,
-              videoVolume: instagramOptions.videoVolume,
-            } : null,
-            trialReel: instagramOptions.trialReel,
-            trialGraduationStrategy: instagramOptions.trialGraduationStrategy,
-            isPaidPartnership: instagramOptions.isPaidPartnership,
-            brandedContentSponsors: instagramOptions.brandedContentSponsors.split(",").map((value) => value.trim()).filter(Boolean),
-            firstComment: instagramOptions.firstComment,
-          },
-        }),
-      })
-      const data = await response.json().catch(() => null)
-      if (!response.ok) throw new Error(data?.error || "Zernio no pudo crear la publicación")
-      setSuccess(editingPublicationId
+      const payload = {
+        taskId,
+        publicationId: editingPublicationId,
+        content,
+        accountIds: selectedAccounts,
+        assetIds: selectedAssets,
+        mediaEdits: selectedAssets.map((assetId) => mediaEdits[assetId] || defaultZernioMediaEdit(assetId)),
+        scheduledFor: mode === "schedule" ? scheduledFor : null,
+        publishingMode: mode,
+        instagramOptions: {
+          publicationType: instagramOptions.publicationType,
+          shareToFeed: instagramOptions.shareToFeed,
+          commentsEnabled: instagramOptions.commentsEnabled,
+          isAiGenerated: instagramOptions.isAiGenerated,
+          locationId: instagramOptions.locationId,
+          collaborators: instagramOptions.collaborators.split(",").map((value) => value.trim()).filter(Boolean),
+          userTags: instagramOptions.userTags
+            .filter((tag) => tag.username.trim())
+            .map((tag) => ({
+              username: tag.username,
+              ...(selectedIsReel ? {} : {
+                x: tag.xPercent / 100,
+                y: tag.yPercent / 100,
+                mediaIndex: tag.mediaIndex,
+              }),
+            })),
+          audioName: instagramOptions.audioName,
+          muteAudio: instagramOptions.muteAudio,
+          audioConfiguration: instagramOptions.audio ? {
+            audioId: instagramOptions.audio.audioId,
+            audioVolume: instagramOptions.audioVolume,
+            videoVolume: instagramOptions.videoVolume,
+          } : null,
+          trialReel: instagramOptions.trialReel,
+          trialGraduationStrategy: instagramOptions.trialGraduationStrategy,
+          isPaidPartnership: instagramOptions.isPaidPartnership,
+          brandedContentSponsors: instagramOptions.brandedContentSponsors.split(",").map((value) => value.trim()).filter(Boolean),
+          firstComment: instagramOptions.firstComment,
+        },
+      }
+      const body = JSON.stringify(payload)
+      const requestId = editingPublicationId ? undefined : publishRequestId(sessionStorage, taskId, body)
+      let response: Response | null = null
+      let data: { error?: string; details?: unknown; warnings?: string[]; publication?: { status?: string; replayed?: boolean } } | null = null
+      try {
+        response = await fetch("/api/zernio/publish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: requestId ? JSON.stringify({ ...payload, requestId }) : body,
+        })
+        data = await response.json()
+      } catch { /* sin respuesta legible: queda en duda */ }
+      const uncertain = isUncertainPublish(data)
+      if (requestId && !uncertain) forgetPublishRequest(sessionStorage, taskId)
+      if (uncertain || !response?.ok || !data) {
+        if (uncertain) {
+          await load()
+          throw new Error(editingPublicationId
+            ? "Se cortó la conexión y no sabemos si el cambio se guardó. Actualizá y revisalo."
+            : "Todavía no sabemos si Zernio recibió el envío. Esperá un minuto y volvé a tocar el botón sin cambiar nada: averiguamos qué pasó y no se publica dos veces.")
+        }
+        throw new Error(data?.error || "Zernio no pudo crear la publicación")
+      }
+      const status = data.publication?.status || ""
+      if (status === "failed" || status === "partial") {
+        await load()
+        throw new Error(status === "partial"
+          ? "Se publicó solo en algunas cuentas. Mirá el detalle en «Últimos envíos» y reintentá las que faltan."
+          : "La red rechazó la publicación. Mirá el motivo en «Últimos envíos».")
+      }
+      const done = editingPublicationId
         ? "Cambios guardados en Zernio."
-        : mode === "now" ? "Publicación enviada a Zernio." : mode === "draft" ? "Borrador guardado correctamente." : "Publicación programada correctamente.")
+        : status === "published" ? "Publicada y confirmada."
+          : status === "scheduled" ? "Publicación programada."
+            : status === "draft" ? "Borrador guardado."
+              : "Zernio la está publicando. Te avisamos cuando se confirme."
+      setSuccess(done)
+      toast({ title: done, description: data.warnings?.join(" "), variant: data.warnings?.length ? "warning" : "success" })
       setEditingPublicationId(null)
       await load()
       onPublished?.()
     } catch (publishError) {
-      setError(publishError instanceof Error ? publishError.message : "Zernio no pudo crear la publicación")
+      setError(publishError instanceof Error ? friendlyZernioError(publishError.message) : "Zernio no pudo crear la publicación")
     } finally {
       setAction(null)
     }
   }
 
-  const editPublication = useCallback(async (publication: Pick<Publication, "id">) => {
+  const editPublication = useCallback(async (publication: Pick<Publication, "id">, reuse = false) => {
     setHistoryAction(`edit:${publication.id}`)
     setError("")
     setSuccess("")
@@ -480,36 +536,53 @@ export function ZernioPublishingPanel({
       setContent(local.content || "")
       setSelectedAccounts((local.account_ids || []).filter((id) => availableAccounts.has(id)))
       setSelectedAssets((local.asset_ids || []).filter((id) => availableAssets.has(id)))
-      setInstagramOptions(instagramDraftFromPost(data.post))
+      setInstagramOptions(reuse
+        ? { ...DEFAULT_INSTAGRAM_OPTIONS, userTags: [], publicationType: initialPublicationType }
+        : instagramDraftFromPost(data.post))
       const metadata = record(record(data.post).metadata)
       const edits = Array.isArray(metadata.mediaEdits) ? metadata.mediaEdits : []
-      setMediaEdits(Object.fromEntries(edits.map((value) => {
-        const edit = record(value)
-        return [String(edit.assetId || ""), edit as unknown as ZernioMediaEdit]
-      }).filter(([assetId]) => Boolean(assetId))))
-      if (["draft", "cancelled"].includes(local.status)) setMode("draft")
+      setMediaEdits({
+        ...Object.fromEntries([...availableAssets].map((assetId) => [assetId, defaultZernioMediaEdit(assetId)])),
+        ...Object.fromEntries(edits.map((value) => {
+          const edit = record(value)
+          return [String(edit.assetId || ""), edit as unknown as ZernioMediaEdit]
+        }).filter(([assetId]) => Boolean(assetId))),
+      })
+      const minimum = minimumScheduleValue()
+      setScheduleMinimum(minimum)
+      setScheduleMaximum(maximumMediaScheduleValue())
+      if (local.status === "draft" && !reuse) setMode("draft")
       else {
+        const saved = local.scheduled_for ? dateTimeLocalValue(new Date(local.scheduled_for).getTime()) : ""
         setMode("schedule")
-        if (local.scheduled_for) setScheduledFor(dateTimeLocalValue(new Date(local.scheduled_for).getTime()))
+        // Al reutilizar, un horario que ya pasó no sirve; al editar se muestra el real.
+        setScheduledFor(saved && (!reuse || saved >= minimum) ? saved : defaultScheduleValue())
       }
-      setEditingPublicationId(local.id)
-      setSuccess("Publicación cargada para editar.")
+      setEditingPublicationId(reuse ? null : local.id)
+      setReady(true)
+      setSuccess(reuse
+        ? "Cargamos el copy, las cuentas y los archivos. Se va a crear una publicación nueva: revisá el horario y las opciones de Instagram."
+        : "Publicación cargada para editar.")
     } catch (editError) {
-      setError(editError instanceof Error ? editError.message : "No se pudo cargar la publicación")
+      setError(editError instanceof Error ? friendlyZernioError(editError.message) : "No se pudo cargar la publicación")
     } finally {
       setHistoryAction(null)
     }
-  }, [context])
+  }, [context, initialPublicationType, setContent])
 
   const openedPublicationRef = useRef<string | null>(null)
   useEffect(() => {
     if (!context || !initialPublicationId || openedPublicationRef.current === initialPublicationId) return
     openedPublicationRef.current = initialPublicationId
-    void editPublication({ id: initialPublicationId })
-  }, [context, initialPublicationId, editPublication])
+    void editPublication({ id: initialPublicationId }, reuseInitialPublication)
+  }, [context, initialPublicationId, reuseInitialPublication, editPublication])
 
   const cancelPublication = async (publication: Publication) => {
-    if (!window.confirm("¿Cancelar esta publicación? Ya no se publicará; después podés reabrirla desde Editar.")) return
+    if (!await confirm({
+      title: "¿Cancelar la publicación?",
+      description: "No se va a publicar. Después podés reutilizarla como nueva.",
+      confirmText: "Cancelar publicación", cancelText: "Volver", tone: "danger",
+    })) return
     setHistoryAction(`cancel:${publication.id}`)
     setError("")
     try {
@@ -520,13 +593,18 @@ export function ZernioPublishingPanel({
       setSuccess("Publicación cancelada.")
       await load()
     } catch (cancelError) {
-      setError(cancelError instanceof Error ? cancelError.message : "No se pudo cancelar la publicación")
+      setError(cancelError instanceof Error ? friendlyZernioError(cancelError.message) : "No se pudo cancelar la publicación")
     } finally {
       setHistoryAction(null)
     }
   }
 
   const retryPublication = async (publication: Publication) => {
+    if (!await confirm({
+      title: "¿Reintentar la publicación?",
+      description: "Se vuelve a enviar a las cuentas donde falló.",
+      confirmText: "Reintentar", cancelText: "Volver",
+    })) return
     setHistoryAction(`retry:${publication.id}`)
     setError("")
     try {
@@ -537,10 +615,15 @@ export function ZernioPublishingPanel({
       })
       const data = await response.json().catch(() => null)
       if (!response.ok) throw new Error(data?.error || "No se pudo reintentar la publicación")
-      setSuccess("Reintento enviado a Zernio.")
+      const status = data?.publication?.status
+      if (["failed", "partial"].includes(status)) {
+        await load()
+        throw new Error("Volvió a fallar. Mirá el motivo en «Últimos envíos».")
+      }
+      setSuccess(status === "published" ? "Publicada y confirmada." : "Reintento enviado a Zernio.")
       await load()
     } catch (retryError) {
-      setError(retryError instanceof Error ? retryError.message : "No se pudo reintentar la publicación")
+      setError(retryError instanceof Error ? friendlyZernioError(retryError.message) : "No se pudo reintentar la publicación")
     } finally {
       setHistoryAction(null)
     }
@@ -585,7 +668,7 @@ export function ZernioPublishingPanel({
           </div>
           <p className="mt-1 text-xs text-white/35">Publicá o programá el contenido cuando esté listo.</p>
         </div>
-        <button type="button" onClick={() => void load()} disabled={loading} className="rounded-lg p-1.5 hover:bg-white/5" aria-label="Actualizar estado de Zernio">
+        <button type="button" onClick={() => void load(true)} disabled={loading} className="rounded-lg p-1.5 hover:bg-white/5" aria-label="Actualizar estado de Zernio">
           <RefreshCw className={cn("h-3.5 w-3.5 text-white/40", loading && "animate-spin")} />
         </button>
       </div>
@@ -636,7 +719,7 @@ export function ZernioPublishingPanel({
           {editingPublicationId ? (
             <div className="flex items-center justify-between gap-3 rounded-lg border border-quepia-cyan/20 bg-quepia-cyan/[0.06] px-3 py-2 text-xs text-quepia-cyan">
               <span className="inline-flex items-center gap-1.5"><Pencil className="h-3.5 w-3.5" />Editando una publicación existente</span>
-              <button type="button" onClick={() => { setEditingPublicationId(null); setContent(socialCopy); setMode("now"); setInstagramOptions({ ...DEFAULT_INSTAGRAM_OPTIONS, userTags: [] }) }} className="inline-flex items-center gap-1 text-white/45 hover:text-white"><X className="h-3 w-3" />Salir</button>
+              <button type="button" onClick={() => { setEditingPublicationId(null); setContent(socialCopy, false); setMode("now"); setInstagramOptions({ ...DEFAULT_INSTAGRAM_OPTIONS, userTags: [] }) }} className="inline-flex items-center gap-1 text-white/45 hover:text-white"><X className="h-3 w-3" />Salir</button>
             </div>
           ) : null}
           <div>
@@ -851,7 +934,7 @@ export function ZernioPublishingPanel({
           <button
             type="button"
             onClick={() => void publish()}
-            disabled={Boolean(initialPublicationId && !editingPublicationId) || Boolean(historyAction) || action === "publish" || selectedAccounts.length === 0 || (!content.trim() && selectedAssets.length === 0) || !scheduleIsValid || !storySelectionIsValid}
+            disabled={!ready || Boolean(historyAction) || action === "publish" || selectedAccounts.length === 0 || (!content.trim() && selectedAssets.length === 0) || !scheduleIsValid || !storySelectionIsValid}
             className="flex w-full items-center justify-center gap-2 rounded-lg bg-quepia-cyan px-4 py-2.5 text-sm font-semibold text-black disabled:cursor-not-allowed disabled:opacity-40"
           >
             {action === "publish" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
@@ -868,7 +951,7 @@ export function ZernioPublishingPanel({
       )}
 
       {(error || context?.syncError) && (
-        <p className="mt-3 rounded-lg border border-red-400/15 bg-red-400/[0.05] p-2.5 text-xs text-red-300">{error || context?.syncError}</p>
+        <p className="mt-3 rounded-lg border border-red-400/15 bg-red-400/[0.05] p-2.5 text-xs text-red-300">{error || (context?.syncError ? friendlyZernioError(context.syncError) : null)}</p>
       )}
       {success && (
         <p className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-400/15 bg-emerald-400/[0.05] p-2.5 text-xs text-emerald-300">
@@ -891,9 +974,9 @@ export function ZernioPublishingPanel({
                     )}>
                       {STATUS_LABELS[publication.status] || publication.status}
                     </span>
-                    <span className="text-[10px] text-white/25">{new Date(publication.created_at).toLocaleString("es-AR")}</span>
+                    <span className="text-[10px] text-white/25">{new Date(publication.created_at).toLocaleString("es-AR", { timeZone: ZERNIO_TIME_ZONE })}</span>
                   </div>
-                  {publication.error_message && <p className="mt-1 text-[11px] text-red-300/75">{publication.error_message}</p>}
+                  {publication.error_message && <p className="mt-1 text-[11px] text-red-300/75">{friendlyZernioError(publication.error_message)}</p>}
                   {publication.scheduled_for && publication.status === "scheduled" && (
                     <p className="mt-1 text-[11px] text-white/40">Programada para {new Date(publication.scheduled_for).toLocaleString("es-AR", { timeZone: ZERNIO_TIME_ZONE })}</p>
                   )}
@@ -907,14 +990,19 @@ export function ZernioPublishingPanel({
                     </div>
                   )}
                   <div className="mt-2 flex flex-wrap gap-1.5">
-                    {["draft", "scheduled", "cancelled"].includes(publication.status) ? (
+                    {publication.status === "cancelled" ? (
+                      <button type="button" onClick={() => void editPublication(publication, true)} disabled={Boolean(historyAction)} className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2 py-1 text-[10px] text-white/45 hover:text-white disabled:opacity-40">
+                        {historyAction === `edit:${publication.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCcw className="h-3 w-3" />}Reutilizar como nueva
+                      </button>
+                    ) : null}
+                    {["draft", "scheduled"].includes(publication.status) ? (
                       <>
                         <button type="button" onClick={() => void editPublication(publication)} disabled={Boolean(historyAction)} className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2 py-1 text-[10px] text-white/45 hover:text-white disabled:opacity-40">
                           {historyAction === `edit:${publication.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Pencil className="h-3 w-3" />}Editar
                         </button>
-                        {["draft", "scheduled"].includes(publication.status) ? <button type="button" onClick={() => void cancelPublication(publication)} disabled={Boolean(historyAction)} className="inline-flex items-center gap-1 rounded-md border border-red-300/10 px-2 py-1 text-[10px] text-red-200/55 hover:text-red-200 disabled:opacity-40">
+                        <button type="button" onClick={() => void cancelPublication(publication)} disabled={Boolean(historyAction)} className="inline-flex items-center gap-1 rounded-md border border-red-300/10 px-2 py-1 text-[10px] text-red-200/55 hover:text-red-200 disabled:opacity-40">
                           {historyAction === `cancel:${publication.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}Cancelar
-                        </button> : null}
+                        </button>
                       </>
                     ) : null}
                     {["failed", "partial"].includes(publication.status) ? (
