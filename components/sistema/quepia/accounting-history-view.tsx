@@ -76,13 +76,8 @@ export function AccountingHistoryView({
             end_date: filterEndDate || undefined,
             account_id: filterAccount !== 'all' ? filterAccount : undefined,
         })
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [filterType, filterAccount, filterStartDate, filterEndDate, currentPage])
-
-    // Initial load
-    useEffect(() => {
-        onFetchHistory(buildFilters())
-        onFetchSummary({})
-    }, [])
 
     const handleClearFilters = () => {
         setFilterType('all')

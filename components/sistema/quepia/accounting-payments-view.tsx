@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { Search, Plus, Edit2, Trash2, Download, X, Check, Clock, AlertCircle, Loader2, type LucideIcon } from "lucide-react"
+import { useConfirm } from "@/components/ui/confirm-provider"
 import { cn } from "@/lib/sistema/utils"
+import { downloadCsv } from "@/lib/sistema/csv"
+import { formatMoney, moneyToInput, parseMoney } from "@/lib/sistema/money"
+import { getLocalDateKey } from "@/lib/sistema/task-deadlines"
 import { createClient } from "@/lib/sistema/supabase/client"
 import {
     AccountingInvoiceDialog,
@@ -10,6 +14,7 @@ import {
     type InvoicingStatus,
     type PaymentInvoice,
 } from "./accounting-invoice-dialog"
+import { MoneyInput } from "./money-input"
 import type { PaymentCreditNote } from "./accounting-credit-note-panel"
 import type { ClientPayment, ClientPaymentWithProject, ClientPaymentInsert, ClientPaymentUpdate, PaymentStatus, Currency, Account } from "@/types/accounting"
 import type { ProjectWithChildren } from "@/types/sistema"
@@ -39,6 +44,11 @@ const STATUS_CONFIG: Record<PaymentStatus, { label: string; color: string; icon:
 
 type ClientMode = 'project' | 'occasional'
 
+const currentPeriod = () => {
+    const [year, month] = getLocalDateKey().split('-').map(Number)
+    return { year, month }
+}
+
 export function AccountingPaymentsView({
     payments,
     loading,
@@ -49,16 +59,18 @@ export function AccountingPaymentsView({
     onDeletePayment,
     onRefresh,
 }: AccountingPaymentsViewProps) {
+    const { confirm } = useConfirm()
     const [searchTerm, setSearchTerm] = useState("")
-    const [filterYear, setFilterYear] = useState<number>(new Date().getFullYear())
+    const [filterYear, setFilterYear] = useState<number>(() => currentPeriod().year)
     const [filterMonth, setFilterMonth] = useState<number | null>(null)
     const [filterStatus, setFilterStatus] = useState<PaymentStatus | null>(null)
     const [isModalOpen, setIsModalOpen] = useState(false)
     const [editingPayment, setEditingPayment] = useState<ClientPaymentWithProject | null>(null)
     const [isSubmitting, setIsSubmitting] = useState(false)
-    const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
     const [invoicingStatus, setInvoicingStatus] = useState<InvoicingStatus>({ configured: false })
     const [invoicesByPayment, setInvoicesByPayment] = useState<Record<string, PaymentInvoice>>({})
+    // Mientras no se sepa qué cobros ya tienen factura, no se ofrece emitir.
+    const [invoicesState, setInvoicesState] = useState<'loading' | 'ready' | 'error'>('loading')
     const [invoiceTarget, setInvoiceTarget] = useState<ClientPaymentWithProject | null>(null)
     const [invoiceIssued, setInvoiceIssued] = useState(false)
     const [creditNotesByInvoice, setCreditNotesByInvoice] = useState<Record<string, PaymentCreditNote[]>>({})
@@ -67,8 +79,8 @@ export function AccountingPaymentsView({
     const [formClientMode, setFormClientMode] = useState<ClientMode>('project')
     const [formProjectId, setFormProjectId] = useState("")
     const [formClientName, setFormClientName] = useState("")
-    const [formMonth, setFormMonth] = useState(new Date().getMonth() + 1)
-    const [formYear, setFormYear] = useState(new Date().getFullYear())
+    const [formMonth, setFormMonth] = useState(() => currentPeriod().month)
+    const [formYear, setFormYear] = useState(() => currentPeriod().year)
     const [formAmount, setFormAmount] = useState("")
     const [formCurrency, setFormCurrency] = useState<Currency>("ARS")
     const [formStatus, setFormStatus] = useState<PaymentStatus>("pending")
@@ -94,8 +106,12 @@ export function AccountingPaymentsView({
     useEffect(() => {
         fetch("/api/invoicing/issue")
             .then((response) => response.json())
-            .then((body) => { if (body?.ok) setInvoicingStatus(body.data) })
-            .catch(() => undefined)
+            .then((body) => {
+                if (!body?.ok) throw new Error("invoicing status")
+                setInvoicingStatus(body.data)
+                if (!body.data.environment) setInvoicesState('ready')
+            })
+            .catch(() => setInvoicesState('error'))
     }, [])
 
     // Último comprobante de cada cobro en el entorno configurado (el más nuevo
@@ -104,13 +120,17 @@ export function AccountingPaymentsView({
     const loadInvoices = useCallback(async () => {
         if (!invoicingStatus.environment || payments.length === 0) return
         const supabase = createClient()
-        const { data } = await supabase
+        const { data, error } = await supabase
             .from("accounting_invoices")
             .select("id, payment_id, environment, status, amount_cents, voucher_class, voucher_number, sales_point, cae, cae_expiry, qr_url, receiver_condition, receiver_doc_number, receiver_name, last_error, created_at")
             .eq("environment", invoicingStatus.environment)
             .in("payment_id", payments.map((p) => p.id))
             .not("status", "in", "(rejected,discarded)")
             .order("created_at", { ascending: true })
+        if (error) {
+            setInvoicesState('error')
+            return
+        }
         const byPayment: Record<string, PaymentInvoice> = {}
         for (const invoice of (data ?? []) as PaymentInvoice[]) byPayment[invoice.payment_id] = invoice
         setInvoicesByPayment(byPayment)
@@ -118,19 +138,25 @@ export function AccountingPaymentsView({
         const invoiceIds = Object.values(byPayment).map((invoice) => invoice.id)
         if (invoiceIds.length === 0) {
             setCreditNotesByInvoice({})
+            setInvoicesState('ready')
             return
         }
-        const { data: notes } = await supabase
+        const { data: notes, error: notesError } = await supabase
             .from("accounting_credit_notes")
             .select("id, invoice_id, status, mode, amount_cents, description, voucher_class, voucher_number, sales_point, cae, last_error")
             .in("invoice_id", invoiceIds)
             .not("status", "in", "(rejected,discarded)")
             .order("created_at", { ascending: true })
+        if (notesError) {
+            setInvoicesState('error')
+            return
+        }
         const byInvoice: Record<string, PaymentCreditNote[]> = {}
         for (const note of (notes ?? []) as PaymentCreditNote[]) {
             (byInvoice[note.invoice_id] ??= []).push(note)
         }
         setCreditNotesByInvoice(byInvoice)
+        setInvoicesState('ready')
     }, [invoicingStatus.environment, payments])
 
     useEffect(() => { loadInvoices() }, [loadInvoices])
@@ -148,8 +174,8 @@ export function AccountingPaymentsView({
         setFormClientMode('project')
         setFormProjectId("")
         setFormClientName("")
-        setFormMonth(new Date().getMonth() + 1)
-        setFormYear(new Date().getFullYear())
+        setFormMonth(currentPeriod().month)
+        setFormYear(currentPeriod().year)
         setFormAmount("")
         setFormCurrency("ARS")
         setFormStatus("pending")
@@ -174,7 +200,7 @@ export function AccountingPaymentsView({
         setFormClientName(payment.project_id ? "" : payment.project_name)
         setFormMonth(payment.month)
         setFormYear(payment.year)
-        setFormAmount(payment.amount.toString())
+        setFormAmount(moneyToInput(payment.amount))
         setFormCurrency(payment.currency)
         setFormStatus(payment.status)
         setFormExpectedDate(payment.expected_payment_date || "")
@@ -189,9 +215,9 @@ export function AccountingPaymentsView({
     const handleSubmit = async () => {
         const clientName = formClientName.trim()
         const hasClient = formClientMode === 'project' ? Boolean(formProjectId) : Boolean(clientName)
-        if (!hasClient || !formAmount) return
-        const amount = parseFloat(formAmount)
-        if (!Number.isFinite(amount) || amount <= 0) return
+        const amount = parseMoney(formAmount)
+        if (!hasClient || amount === null || amount <= 0) return
+        if (!Number.isInteger(formYear) || formYear < 2020 || formYear > 2100) return
         if (formAccountId) {
             const selectedAccount = accounts.find(acc => acc.id === formAccountId)
             if (!selectedAccount || selectedAccount.currency !== formCurrency) return
@@ -223,26 +249,25 @@ export function AccountingPaymentsView({
 
             setIsModalOpen(false)
             resetForm()
-            onRefresh()
         } finally {
             setIsSubmitting(false)
         }
     }
 
-    const handleDelete = async (id: string) => {
-        await onDeletePayment(id)
-        setDeleteConfirm(null)
-        onRefresh()
+    const handleDelete = async (payment: ClientPaymentWithProject) => {
+        const accepted = await confirm({
+            title: '¿Eliminar este pago?',
+            description: `${payment.project_name} · ${MONTHS[payment.month - 1]} ${payment.year} · ${formatCurrency(payment.amount, payment.currency)}.${payment.status === 'paid' ? ' El saldo de la cuenta se recalcula sin este ingreso.' : ''}`,
+            confirmText: 'Eliminar pago',
+            tone: 'danger',
+        })
+        if (accepted) await onDeletePayment(payment.id)
     }
 
-    const formatCurrency = (amount: number, currency: string = 'ARS') => {
-        return new Intl.NumberFormat('es-AR', {
-            style: 'currency',
-            currency: currency,
-            minimumFractionDigits: 0,
-            maximumFractionDigits: 2,
-        }).format(amount)
-    }
+    const years = [...new Set([currentPeriod().year + 1, currentPeriod().year, filterYear, ...payments.map((p) => p.year)])]
+        .sort((a, b) => b - a)
+
+    const formatCurrency = formatMoney
 
     // Export to CSV
     const exportToCSV = () => {
@@ -261,13 +286,7 @@ export function AccountingPaymentsView({
             p.notes || ''
         ])
 
-        const csv = [headers, ...rows].map(row => row.map(cell => `"${cell}"`).join(',')).join('\n')
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `pagos_${filterYear}${filterMonth ? '_' + MONTHS[filterMonth - 1] : ''}.csv`
-        a.click()
+        downloadCsv(`pagos_${filterYear}${filterMonth ? '_' + MONTHS[filterMonth - 1] : ''}.csv`, [headers, ...rows])
     }
 
     if (loading) {
@@ -298,7 +317,7 @@ export function AccountingPaymentsView({
                     onChange={(e) => setFilterYear(parseInt(e.target.value))}
                     className="px-3 py-2 bg-white/[0.05] border border-white/[0.1] rounded-lg text-sm text-white focus:outline-none focus:border-emerald-500/50"
                 >
-                    {[2024, 2025, 2026].map(year => (
+                    {years.map(year => (
                         <option key={year} value={year} className="bg-[#1a1a1a]">{year}</option>
                     ))}
                 </select>
@@ -411,6 +430,8 @@ export function AccountingPaymentsView({
                                             <InvoiceCell
                                                 payment={payment}
                                                 invoice={invoicesByPayment[payment.id] ?? null}
+                                                state={invoicesState}
+                                                onRetry={() => { setInvoicesState('loading'); void loadInvoices() }}
                                                 onOpen={() => setInvoiceTarget(payment)}
                                             />
                                         </td>
@@ -422,29 +443,13 @@ export function AccountingPaymentsView({
                                                 >
                                                     <Edit2 className="h-4 w-4" />
                                                 </button>
-                                                {deleteConfirm === payment.id ? (
-                                                    <div className="flex items-center gap-1">
-                                                        <button
-                                                            onClick={() => handleDelete(payment.id)}
-                                                            className="p-2 text-red-400 hover:bg-red-400/10 rounded-lg"
-                                                        >
-                                                            <Check className="h-4 w-4" />
-                                                        </button>
-                                                        <button
-                                                            onClick={() => setDeleteConfirm(null)}
-                                                            className="p-2 text-white/40 hover:bg-white/[0.05] rounded-lg"
-                                                        >
-                                                            <X className="h-4 w-4" />
-                                                        </button>
-                                                    </div>
-                                                ) : (
-                                                    <button
-                                                        onClick={() => setDeleteConfirm(payment.id)}
+                                                <button
+                                                        onClick={() => handleDelete(payment)}
+                                                    aria-label="Eliminar pago"
                                                         className="p-2 text-white/40 hover:text-red-400 hover:bg-red-400/10 rounded-lg transition-colors"
                                                     >
                                                         <Trash2 className="h-4 w-4" />
                                                     </button>
-                                                )}
                                             </div>
                                         </td>
                                     </tr>
@@ -461,8 +466,6 @@ export function AccountingPaymentsView({
                     invoice={invoicesByPayment[invoiceTarget.id] ?? null}
                     creditNotes={creditNotesByInvoice[invoicesByPayment[invoiceTarget.id]?.id ?? ""] ?? []}
                     status={invoicingStatus}
-                    // Recargar los pagos muestra un spinner que desmonta el
-                    // diálogo; se hace al cerrarlo, no apenas se emite.
                     onClose={() => {
                         setInvoiceTarget(null)
                         if (invoiceIssued) {
@@ -557,7 +560,7 @@ export function AccountingPaymentsView({
                                     <label className="block text-sm font-medium text-white/80 mb-2">Año *</label>
                                     <input
                                         type="number"
-                                        value={formYear}
+                                        value={Number.isNaN(formYear) ? "" : formYear}
                                         onChange={(e) => setFormYear(parseInt(e.target.value))}
                                         className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-emerald-500"
                                     />
@@ -568,11 +571,11 @@ export function AccountingPaymentsView({
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
                                     <label className="block text-sm font-medium text-white/80 mb-2">Monto *</label>
-                                    <input
-                                        type="number"
+                                    <MoneyInput
+                                        currency={formCurrency}
                                         value={formAmount}
-                                        onChange={(e) => setFormAmount(e.target.value)}
-                                        placeholder="0.00"
+                                        onValueChange={setFormAmount}
+                                        placeholder="0,00"
                                         className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-emerald-500"
                                     />
                                 </div>
@@ -698,7 +701,7 @@ export function AccountingPaymentsView({
                             {/* Submit */}
                             <button
                                 onClick={handleSubmit}
-                                disabled={(formClientMode === 'project' ? !formProjectId : !formClientName.trim()) || !formAmount || parseFloat(formAmount) <= 0 || isSubmitting}
+                                disabled={(formClientMode === 'project' ? !formProjectId : !formClientName.trim()) || (parseMoney(formAmount) ?? 0) <= 0 || !Number.isInteger(formYear) || formYear < 2020 || formYear > 2100 || isSubmitting}
                                 className="w-full mt-2 px-4 py-3 bg-emerald-500 text-white font-medium rounded-lg hover:bg-emerald-600 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
                             >
                                 {isSubmitting ? (
@@ -719,10 +722,14 @@ export function AccountingPaymentsView({
 function InvoiceCell({
     payment,
     invoice,
+    state,
+    onRetry,
     onOpen,
 }: {
     payment: ClientPaymentWithProject
     invoice: PaymentInvoice | null
+    state: 'loading' | 'ready' | 'error'
+    onRetry: () => void
     onOpen: () => void
 }) {
     // El número abre el diálogo de la factura: PDF, descarga y notas de crédito.
@@ -756,6 +763,14 @@ function InvoiceCell({
     }
     if (payment.status !== "paid" || payment.currency !== "ARS") {
         return <span className="text-white/20">-</span>
+    }
+    if (state === 'loading') return <span className="text-xs text-white/30">Consultando…</span>
+    if (state === 'error') {
+        return (
+            <button onClick={onRetry} className="text-left text-xs text-amber-400 hover:text-amber-300">
+                No se pudo consultar · reintentar
+            </button>
+        )
     }
     return (
         <button

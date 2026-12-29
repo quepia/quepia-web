@@ -1,13 +1,12 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useMemo } from "react"
 import {
     HandCoins,
     Plus,
     Edit2,
     Trash2,
     X,
-    Check,
     Loader2,
     ChevronDown,
     ChevronRight,
@@ -22,7 +21,11 @@ import {
     ArrowDownLeft,
     Banknote
 } from "lucide-react"
+import { useConfirm } from "@/components/ui/confirm-provider"
 import { cn } from "@/lib/sistema/utils"
+import { moneyToInput, parseMoney } from "@/lib/sistema/money"
+import { getLocalDateKey } from "@/lib/sistema/task-deadlines"
+import { MoneyInput } from "./money-input"
 import type {
     PartnerContribution,
     PartnerContributionInsert,
@@ -41,14 +44,12 @@ interface AccountingContributionsViewProps {
     loading: boolean
     totals: ContributionsTotals | null
     accounts: Account[]
-    onFetchContributions: (status?: ContributionStatus, partnerName?: string) => void
     onCreateContribution: (contribution: PartnerContributionInsert) => Promise<any>
     onUpdateContribution: (id: string, updates: PartnerContributionUpdate) => Promise<boolean>
     onDeleteContribution: (id: string) => Promise<boolean>
-    onFetchRepayments: (contributionId: string) => Promise<ContributionRepayment[]>
+    onFetchRepayments: (contributionId: string) => Promise<ContributionRepayment[] | null>
     onCreateRepayment: (repayment: ContributionRepaymentInsert) => Promise<any>
     onDeleteRepayment: (id: string) => Promise<boolean>
-    onRefresh: () => void
 }
 
 const STATUS_CONFIG: Record<ContributionStatus, { label: string; color: string; bgColor: string; icon: any }> = {
@@ -69,27 +70,25 @@ export function AccountingContributionsView({
     loading,
     totals,
     accounts,
-    onFetchContributions,
     onCreateContribution,
     onUpdateContribution,
     onDeleteContribution,
     onFetchRepayments,
     onCreateRepayment,
     onDeleteRepayment,
-    onRefresh,
 }: AccountingContributionsViewProps) {
+    const { confirm } = useConfirm()
     // Modal states
     const [isModalOpen, setIsModalOpen] = useState(false)
     const [editingContribution, setEditingContribution] = useState<PartnerContribution | null>(null)
     const [isSubmitting, setIsSubmitting] = useState(false)
-    const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
 
     // Repayment modal states
-    const [selectedContribution, setSelectedContribution] = useState<PartnerContribution | null>(null)
-    const [repayments, setRepayments] = useState<ContributionRepayment[]>([])
+    const [selectedContributionId, setSelectedContributionId] = useState<string | null>(null)
+    // null = no se pudieron cargar
+    const [repayments, setRepayments] = useState<ContributionRepayment[] | null>([])
     const [repaymentsLoading, setRepaymentsLoading] = useState(false)
     const [showRepaymentForm, setShowRepaymentForm] = useState(false)
-    const [deleteRepaymentConfirm, setDeleteRepaymentConfirm] = useState<string | null>(null)
 
     // Filters
     const [filterStatus, setFilterStatus] = useState<ContributionStatus | 'all'>('all')
@@ -99,24 +98,27 @@ export function AccountingContributionsView({
     const [formPartnerName, setFormPartnerName] = useState("")
     const [formAmount, setFormAmount] = useState("")
     const [formCurrency, setFormCurrency] = useState<Currency>("ARS")
-    const [formDate, setFormDate] = useState(new Date().toISOString().split('T')[0])
+    const [formDate, setFormDate] = useState(getLocalDateKey())
     const [formAccountId, setFormAccountId] = useState("")
     const [formNotes, setFormNotes] = useState("")
 
     // Repayment form state
     const [repaymentAmount, setRepaymentAmount] = useState("")
-    const [repaymentDate, setRepaymentDate] = useState(new Date().toISOString().split('T')[0])
+    const [repaymentDate, setRepaymentDate] = useState(getLocalDateKey())
     const [repaymentType, setRepaymentType] = useState<RepaymentType>("salary_deduction")
     const [repaymentAccountId, setRepaymentAccountId] = useState("")
     const [repaymentNotes, setRepaymentNotes] = useState("")
 
-    // Fetch with filters
-    useEffect(() => {
-        onFetchContributions(
-            filterStatus !== 'all' ? filterStatus : undefined,
-            filterPartner || undefined
+    // El detalle abierto toma siempre el pendiente vigente de la lista
+    const selectedContribution = contributions.find((item) => item.id === selectedContributionId) ?? null
+
+    const filteredContributions = useMemo(() => {
+        const partner = filterPartner.trim().toLocaleLowerCase('es')
+        return contributions.filter((item) =>
+            (filterStatus === 'all' || item.status === filterStatus) &&
+            (!partner || item.partner_name.toLocaleLowerCase('es').includes(partner))
         )
-    }, [filterStatus, filterPartner])
+    }, [contributions, filterStatus, filterPartner])
 
     useEffect(() => {
         if (!formAccountId) return
@@ -130,7 +132,7 @@ export function AccountingContributionsView({
         setFormPartnerName("")
         setFormAmount("")
         setFormCurrency("ARS")
-        setFormDate(new Date().toISOString().split('T')[0])
+        setFormDate(getLocalDateKey())
         setFormAccountId("")
         setFormNotes("")
         setEditingContribution(null)
@@ -138,7 +140,7 @@ export function AccountingContributionsView({
 
     const resetRepaymentForm = () => {
         setRepaymentAmount("")
-        setRepaymentDate(new Date().toISOString().split('T')[0])
+        setRepaymentDate(getLocalDateKey())
         setRepaymentType("salary_deduction")
         setRepaymentAccountId("")
         setRepaymentNotes("")
@@ -153,7 +155,7 @@ export function AccountingContributionsView({
     const openEditModal = (contribution: PartnerContribution) => {
         setEditingContribution(contribution)
         setFormPartnerName(contribution.partner_name)
-        setFormAmount(contribution.amount.toString())
+        setFormAmount(moneyToInput(contribution.amount))
         setFormCurrency(contribution.currency)
         setFormDate(contribution.date)
         setFormAccountId(contribution.account_id || "")
@@ -161,18 +163,20 @@ export function AccountingContributionsView({
         setIsModalOpen(true)
     }
 
-    const openRepaymentModal = async (contribution: PartnerContribution) => {
-        setSelectedContribution(contribution)
+    const loadRepayments = async (contributionId: string) => {
         setRepaymentsLoading(true)
-        const data = await onFetchRepayments(contribution.id)
-        setRepayments(data)
+        setRepayments(await onFetchRepayments(contributionId))
         setRepaymentsLoading(false)
     }
 
+    const openRepaymentModal = (contribution: PartnerContribution) => {
+        setSelectedContributionId(contribution.id)
+        void loadRepayments(contribution.id)
+    }
+
     const handleSubmitContribution = async () => {
-        if (!formPartnerName.trim() || !formAmount) return
-        const amount = parseFloat(formAmount)
-        if (!Number.isFinite(amount) || amount <= 0) return
+        const amount = parseMoney(formAmount)
+        if (!formPartnerName.trim() || !formDate || amount === null || amount <= 0) return
 
         setIsSubmitting(true)
         try {
@@ -185,34 +189,39 @@ export function AccountingContributionsView({
                 notes: formNotes.trim() || null,
             }
 
-            if (editingContribution) {
-                await onUpdateContribution(editingContribution.id, contributionData)
-            } else {
-                await onCreateContribution(contributionData)
-            }
+            const saved = editingContribution
+                ? await onUpdateContribution(editingContribution.id, contributionData)
+                : Boolean(await onCreateContribution(contributionData))
+            if (!saved) return
 
             setIsModalOpen(false)
             resetContributionForm()
-            onRefresh()
         } finally {
             setIsSubmitting(false)
         }
     }
 
-    const handleDeleteContribution = async (id: string) => {
-        await onDeleteContribution(id)
-        setDeleteConfirm(null)
-        onRefresh()
+    const handleDeleteContribution = async (contribution: PartnerContribution) => {
+        const repaid = contribution.repayment_count > 0
+            ? ` También se borran sus ${contribution.repayment_count} devoluciones.`
+            : ''
+        const accepted = await confirm({
+            title: '¿Eliminar este aporte?',
+            description: `${contribution.partner_name} · ${formatMoney(contribution.amount, contribution.currency)}.${repaid} Los saldos se recalculan.`,
+            confirmText: 'Eliminar aporte',
+            tone: 'danger',
+        })
+        if (accepted) await onDeleteContribution(contribution.id)
     }
 
     const handleSubmitRepayment = async () => {
-        if (!selectedContribution || !repaymentAmount) return
-        const amount = parseFloat(repaymentAmount)
-        if (!Number.isFinite(amount) || amount <= 0 || amount > selectedContribution.amount_pending) return
+        if (!selectedContribution || !repaymentDate) return
+        const amount = parseMoney(repaymentAmount)
+        if (amount === null || amount <= 0 || amount > selectedContribution.amount_pending) return
 
         setIsSubmitting(true)
         try {
-            await onCreateRepayment({
+            const saved = await onCreateRepayment({
                 contribution_id: selectedContribution.id,
                 amount,
                 date: repaymentDate,
@@ -221,24 +230,24 @@ export function AccountingContributionsView({
                 notes: repaymentNotes.trim() || null,
             })
 
+            if (!saved) return
+
             resetRepaymentForm()
-            // Refresh repayments
-            const data = await onFetchRepayments(selectedContribution.id)
-            setRepayments(data)
-            onRefresh()
+            await loadRepayments(selectedContribution.id)
         } finally {
             setIsSubmitting(false)
         }
     }
 
-    const handleDeleteRepayment = async (id: string) => {
-        await onDeleteRepayment(id)
-        setDeleteRepaymentConfirm(null)
-        if (selectedContribution) {
-            const data = await onFetchRepayments(selectedContribution.id)
-            setRepayments(data)
-        }
-        onRefresh()
+    const handleDeleteRepayment = async (repayment: ContributionRepayment) => {
+        if (!selectedContribution) return
+        const accepted = await confirm({
+            title: '¿Eliminar esta devolución?',
+            description: `${formatMoney(repayment.amount, selectedContribution.currency)} del ${formatDate(repayment.date)}. El pendiente y los saldos se recalculan.`,
+            confirmText: 'Eliminar devolución',
+            tone: 'danger',
+        })
+        if (accepted && await onDeleteRepayment(repayment.id)) await loadRepayments(selectedContribution.id)
     }
 
     const formatMoney = (amount: number | null | undefined, currency: Currency) => {
@@ -339,12 +348,12 @@ export function AccountingContributionsView({
 
             {/* Contributions List */}
             <div className="space-y-3">
-                {contributions.length === 0 ? (
+                {filteredContributions.length === 0 ? (
                     <div className="text-center py-12 text-white/40">
-                        No hay aportes registrados.
+                        {contributions.length === 0 ? 'No hay aportes registrados.' : 'Ningún aporte coincide con el filtro.'}
                     </div>
                 ) : (
-                    contributions.map((contribution) => {
+                    filteredContributions.map((contribution) => {
                         const statusConfig = STATUS_CONFIG[contribution.status]
                         const StatusIcon = statusConfig.icon
                         const progress = contribution.amount > 0
@@ -450,29 +459,13 @@ export function AccountingContributionsView({
                                                 >
                                                     <Edit2 className="h-4 w-4" />
                                                 </button>
-                                                {deleteConfirm === contribution.id ? (
-                                                    <div className="flex items-center gap-1">
-                                                        <button
-                                                            onClick={() => handleDeleteContribution(contribution.id)}
-                                                            className="p-1.5 text-red-400 hover:bg-red-400/10 rounded-lg"
-                                                        >
-                                                            <Check className="h-4 w-4" />
-                                                        </button>
-                                                        <button
-                                                            onClick={() => setDeleteConfirm(null)}
-                                                            className="p-1.5 text-white/40 hover:bg-white/[0.05] rounded-lg"
-                                                        >
-                                                            <X className="h-4 w-4" />
-                                                        </button>
-                                                    </div>
-                                                ) : (
-                                                    <button
-                                                        onClick={() => setDeleteConfirm(contribution.id)}
+                                                <button
+                                                        onClick={() => handleDeleteContribution(contribution)}
+                                                    aria-label="Eliminar aporte"
                                                         className="p-1.5 text-white/40 hover:text-red-400 hover:bg-red-400/10 rounded-lg transition-colors"
                                                     >
                                                         <Trash2 className="h-4 w-4" />
                                                     </button>
-                                                )}
                                             </div>
                                         </div>
                                     </div>
@@ -518,11 +511,11 @@ export function AccountingContributionsView({
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
                                     <label className="block text-sm font-medium text-white/80 mb-2">Monto *</label>
-                                    <input
-                                        type="number"
+                                    <MoneyInput
+                                        currency={formCurrency}
                                         value={formAmount}
-                                        onChange={(e) => setFormAmount(e.target.value)}
-                                        placeholder="0.00"
+                                        onValueChange={setFormAmount}
+                                        placeholder="0,00"
                                         className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-cyan-500 transition-colors"
                                     />
                                 </div>
@@ -580,7 +573,7 @@ export function AccountingContributionsView({
                             {/* Submit */}
                             <button
                                 onClick={handleSubmitContribution}
-                                disabled={!formPartnerName.trim() || !formAmount || parseFloat(formAmount) <= 0 || isSubmitting}
+                                disabled={!formPartnerName.trim() || !formDate || (parseMoney(formAmount) ?? 0) <= 0 || isSubmitting}
                                 className="w-full mt-2 px-4 py-3 bg-cyan-500 text-white font-medium rounded-lg hover:bg-cyan-600 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
                             >
                                 {isSubmitting ? (
@@ -600,7 +593,7 @@ export function AccountingContributionsView({
                     <div
                         className="absolute inset-0 bg-black/50 backdrop-blur-sm"
                         onClick={() => {
-                            setSelectedContribution(null)
+                            setSelectedContributionId(null)
                             resetRepaymentForm()
                         }}
                     />
@@ -614,7 +607,7 @@ export function AccountingContributionsView({
                             </div>
                             <button
                                 onClick={() => {
-                                    setSelectedContribution(null)
+                                    setSelectedContributionId(null)
                                     resetRepaymentForm()
                                 }}
                                 className="p-2 text-white/40 hover:text-white hover:bg-white/[0.05] rounded-lg"
@@ -657,12 +650,11 @@ export function AccountingContributionsView({
                                 <div className="grid grid-cols-2 gap-4 mb-4">
                                     <div>
                                         <label className="block text-sm text-white/60 mb-1">Monto *</label>
-                                        <input
-                                            type="number"
+                                        <MoneyInput
+                                            currency={selectedContribution.currency}
                                             value={repaymentAmount}
-                                            onChange={(e) => setRepaymentAmount(e.target.value)}
-                                            placeholder={`Max: ${selectedContribution.amount_pending}`}
-                                            max={selectedContribution.amount_pending}
+                                            onValueChange={setRepaymentAmount}
+                                            placeholder={`Máximo ${moneyToInput(selectedContribution.amount_pending)}`}
                                             className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-white text-sm outline-none focus:border-cyan-500"
                                         />
                                     </div>
@@ -711,7 +703,7 @@ export function AccountingContributionsView({
                                 <div className="flex gap-2">
                                     <button
                                         onClick={handleSubmitRepayment}
-                                        disabled={!repaymentAmount || parseFloat(repaymentAmount) <= 0 || parseFloat(repaymentAmount) > selectedContribution.amount_pending || isSubmitting}
+                                        disabled={!repaymentDate || (parseMoney(repaymentAmount) ?? 0) <= 0 || (parseMoney(repaymentAmount) ?? 0) > selectedContribution.amount_pending || isSubmitting}
                                         className="flex-1 px-4 py-2 bg-cyan-500 text-white font-medium rounded-lg hover:bg-cyan-600 disabled:opacity-50 flex items-center justify-center gap-2"
                                     >
                                         {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Registrar'}
@@ -731,6 +723,17 @@ export function AccountingContributionsView({
                             {repaymentsLoading ? (
                                 <div className="flex items-center justify-center py-8">
                                     <Loader2 className="h-6 w-6 animate-spin text-white/40" />
+                                </div>
+                            ) : !repayments ? (
+                                <div className="text-center py-8 text-sm text-white/50">
+                                    No se pudieron cargar las devoluciones.
+                                    <button
+                                        type="button"
+                                        onClick={() => void loadRepayments(selectedContribution.id)}
+                                        className="ml-2 underline underline-offset-2 hover:text-white"
+                                    >
+                                        Reintentar
+                                    </button>
                                 </div>
                             ) : repayments.length === 0 ? (
                                 <div className="text-center py-8 text-white/40">
@@ -767,29 +770,13 @@ export function AccountingContributionsView({
                                                     </div>
                                                 </div>
                                             </div>
-                                            {deleteRepaymentConfirm === repayment.id ? (
-                                                <div className="flex items-center gap-1">
-                                                    <button
-                                                        onClick={() => handleDeleteRepayment(repayment.id)}
-                                                        className="p-1.5 text-red-400 hover:bg-red-400/10 rounded-lg"
-                                                    >
-                                                        <Check className="h-4 w-4" />
-                                                    </button>
-                                                    <button
-                                                        onClick={() => setDeleteRepaymentConfirm(null)}
-                                                        className="p-1.5 text-white/40 hover:bg-white/[0.05] rounded-lg"
-                                                    >
-                                                        <X className="h-4 w-4" />
-                                                    </button>
-                                                </div>
-                                            ) : (
-                                                <button
-                                                    onClick={() => setDeleteRepaymentConfirm(repayment.id)}
-                                                    className="p-1.5 text-white/40 hover:text-red-400 hover:bg-red-400/10 rounded-lg opacity-0 group-hover:opacity-100 transition-all"
+                                            <button
+                                                    onClick={() => handleDeleteRepayment(repayment)}
+                                                    aria-label="Eliminar devolución"
+                                                    className="p-1.5 text-white/40 hover:text-red-400 hover:bg-red-400/10 rounded-lg opacity-60 group-hover:opacity-100 transition-all"
                                                 >
                                                     <Trash2 className="h-4 w-4" />
                                                 </button>
-                                            )}
                                         </div>
                                     )
                                 })

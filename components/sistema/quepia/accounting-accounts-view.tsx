@@ -5,20 +5,20 @@ import {
     Wallet,
     Plus,
     ArrowRightLeft,
-    MoreHorizontal,
     TrendingUp,
     TrendingDown,
     Smartphone,
     Building,
     Banknote,
     Globe,
-    Trash2,
-    Edit3,
     X,
     AlertCircle,
     ArrowDownRight
 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { formatMoney, moneyToInput, parseMoney } from "@/lib/sistema/money"
+import { getLocalDateKey } from "@/lib/sistema/task-deadlines"
+import { MoneyInput } from "./money-input"
 import type { Account, AccountInsert, AccountMovement, AccountTransferInsert, BalanceAdjustmentInsert } from "@/types/accounting"
 
 interface AccountsViewProps {
@@ -26,13 +26,10 @@ interface AccountsViewProps {
     loading: boolean
     unassignedBalance: number
     onCreateAccount: (account: AccountInsert) => Promise<Account | null>
-    onUpdateAccount: (id: string, updates: Partial<AccountInsert>) => Promise<boolean>
-    onDeleteAccount: (id: string) => Promise<boolean>
-    onCreateTransfer: (transfer: AccountTransferInsert) => Promise<any>
+    onCreateTransfer: (transfer: AccountTransferInsert) => Promise<unknown>
     onCreateBalanceAdjustment: (adjustment: BalanceAdjustmentInsert) => Promise<boolean>
-    onFetchMovements: (accountId: string, limit?: number) => Promise<AccountMovement[]>
+    onFetchMovements: (accountId: string, limit?: number) => Promise<AccountMovement[] | null>
     onAssignUnassignedIncome: (accountId: string) => Promise<boolean>
-    onRefresh: () => void
 }
 
 const ACCOUNT_ICONS: Record<string, React.ComponentType<any>> = {
@@ -59,35 +56,41 @@ export function AccountingAccountsView({
     onCreateBalanceAdjustment,
     onFetchMovements,
     onAssignUnassignedIncome,
-    onRefresh
 }: AccountsViewProps) {
     const [showCreateModal, setShowCreateModal] = useState(false)
     const [showTransferModal, setShowTransferModal] = useState(false)
     const [showAssignModal, setShowAssignModal] = useState(false)
-    const [selectedAccount, setSelectedAccount] = useState<Account | null>(null)
-    const [adjustmentAccount, setAdjustmentAccount] = useState<Account | null>(null)
-    const [movements, setMovements] = useState<AccountMovement[]>([])
+    const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null)
+    const [adjustmentAccountId, setAdjustmentAccountId] = useState<string | null>(null)
+    // null = todavía no se pudieron cargar
+    const [movements, setMovements] = useState<AccountMovement[] | null>(null)
     const [movementsLoading, setMovementsLoading] = useState(false)
+    const [movementsAttempt, setMovementsAttempt] = useState(0)
 
-    // Cargar movimientos cuando se selecciona una cuenta
+    // Siempre el dato vigente de la lista, no una copia tomada al hacer clic
+    const selectedAccount = accounts.find((account) => account.id === selectedAccountId) ?? null
+    const adjustmentAccount = accounts.find((account) => account.id === adjustmentAccountId) ?? null
+    const selectedBalance = selectedAccount?.current_balance
+
+    // Cargar movimientos al elegir una cuenta y cuando cambia su saldo
     useEffect(() => {
-        if (selectedAccount) {
-            setMovementsLoading(true)
-            onFetchMovements(selectedAccount.id, 10).then((data) => {
-                setMovements(data)
-                setMovementsLoading(false)
-            })
-        }
-    }, [selectedAccount, onFetchMovements])
+        if (!selectedAccountId) return
+        let cancelled = false
+        setMovementsLoading(true)
+        onFetchMovements(selectedAccountId, 10).then((data) => {
+            if (cancelled) return
+            setMovements(data)
+            setMovementsLoading(false)
+        })
+        return () => { cancelled = true }
+    }, [selectedAccountId, selectedBalance, movementsAttempt, onFetchMovements])
 
-    const formatCurrency = (amount: number, currency: string = 'ARS') => {
-        return new Intl.NumberFormat('es-AR', {
-            style: 'currency',
-            currency: currency,
-            minimumFractionDigits: 0,
-            maximumFractionDigits: 0,
-        }).format(amount)
+    const selectAccount = (id: string) => {
+        if (id !== selectedAccountId) setMovements(null)
+        setSelectedAccountId(id)
     }
+
+    const formatCurrency = formatMoney
 
     const getMonthChange = (account: Account) => {
         return account.month_income + account.month_transfers_in - account.month_expenses - account.month_transfers_out
@@ -191,7 +194,7 @@ export function AccountingAccountsView({
                     return (
                         <div
                             key={account.id}
-                            onClick={() => setSelectedAccount(account)}
+                            onClick={() => selectAccount(account.id)}
                             className={cn(
                                 "group bg-white/[0.03] border rounded-xl p-5 cursor-pointer transition-all hover:bg-white/[0.05]",
                                 isSelected ? "border-violet-500/50 bg-white/[0.05]" : "border-white/[0.06]"
@@ -213,7 +216,7 @@ export function AccountingAccountsView({
                                     </span>
                                     {account.is_default && (
                                         <span className="text-xs text-violet-400 px-2 py-1 bg-violet-500/10 rounded">
-                                            Default
+                                            Principal
                                         </span>
                                     )}
                                 </div>
@@ -252,13 +255,14 @@ export function AccountingAccountsView({
                         </h3>
                         <div className="flex items-center gap-2">
                             <button
-                                onClick={() => setAdjustmentAccount(selectedAccount)}
+                                onClick={() => setAdjustmentAccountId(selectedAccount.id)}
                                 className="px-3 py-1.5 text-sm bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 rounded-lg transition-colors"
                             >
                                 Arqueo
                             </button>
                             <button
-                                onClick={() => setSelectedAccount(null)}
+                                onClick={() => setSelectedAccountId(null)}
+                                aria-label="Cerrar movimientos"
                                 className="p-1 hover:bg-white/[0.1] rounded"
                             >
                                 <X className="h-4 w-4 text-white/40" />
@@ -266,9 +270,20 @@ export function AccountingAccountsView({
                         </div>
                     </div>
 
-                    {movementsLoading ? (
+                    {movementsLoading && !movements ? (
                         <div className="flex items-center justify-center py-8">
                             <div className="animate-spin h-6 w-6 border-2 border-white/20 border-t-violet-400 rounded-full" />
+                        </div>
+                    ) : !movements ? (
+                        <div className="py-8 text-center text-sm text-white/50">
+                            No se pudieron cargar los movimientos.
+                            <button
+                                type="button"
+                                onClick={() => setMovementsAttempt((attempt) => attempt + 1)}
+                                className="ml-2 underline underline-offset-2 hover:text-white"
+                            >
+                                Reintentar
+                            </button>
                         </div>
                     ) : movements.length === 0 ? (
                         <div className="text-center text-white/40 py-8">
@@ -289,7 +304,7 @@ export function AccountingAccountsView({
                                         <div>
                                             <p className="text-sm text-white">{mov.description}</p>
                                             <p className="text-xs text-white/40">
-                                                {new Date(mov.date).toLocaleDateString('es-AR', {
+                                                {new Date(`${mov.date}T12:00:00`).toLocaleDateString('es-AR', {
                                                     day: 'numeric',
                                                     month: 'short'
                                                 })}
@@ -316,10 +331,7 @@ export function AccountingAccountsView({
                     onClose={() => setShowCreateModal(false)}
                     onCreate={async (data) => {
                         const result = await onCreateAccount(data)
-                        if (result) {
-                            setShowCreateModal(false)
-                            onRefresh()
-                        }
+                        if (result) setShowCreateModal(false)
                     }}
                 />
             )}
@@ -331,10 +343,7 @@ export function AccountingAccountsView({
                     onClose={() => setShowTransferModal(false)}
                     onTransfer={async (data) => {
                         const result = await onCreateTransfer(data)
-                        if (result) {
-                            setShowTransferModal(false)
-                            onRefresh()
-                        }
+                        if (result) setShowTransferModal(false)
                     }}
                 />
             )}
@@ -347,10 +356,7 @@ export function AccountingAccountsView({
                     onClose={() => setShowAssignModal(false)}
                     onAssign={async (accountId) => {
                         const assigned = await onAssignUnassignedIncome(accountId)
-                        if (assigned) {
-                            setShowAssignModal(false)
-                            onRefresh()
-                        }
+                        if (assigned) setShowAssignModal(false)
                     }}
                 />
             )}
@@ -359,13 +365,10 @@ export function AccountingAccountsView({
             {adjustmentAccount && (
                 <BalanceAdjustmentModal
                     account={adjustmentAccount}
-                    onClose={() => setAdjustmentAccount(null)}
+                    onClose={() => setAdjustmentAccountId(null)}
                     onAdjust={async (data) => {
                         const result = await onCreateBalanceAdjustment(data)
-                        if (result) {
-                            setAdjustmentAccount(null)
-                            onRefresh()
-                        }
+                        if (result) setAdjustmentAccountId(null)
                     }}
                 />
             )}
@@ -390,12 +393,14 @@ function CreateAccountModal({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
+        const balance = initialBalance.trim() ? parseMoney(initialBalance) : 0
+        if (balance === null) return
         setSaving(true)
         await onCreate({
             name,
             type,
             currency,
-            initial_balance: parseFloat(initialBalance) || 0,
+            initial_balance: balance,
             color,
             icon: ACCOUNT_TYPES.find(t => t.value === type)?.icon || 'wallet'
         })
@@ -404,7 +409,7 @@ function CreateAccountModal({
 
     return (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 p-0 sm:p-4">
-            <div className="bg-[#1a1a1a] border-0 sm:border sm:border-white/[0.1] rounded-t-2xl sm:rounded-xl w-full h-[100svh] sm:h-auto sm:max-w-md p-4 sm:p-6">
+            <div className="bg-[#1a1a1a] border-0 sm:border sm:border-white/[0.1] rounded-t-2xl sm:rounded-xl w-full h-[100svh] sm:h-auto sm:max-h-[90vh] overflow-y-auto sm:max-w-md p-4 sm:p-6">
                 <div className="flex items-center justify-between mb-6">
                     <h2 className="text-lg font-semibold text-white">Nueva Cuenta</h2>
                     <button onClick={onClose} className="p-1 hover:bg-white/[0.1] rounded">
@@ -453,10 +458,10 @@ function CreateAccountModal({
 
                         <div>
                             <label className="block text-sm text-white/60 mb-2">Balance inicial</label>
-                            <input
-                                type="number"
+                            <MoneyInput
+                                currency={currency}
                                 value={initialBalance}
-                                onChange={(e) => setInitialBalance(e.target.value)}
+                                onValueChange={setInitialBalance}
                                 className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-violet-500"
                                 placeholder="0"
                             />
@@ -491,7 +496,7 @@ function CreateAccountModal({
                         </button>
                         <button
                             type="submit"
-                            disabled={saving || !name}
+                            disabled={saving || !name.trim() || (initialBalance.trim() !== '' && parseMoney(initialBalance) === null)}
                             className="px-4 py-2 bg-violet-500 hover:bg-violet-600 disabled:opacity-50 rounded-lg font-medium transition-colors"
                         >
                             {saving ? 'Guardando...' : 'Crear Cuenta'}
@@ -521,6 +526,7 @@ function TransferModal({
     const [commission, setCommission] = useState('')
     const [tax, setTax] = useState('')
     const [notes, setNotes] = useState('')
+    const [date, setDate] = useState(() => getLocalDateKey())
     const [saving, setSaving] = useState(false)
 
     const fromAccount = accounts.find(a => a.id === fromAccountId)
@@ -529,11 +535,9 @@ function TransferModal({
     // Detectar si es transferencia cross-currency
     const isCrossCurrency = fromAccount && toAccount && fromAccount.currency !== toAccount.currency
 
-    // Parsear exchange rate (permitir comas)
-    const parseNumber = (value: string) => {
-        if (!value) return 0
-        return parseFloat(value.replace(',', '.'))
-    }
+    const parseNumber = (value: string) => parseMoney(value) ?? 0
+    const hasUnreadableAmount = [amount, exchangeRate, destinationAmount, commission, tax]
+        .some((value) => value.trim() !== '' && parseMoney(value) === null)
 
     // Calcular monto que recibirá la cuenta destino
     // exchangeRate siempre es "1 USD = X ARS"
@@ -553,6 +557,7 @@ function TransferModal({
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
         if (!fromAccountId || !toAccountId || fromAccountId === toAccountId) return
+        if (hasUnreadableAmount) return
         const parsedAmount = parseNumber(amount)
         if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) return
         if (!Number.isFinite(totalFees) || totalFees < 0 || totalFees >= parsedAmount) return
@@ -584,7 +589,7 @@ function TransferModal({
             exchange_rate: effectiveRate,
             commission: commission ? parseNumber(commission) : undefined,
             tax: tax ? parseNumber(tax) : undefined,
-            date: new Date().toISOString().split('T')[0],
+            date,
             notes: notes || undefined
         })
         setSaving(false)
@@ -600,7 +605,7 @@ function TransferModal({
 
     return (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 p-0 sm:p-4">
-            <div className="bg-[#1a1a1a] border-0 sm:border sm:border-white/[0.1] rounded-t-2xl sm:rounded-xl w-full h-[100svh] sm:h-auto sm:max-w-md p-4 sm:p-6">
+            <div className="bg-[#1a1a1a] border-0 sm:border sm:border-white/[0.1] rounded-t-2xl sm:rounded-xl w-full h-[100svh] sm:h-auto sm:max-h-[90vh] overflow-y-auto sm:max-w-md p-4 sm:p-6">
                 <div className="flex items-center justify-between mb-6">
                     <div className="flex items-center gap-3">
                         <div className="p-2 bg-violet-500/20 rounded-lg">
@@ -668,14 +673,12 @@ function TransferModal({
                         <label className="block text-sm text-white/60 mb-2">
                             Total debitado {fromAccount && `(${fromAccount.currency})`}
                         </label>
-                        <input
-                            type="number"
+                        <MoneyInput
+                            currency={fromAccount?.currency}
                             value={amount}
-                            onChange={(e) => setAmount(e.target.value)}
+                            onValueChange={setAmount}
                             className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-violet-500"
                             placeholder="0"
-                            min="0"
-                            step="0.01"
                             required
                         />
                     </div>
@@ -687,11 +690,9 @@ function TransferModal({
                                 <label className="block text-sm text-white/60 mb-2">
                                     Tipo de cambio (1 USD = ? ARS)
                                 </label>
-                                <input
-                                    type="text"
-                                    inputMode="decimal"
+                                <MoneyInput
                                     value={exchangeRate}
-                                    onChange={(e) => setExchangeRate(e.target.value)}
+                                    onValueChange={setExchangeRate}
                                     className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-amber-500"
                                     placeholder="Ej: 1050"
                                     required
@@ -704,11 +705,10 @@ function TransferModal({
                                     <label className="block text-sm text-white/60 mb-2">
                                         Comisión
                                     </label>
-                                    <input
-                                        type="text"
-                                        inputMode="decimal"
+                                    <MoneyInput
+                                        currency={fromAccount?.currency}
                                         value={commission}
-                                        onChange={(e) => setCommission(e.target.value)}
+                                        onValueChange={setCommission}
                                         className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-violet-500"
                                         placeholder="0"
                                     />
@@ -717,11 +717,10 @@ function TransferModal({
                                     <label className="block text-sm text-white/60 mb-2">
                                         Impuestos
                                     </label>
-                                    <input
-                                        type="text"
-                                        inputMode="decimal"
+                                    <MoneyInput
+                                        currency={fromAccount?.currency}
                                         value={tax}
-                                        onChange={(e) => setTax(e.target.value)}
+                                        onValueChange={setTax}
                                         className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-violet-500"
                                         placeholder="0"
                                     />
@@ -746,13 +745,12 @@ function TransferModal({
                                 <label className="block text-sm text-white/60 mb-2">
                                     Monto acreditado real ({toAccount?.currency})
                                 </label>
-                                <input
-                                    type="text"
-                                    inputMode="decimal"
+                                <MoneyInput
+                                    currency={toAccount?.currency}
                                     value={destinationAmount}
-                                    onChange={(e) => setDestinationAmount(e.target.value)}
+                                    onValueChange={setDestinationAmount}
                                     className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-emerald-500"
-                                    placeholder={estimatedReceivedAmount > 0 ? estimatedReceivedAmount.toFixed(2) : "0.00"}
+                                    placeholder={estimatedReceivedAmount > 0 ? moneyToInput(Math.round(estimatedReceivedAmount * 100) / 100) : "0,00"}
                                 />
                                 <p className="mt-1.5 text-xs text-white/35">
                                     Si lo dejás vacío se usará el estimado. El monto real quedará guardado para conciliación y control de redondeos.
@@ -760,6 +758,17 @@ function TransferModal({
                             </div>
                         </>
                     )}
+
+                    <div>
+                        <label className="block text-sm text-white/60 mb-2">Fecha</label>
+                        <input
+                            type="date"
+                            value={date}
+                            onChange={(e) => setDate(e.target.value)}
+                            className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white focus:outline-none focus:border-violet-500"
+                            required
+                        />
+                    </div>
 
                     <div>
                         <label className="block text-sm text-white/60 mb-2">Notas (opcional)</label>
@@ -782,7 +791,7 @@ function TransferModal({
                         </button>
                         <button
                             type="submit"
-                            disabled={saving || !fromAccountId || !toAccountId || !amount || parseNumber(amount) <= 0 || totalFees >= parseNumber(amount) || fromAccountId === toAccountId || (isCrossCurrency && parseNumber(exchangeRate) <= 0)}
+                            disabled={saving || hasUnreadableAmount || !date || !fromAccountId || !toAccountId || !amount || parseNumber(amount) <= 0 || totalFees >= parseNumber(amount) || fromAccountId === toAccountId || (isCrossCurrency && parseNumber(exchangeRate) <= 0)}
                             className="px-4 py-2 bg-violet-500 hover:bg-violet-600 disabled:opacity-50 rounded-lg font-medium transition-colors"
                         >
                             {saving ? 'Transfiriendo...' : 'Transferir'}
@@ -828,7 +837,7 @@ function AssignBalanceModal({
 
     return (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 p-0 sm:p-4">
-            <div className="bg-[#1a1a1a] border-0 sm:border sm:border-white/[0.1] rounded-t-2xl sm:rounded-xl w-full h-[100svh] sm:h-auto sm:max-w-md p-4 sm:p-6">
+            <div className="bg-[#1a1a1a] border-0 sm:border sm:border-white/[0.1] rounded-t-2xl sm:rounded-xl w-full h-[100svh] sm:h-auto sm:max-h-[90vh] overflow-y-auto sm:max-w-md p-4 sm:p-6">
                 <div className="flex items-center justify-between mb-6">
                     <div className="flex items-center gap-3">
                         <div className="p-2 bg-amber-500/20 rounded-lg">
@@ -909,32 +918,31 @@ function BalanceAdjustmentModal({
     const [reason, setReason] = useState('')
     const [saving, setSaving] = useState(false)
 
-    const parseNumber = (value: string) => {
-        const normalized = value.replace(',', '.')
-        return parseFloat(normalized) || 0
-    }
-
     const formatCurrency = (amount: number, currency: string = 'ARS') => {
         const prefix = currency === 'USD' ? 'US$ ' : '$ '
         return prefix + amount.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     }
 
-    const adjustmentAmount = newBalance ? parseNumber(newBalance) - account.current_balance : 0
+    const realBalance = parseMoney(newBalance)
+    const adjustmentAmount = realBalance === null
+        ? 0
+        : Math.round((realBalance - account.current_balance) * 100) / 100
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
-        if (!newBalance) return
+        if (realBalance === null || adjustmentAmount === 0) return
 
         setSaving(true)
         try {
+            // Si no se guarda, la ventana queda abierta con lo escrito.
             await onAdjust({
                 account_id: account.id,
+                date: getLocalDateKey(),
                 previous_balance: account.current_balance,
-                new_balance: parseNumber(newBalance),
+                new_balance: realBalance,
                 adjustment_amount: adjustmentAmount,
                 reason: reason || undefined
             })
-            onClose()
         } finally {
             setSaving(false)
         }
@@ -962,18 +970,17 @@ function BalanceAdjustmentModal({
                         <label className="block text-sm text-white/70 mb-1.5">
                             Balance real ({account.currency}) *
                         </label>
-                        <input
-                            type="text"
-                            inputMode="decimal"
+                        <MoneyInput
+                            currency={account.currency}
                             value={newBalance}
-                            onChange={(e) => setNewBalance(e.target.value)}
-                            placeholder="0.00"
+                            onValueChange={setNewBalance}
+                            placeholder="0,00"
                             className="w-full px-3 py-2 bg-white/[0.02] border border-white/10 rounded-lg focus:border-blue-500/50 focus:outline-none"
                             required
                         />
                     </div>
 
-                    {newBalance && (
+                    {realBalance !== null && (
                         <div className={cn(
                             "p-3 rounded-lg border",
                             adjustmentAmount > 0
@@ -1016,7 +1023,7 @@ function BalanceAdjustmentModal({
                         </button>
                         <button
                             type="submit"
-                            disabled={!newBalance || saving || adjustmentAmount === 0}
+                            disabled={realBalance === null || saving || adjustmentAmount === 0}
                             className="flex-1 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50"
                         >
                             {saving ? 'Guardando...' : 'Aplicar ajuste'}

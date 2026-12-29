@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react"
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Loader2, Pencil, Plus, Repeat, X } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { moneyToInput, parseMoney } from "@/lib/sistema/money"
+import { MoneyInput } from "./money-input"
 import { useAccountingSubscriptions } from "@/lib/sistema/hooks/useAccountingSubscriptions"
 import type {
     Account,
@@ -376,7 +378,7 @@ function SubscriptionDialog({
 }) {
     const softwareId = categories.find((category) => category.name.toLowerCase() === "software")?.id ?? ""
     const [name, setName] = useState(item?.name ?? "")
-    const [amount, setAmount] = useState(item?.amount ?? "")
+    const [amount, setAmount] = useState(moneyToInput(item?.amount))
     const [currency, setCurrency] = useState<Currency>(item?.currency ?? "USD")
     const [cycle, setCycle] = useState<BillingCycle>(item?.billing_cycle ?? "monthly")
     const [nextDate, setNextDate] = useState(item?.next_charge_date ?? item?.anchor_date ?? asOf ?? "")
@@ -394,7 +396,7 @@ function SubscriptionDialog({
     const anchorChanged = Boolean(item) && nextDate !== originalNext
 
     const submit = async () => {
-        const parsedAmount = Number(String(amount).replace(",", "."))
+        const parsedAmount = parseMoney(amount) ?? 0
         if (!name.trim() || !(parsedAmount > 0) || !nextDate) {
             setFailure("Completá nombre, monto y próximo débito.")
             return
@@ -439,7 +441,7 @@ function SubscriptionDialog({
                 <div className="grid grid-cols-[1fr_96px] gap-3">
                     <div>
                         <label className={labelClass}>Monto</label>
-                        <input className={inputClass} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
+                        <MoneyInput className={inputClass} currency={currency} value={amount} onValueChange={setAmount} placeholder="0,00" />
                     </div>
                     <div>
                         <label className={labelClass}>Moneda</label>
@@ -569,14 +571,14 @@ function ConfirmChargeDialog({
     const nextDate = item.next_charge_date
     const defaultDate = nextDate && asOf && nextDate > asOf ? asOf : nextDate ?? asOf ?? ""
     const [chargeDate, setChargeDate] = useState(defaultDate)
-    const [amount, setAmount] = useState(item.amount)
+    const [amount, setAmount] = useState(moneyToInput(item.amount))
     const [accountId, setAccountId] = useState(item.account_id ?? "")
     const [updateAmount, setUpdateAmount] = useState(false)
     const [notes, setNotes] = useState("")
     const [saving, setSaving] = useState(false)
     const [failure, setFailure] = useState<string | null>(null)
 
-    const parsedAmount = Number(String(amount).replace(",", "."))
+    const parsedAmount = parseMoney(amount) ?? 0
     const differs = parsedAmount > 0 && Math.abs(parsedAmount - Number(item.amount)) >= 0.005
     const currencyAccounts = accounts.filter((account) => account.currency === item.currency && account.is_active)
 
@@ -614,7 +616,7 @@ function ConfirmChargeDialog({
                     </div>
                     <div>
                         <label className={labelClass}>Monto debitado ({item.currency})</label>
-                        <input className={inputClass} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+                        <MoneyInput className={inputClass} currency={item.currency} value={amount} onValueChange={setAmount} />
                     </div>
                 </div>
                 {differs && (

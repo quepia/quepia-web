@@ -1,9 +1,9 @@
 "use client"
 
-import { useState, useMemo, useEffect } from "react"
-import { Calculator, CreditCard, Receipt, Tags, BarChart3, Wallet, Sparkles, History, HandCoins, FileText, Repeat } from "lucide-react"
+import { useState, useMemo, useEffect, useCallback } from "react"
+import { Calculator, CreditCard, Receipt, Tags, AlertCircle, BarChart3, Wallet, Sparkles, History, HandCoins, FileText, Repeat } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
-import { useAccounting } from "@/lib/sistema/hooks/useAccounting"
+import { currentAccountingYear, useAccounting, type AccountingDataset } from "@/lib/sistema/hooks/useAccounting"
 import { AccountingPaymentsView } from "./accounting-payments-view"
 import { AccountingExpensesView } from "./accounting-expenses-view"
 import { AccountingCategoriesView } from "./accounting-categories-view"
@@ -15,6 +15,7 @@ import { AccountingContributionsView } from "./accounting-contributions-view"
 import { AccountingInvoicingSettings } from "./accounting-invoicing-settings"
 import { AccountingSubscriptionsView } from "./accounting-subscriptions-view"
 import type { ProjectWithChildren } from "@/types/sistema"
+import type { Currency, HistoryFilters } from "@/types/accounting"
 
 interface AccountingViewProps {
     projects: ProjectWithChildren[]
@@ -22,21 +23,58 @@ interface AccountingViewProps {
 
 type TabType = 'payments' | 'expenses' | 'subscriptions' | 'accounts' | 'categories' | 'charts' | 'investments' | 'history' | 'contributions' | 'invoicing'
 
-const getYearRange = (year: number) => {
-    const currentYear = new Date().getFullYear()
-    const startDate = `${year}-01-01`
-    const endDate = year === currentYear
-        ? new Date().toISOString().split('T')[0]
-        : `${year}-12-31`
-
-    return { startDate, endDate }
+// Qué necesita cada pestaña. Se pide al abrirla y queda cargado para la próxima.
+const TAB_DATA: Record<TabType, readonly AccountingDataset[]> = {
+    accounts: ['accounts', 'payments', 'contributions'],
+    payments: ['payments', 'accounts'],
+    expenses: ['expenses', 'categories', 'subcategories', 'accounts', 'counterparties'],
+    subscriptions: ['accounts', 'categories'],
+    contributions: ['contributions', 'contributionsTotals', 'accounts'],
+    investments: ['investments'],
+    history: ['accounts'],
+    categories: ['categories', 'subcategories'],
+    charts: ['accounts', 'payments', 'contributions'],
+    invoicing: [],
 }
+
+const HISTORY_DATA: readonly AccountingDataset[] = ['history', 'historySummary']
+const CHART_DATA: readonly AccountingDataset[] = ['monthlyChart', 'expenseDistribution']
 
 export function AccountingView({ projects }: AccountingViewProps) {
     const [activeTab, setActiveTab] = useState<TabType>('accounts')
-    const [selectedYear, setSelectedYear] = useState(new Date().getFullYear())
+    const [selectedYear, setSelectedYear] = useState(currentAccountingYear)
     const accounting = useAccounting()
-    const { fetchHistorySummary } = accounting
+    const { ensure, load } = accounting
+
+    useEffect(() => {
+        ensure(TAB_DATA[activeTab])
+    }, [activeTab, ensure])
+
+    useEffect(() => {
+        if (activeTab !== 'charts') return
+        void load('monthlyChart', selectedYear)
+        void load('expenseDistribution', selectedYear)
+    }, [activeTab, selectedYear, load])
+
+    const fetchHistory = useCallback((filters?: HistoryFilters) => void load('history', filters), [load])
+    const fetchHistorySummary = useCallback(
+        (filters?: Omit<HistoryFilters, 'limit' | 'offset' | 'movement_type'>) => void load('historySummary', filters),
+        [load],
+    )
+    const fetchAnalytics = useCallback(
+        (year: number, currency: Currency) => void load('expenseAnalytics', year, currency),
+        [load],
+    )
+
+    // Un dato que nunca llegó no se puede mostrar como si estuviera en cero.
+    const shownData = [
+        ...TAB_DATA[activeTab],
+        ...(activeTab === 'history' ? HISTORY_DATA : activeTab === 'charts' ? CHART_DATA : []),
+    ]
+    const failedData = shownData.filter((key) => accounting.loadErrors[key])
+    // En los gráficos el año cambia: un fallo tampoco puede dejar los números de otro año.
+    const missingData = failedData.some((key) => !accounting.ready[key] || CHART_DATA.includes(key))
+    const loadError = failedData.length > 0 ? accounting.loadErrors[failedData[0]] : null
 
     const tabs = [
         { id: 'accounts' as TabType, label: 'Cuentas', icon: Wallet },
@@ -50,27 +88,6 @@ export function AccountingView({ projects }: AccountingViewProps) {
         { id: 'charts' as TabType, label: 'Gráficos', icon: BarChart3 },
         { id: 'invoicing' as TabType, label: 'Facturación', icon: FileText },
     ]
-
-    // Handler para cambiar año y refrescar datos
-    const handleYearChange = (year: number) => {
-        setSelectedYear(year)
-        accounting.fetchMonthlyChartData(year)
-        accounting.fetchExpenseDistribution(year)
-        accounting.fetchSummary(year)
-        const { startDate, endDate } = getYearRange(year)
-        fetchHistorySummary({
-            start_date: startDate,
-            end_date: endDate,
-        })
-    }
-
-    useEffect(() => {
-        const { startDate, endDate } = getYearRange(selectedYear)
-        fetchHistorySummary({
-            start_date: startDate,
-            end_date: endDate,
-        })
-    }, [selectedYear, fetchHistorySummary])
 
     // Calcular saldo sin distribuir
     const unassignedBalance = useMemo(() => {
@@ -87,7 +104,7 @@ export function AccountingView({ projects }: AccountingViewProps) {
             .filter((contribution) =>
                 contribution.currency === 'ARS' &&
                 !contribution.account_id &&
-                new Date(`${contribution.date}T00:00:00`).getFullYear() === selectedYear
+                contribution.date.startsWith(`${selectedYear}-`)
             )
             .reduce((sum, contribution) => sum + (contribution.amount || 0), 0)
 
@@ -132,166 +149,133 @@ export function AccountingView({ projects }: AccountingViewProps) {
 
             {/* Content */}
             <div className="flex-1 overflow-auto">
+                {loadError && (
+                    <div role="alert" className="mx-4 sm:mx-6 mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-red-500/30 px-3 py-2 text-sm text-red-200">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        <span className="flex-1">
+                            {missingData ? 'No se pudieron cargar los datos.' : 'No se pudo actualizar: ves los últimos datos cargados.'} {loadError}
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => ensure(failedData)}
+                            className="rounded-md border border-white/10 px-2.5 py-1 text-xs text-white/80 hover:text-white hover:border-white/20"
+                        >
+                            Reintentar
+                        </button>
+                    </div>
+                )}
+                {!missingData && (<>
                 {activeTab === 'accounts' && (
                     <AccountingAccountsView
                         accounts={accounting.accounts}
-                        loading={accounting.accountsLoading}
+                        loading={accounting.isLoading('accounts')}
                         unassignedBalance={unassignedBalance}
                         onCreateAccount={accounting.createAccount}
-                        onUpdateAccount={accounting.updateAccount}
-                        onDeleteAccount={accounting.deleteAccount}
                         onCreateTransfer={accounting.createTransfer}
                         onCreateBalanceAdjustment={accounting.createBalanceAdjustment}
                         onFetchMovements={accounting.fetchAccountMovements}
                         onAssignUnassignedIncome={(accountId) => accounting.assignUnassignedIncome(accountId, selectedYear)}
-                        onRefresh={() => {
-                            accounting.fetchAccounts()
-                            accounting.fetchPayments()
-                            accounting.fetchContributions()
-                            accounting.fetchTransfers()
-                            accounting.fetchMonthlyChartData(selectedYear)
-                            const { startDate, endDate } = getYearRange(selectedYear)
-                            fetchHistorySummary({
-                                start_date: startDate,
-                                end_date: endDate,
-                            })
-                        }}
                     />
                 )}
                 {activeTab === 'payments' && (
                     <AccountingPaymentsView
                         payments={accounting.payments}
-                        loading={accounting.paymentsLoading}
+                        loading={accounting.isLoading('payments')}
                         projects={projects}
                         accounts={accounting.accounts}
                         onCreatePayment={accounting.createPayment}
                         onUpdatePayment={accounting.updatePayment}
                         onDeletePayment={accounting.deletePayment}
-                        onRefresh={() => {
-                            accounting.fetchPayments()
-                            accounting.fetchAccounts()
-                            const { startDate, endDate } = getYearRange(selectedYear)
-                            fetchHistorySummary({
-                                start_date: startDate,
-                                end_date: endDate,
-                            })
-                        }}
+                        onRefresh={() => void accounting.refresh(['payments', 'accounts'])}
                     />
                 )}
                 {activeTab === 'expenses' && (
                     <AccountingExpensesView
                         expenses={accounting.expenses}
-                        loading={accounting.expensesLoading}
+                        loading={accounting.isLoading('expenses')}
                         categories={accounting.categories}
                         subcategories={accounting.subcategories}
                         accounts={accounting.accounts}
                         counterparties={accounting.counterparties}
                         analytics={accounting.expenseAnalytics}
-                        analyticsLoading={accounting.expenseAnalyticsLoading}
-                        onFetchAnalytics={accounting.fetchExpenseAnalytics}
+                        analyticsLoading={Boolean(accounting.fetching.expenseAnalytics)}
+                        analyticsError={accounting.loadErrors.expenseAnalytics ?? null}
+                        onFetchAnalytics={fetchAnalytics}
                         onCreateCounterparty={accounting.createCounterparty}
                         onCreateExpense={accounting.createExpense}
                         onUpdateExpense={accounting.updateExpense}
                         onDeleteExpense={accounting.deleteExpense}
                         onUploadReceipt={accounting.uploadReceipt}
-                        onRefresh={() => {
-                            accounting.fetchExpenses()
-                            accounting.fetchAccounts()
-                            accounting.fetchExpenseAnalytics(selectedYear)
-                            const { startDate, endDate } = getYearRange(selectedYear)
-                            fetchHistorySummary({
-                                start_date: startDate,
-                                end_date: endDate,
-                            })
-                        }}
+                        onOpenReceipt={accounting.openReceipt}
                     />
                 )}
                 {activeTab === 'subscriptions' && (
                     <AccountingSubscriptionsView
                         accounts={accounting.accounts}
                         categories={accounting.categories}
-                        onAfterCharge={() => {
-                            accounting.fetchAccounts()
-                            accounting.fetchExpenses()
-                            accounting.fetchExpenseAnalytics(selectedYear)
-                        }}
+                        onAfterCharge={accounting.refreshAfterExpense}
                     />
                 )}
                 {activeTab === 'categories' && (
                     <AccountingCategoriesView
                         categories={accounting.categories}
-                        loading={accounting.categoriesLoading}
+                        loading={accounting.isLoading('categories')}
                         subcategories={accounting.subcategories}
                         onCreateCategory={accounting.createCategory}
                         onUpdateCategory={accounting.updateCategory}
                         onDeleteCategory={accounting.deleteCategory}
                         onCreateSubcategory={accounting.createSubcategory}
                         onDeleteSubcategory={accounting.deleteSubcategory}
-                        onRefresh={() => {
-                            accounting.fetchCategories()
-                            accounting.fetchSubcategories()
-                        }}
                     />
                 )}
                 {activeTab === 'contributions' && (
                     <AccountingContributionsView
                         contributions={accounting.contributions}
-                        loading={accounting.contributionsLoading}
+                        loading={accounting.isLoading('contributions')}
                         totals={accounting.contributionsTotals}
                         accounts={accounting.accounts}
-                        onFetchContributions={accounting.fetchContributions}
                         onCreateContribution={accounting.createContribution}
                         onUpdateContribution={accounting.updateContribution}
                         onDeleteContribution={accounting.deleteContribution}
                         onFetchRepayments={accounting.fetchContributionRepayments}
                         onCreateRepayment={accounting.createRepayment}
                         onDeleteRepayment={accounting.deleteRepayment}
-                        onRefresh={() => {
-                            accounting.fetchContributions()
-                            accounting.fetchContributionsTotals()
-                            accounting.fetchAccounts()
-                            accounting.fetchMonthlyChartData(selectedYear)
-                            const { startDate, endDate } = getYearRange(selectedYear)
-                            fetchHistorySummary({
-                                start_date: startDate,
-                                end_date: endDate,
-                            })
-                        }}
                     />
                 )}
                 {activeTab === 'investments' && (
                     <AccountingInvestmentsView
                         investments={accounting.investments}
-                        loading={accounting.investmentsLoading}
+                        loading={accounting.isLoading('investments')}
                         onCreateInvestment={accounting.createInvestment}
                         onUpdateInvestment={accounting.updateInvestment}
                         onDeleteInvestment={accounting.deleteInvestment}
                         onMarkAsPurchased={accounting.markInvestmentAsPurchased}
-                        onRefresh={accounting.fetchInvestments}
+                        onFetchInvestments={(includePurchased) => void load('investments', includePurchased)}
                     />
                 )}
                 {activeTab === 'history' && (
                     <AccountingHistoryView
                         history={accounting.history}
-                        loading={accounting.historyLoading}
+                        loading={accounting.isLoading('history')}
                         summary={accounting.historySummary}
                         accounts={accounting.accounts}
-                        onFetchHistory={accounting.fetchHistory}
-                        onFetchSummary={accounting.fetchHistorySummary}
+                        onFetchHistory={fetchHistory}
+                        onFetchSummary={fetchHistorySummary}
                     />
                 )}
                 {activeTab === 'charts' && (
                     <AccountingChartsView
-                        monthlyData={accounting.monthlyChartData}
+                        monthlyData={accounting.monthlyChart}
                         expenseDistribution={accounting.expenseDistribution}
                         accounts={accounting.accounts}
-                        chartLoading={accounting.chartLoading}
+                        chartLoading={CHART_DATA.some((key) => accounting.isLoading(key) || accounting.fetching[key])}
                         selectedYear={selectedYear}
                         unassignedBalance={unassignedBalance}
-                        onYearChange={handleYearChange}
+                        onYearChange={setSelectedYear}
                     />
                 )}
                 {activeTab === 'invoicing' && <AccountingInvoicingSettings />}
+                </>)}
             </div>
         </div>
     )

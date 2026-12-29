@@ -1,12 +1,14 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { BarChart3, Calendar, ChevronLeft, ChevronRight, Tags, Users, WalletCards } from "lucide-react"
+import { currentAccountingYear } from "@/lib/sistema/hooks/useAccounting"
 import type { Currency, ExpenseAnalytics } from "@/types/accounting"
 
 interface AccountingExpenseAnalyticsProps {
     analytics: ExpenseAnalytics | null
     loading: boolean
+    error: string | null
     onFetch: (year: number, currency: Currency) => void
 }
 
@@ -28,9 +30,10 @@ const MONTHS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', '
 export function AccountingExpenseAnalytics({
     analytics,
     loading,
+    error,
     onFetch,
 }: AccountingExpenseAnalyticsProps) {
-    const [year, setYear] = useState(analytics?.year || new Date().getFullYear())
+    const [year, setYear] = useState(analytics?.year || currentAccountingYear())
     const [currency, setCurrency] = useState<Currency>(analytics?.currency || 'ARS')
 
     const changeFilters = (nextYear: number, nextCurrency: Currency) => {
@@ -45,13 +48,14 @@ export function AccountingExpenseAnalytics({
         maximumFractionDigits: 2,
     }).format(Number(amount || 0))
 
-    if (loading && !analytics) {
-        return (
-            <div className="flex h-64 items-center justify-center">
-                <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-red-400" />
-            </div>
-        )
-    }
+    useEffect(() => {
+        if (!analytics) onFetch(year, currency)
+        // Solo al abrir: después piden los filtros o el botón de reintentar.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [])
+
+    // Nunca mostrar los números de un año o moneda bajo el título de otro.
+    const isCurrent = analytics?.year === year && analytics?.currency === currency
 
     const total = Number(analytics?.total_amount || 0)
     const maxMonthly = Math.max(0, ...(analytics?.monthly || []).map(item => Number(item.total_amount || 0)))
@@ -92,7 +96,7 @@ export function AccountingExpenseAnalytics({
                         <button
                             type="button"
                             onClick={() => changeFilters(year + 1, currency)}
-                            disabled={year >= new Date().getFullYear()}
+                            disabled={year >= currentAccountingYear()}
                             className="rounded p-2 text-white/50 hover:bg-white/10 hover:text-white disabled:opacity-30"
                             aria-label="Año siguiente"
                         >
@@ -102,6 +106,22 @@ export function AccountingExpenseAnalytics({
                 </div>
             </div>
 
+            {!isCurrent ? (error && !loading ? (
+                <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-red-500/30 px-3 py-2 text-sm text-red-200">
+                    <span className="flex-1">No se pudo cargar el análisis. {error}</span>
+                    <button
+                        type="button"
+                        onClick={() => onFetch(year, currency)}
+                        className="rounded-md border border-white/10 px-2.5 py-1 text-xs text-white/80 hover:border-white/20 hover:text-white"
+                    >
+                        Reintentar
+                    </button>
+                </div>
+            ) : (
+                <div className="flex h-64 items-center justify-center">
+                    <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-red-400" />
+                </div>
+            )) : (<>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <MetricCard icon={WalletCards} label="Total gastado" value={formatCurrency(total)} color="text-red-400" />
                 <MetricCard icon={BarChart3} label="Movimientos" value={String(analytics?.expense_count || 0)} color="text-violet-400" />
@@ -205,6 +225,7 @@ export function AccountingExpenseAnalytics({
                     </div>
                 </section>
             </div>
+            </>)}
         </div>
     )
 }

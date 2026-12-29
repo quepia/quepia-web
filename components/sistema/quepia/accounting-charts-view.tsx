@@ -14,6 +14,7 @@ import {
     HelpCircle
 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { getLocalDateKey } from "@/lib/sistema/task-deadlines"
 import type { MonthlyChartData, ExpenseDistribution, Account } from "@/types/accounting"
 
 interface ChartsViewProps {
@@ -107,6 +108,8 @@ export function AccountingChartsView({
     const computedUnassignedBalance = yearTotals.income - yearTotals.expenses - totalDistributed
     const unassignedBalance = unassignedBalanceProp ?? computedUnassignedBalance
 
+    const [currentYear, currentMonth] = getLocalDateKey().split('-').map(Number)
+
     if (chartLoading) {
         return (
             <div className="flex items-center justify-center h-64">
@@ -137,7 +140,7 @@ export function AccountingChartsView({
                     <button
                         onClick={() => onYearChange(selectedYear + 1)}
                         className="p-2 hover:bg-white/[0.1] rounded transition-colors"
-                        disabled={selectedYear >= new Date().getFullYear()}
+                        disabled={selectedYear >= currentYear}
                     >
                         <ChevronRight className="h-4 w-4" />
                     </button>
@@ -246,7 +249,7 @@ export function AccountingChartsView({
                         {monthlyData.map((month, idx) => {
                             const incomeHeight = maxValue > 0 ? (month.total_income / maxValue) * 100 : 0
                             const expenseHeight = maxValue > 0 ? (month.total_expenses / maxValue) * 100 : 0
-                            const currentMonth = new Date().getMonth() + 1
+                            
 
                             return (
                                 <div
@@ -258,7 +261,7 @@ export function AccountingChartsView({
                                         <div
                                             className={cn(
                                                 "w-1/3 bg-emerald-400/80 rounded-t transition-all duration-500",
-                                                month.month > currentMonth && selectedYear === new Date().getFullYear() && "opacity-30"
+                                                month.month > currentMonth && selectedYear === currentYear && "opacity-30"
                                             )}
                                             style={{ height: `${incomeHeight}%` }}
                                             title={`Ingresos: ${formatFullCurrency(month.total_income)}`}
@@ -267,7 +270,7 @@ export function AccountingChartsView({
                                         <div
                                             className={cn(
                                                 "w-1/3 bg-red-400/80 rounded-t transition-all duration-500",
-                                                month.month > currentMonth && selectedYear === new Date().getFullYear() && "opacity-30"
+                                                month.month > currentMonth && selectedYear === currentYear && "opacity-30"
                                             )}
                                             style={{ height: `${expenseHeight}%` }}
                                             title={`Gastos: ${formatFullCurrency(month.total_expenses)}`}
@@ -275,7 +278,7 @@ export function AccountingChartsView({
                                     </div>
                                     <span className={cn(
                                         "text-xs",
-                                        month.month === currentMonth && selectedYear === new Date().getFullYear()
+                                        month.month === currentMonth && selectedYear === currentYear
                                             ? "text-violet-400 font-semibold"
                                             : "text-white/40"
                                     )}>

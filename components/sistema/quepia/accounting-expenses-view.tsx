@@ -1,15 +1,17 @@
 "use client"
 
 import { useState, useMemo, useEffect } from "react"
-import { Search, Plus, Edit2, Trash2, Download, X, Check, Upload, ExternalLink, Loader2, Clock, List, BarChart3 } from "lucide-react"
+import { Search, Plus, Edit2, Trash2, Download, Upload, ExternalLink, Loader2, Clock, List, BarChart3 } from "lucide-react"
+import { useConfirm } from "@/components/ui/confirm-provider"
 import { cn } from "@/lib/sistema/utils"
+import { downloadCsv } from "@/lib/sistema/csv"
+import { formatMoney, moneyToInput, parseMoney } from "@/lib/sistema/money"
+import { getLocalDateKey } from "@/lib/sistema/task-deadlines"
 import type { Expense, ExpenseWithCategory, ExpenseInsert, ExpenseUpdate, ExpenseCategory, ExpenseSubcategory, Account, Currency, AccountingCounterparty, ExpenseAnalytics, ExpenseType } from "@/types/accounting"
 import { AccountingExpenseAnalytics } from "./accounting-expense-analytics"
+import { MoneyInput } from "./money-input"
 
-function getTodayDate() {
-    const now = new Date()
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-}
+const getTodayDate = () => getLocalDateKey()
 
 interface AccountingExpensesViewProps {
     expenses: ExpenseWithCategory[]
@@ -20,13 +22,14 @@ interface AccountingExpensesViewProps {
     counterparties: AccountingCounterparty[]
     analytics: ExpenseAnalytics | null
     analyticsLoading: boolean
+    analyticsError: string | null
     onFetchAnalytics: (year: number, currency: Currency) => void
     onCreateCounterparty: (counterparty: { name: string; kind: AccountingCounterparty['kind'] }) => Promise<AccountingCounterparty | null>
     onCreateExpense: (expense: ExpenseInsert) => Promise<Expense | null>
     onUpdateExpense: (id: string, updates: ExpenseUpdate) => Promise<boolean>
-    onDeleteExpense: (id: string) => Promise<boolean>
-    onUploadReceipt: (file: File, expenseId: string) => Promise<string | null>
-    onRefresh: () => void
+    onDeleteExpense: (expense: ExpenseWithCategory) => Promise<boolean>
+    onUploadReceipt: (file: File, expense: ExpenseWithCategory) => Promise<boolean>
+    onOpenReceipt: (path: string) => void
 }
 
 export function AccountingExpensesView({
@@ -38,14 +41,16 @@ export function AccountingExpensesView({
     counterparties,
     analytics,
     analyticsLoading,
+    analyticsError,
     onFetchAnalytics,
     onCreateCounterparty,
     onCreateExpense,
     onUpdateExpense,
     onDeleteExpense,
     onUploadReceipt,
-    onRefresh,
+    onOpenReceipt,
 }: AccountingExpensesViewProps) {
+    const { confirm } = useConfirm()
     const [searchTerm, setSearchTerm] = useState("")
     const [filterCategory, setFilterCategory] = useState<string | null>(null)
     const [filterStartDate, setFilterStartDate] = useState("")
@@ -53,7 +58,6 @@ export function AccountingExpensesView({
     const [isModalOpen, setIsModalOpen] = useState(false)
     const [editingExpense, setEditingExpense] = useState<ExpenseWithCategory | null>(null)
     const [isSubmitting, setIsSubmitting] = useState(false)
-    const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
     const [uploadingId, setUploadingId] = useState<string | null>(null)
     const [viewMode, setViewMode] = useState<'records' | 'analysis'>('records')
     // Form state
@@ -130,7 +134,7 @@ export function AccountingExpensesView({
         setFormExpenseType(expense.expense_type || "")
         setFormPeriodStart(expense.period_start || "")
         setFormDescription(expense.description)
-        setFormAmount(expense.amount.toString())
+        setFormAmount(moneyToInput(expense.amount))
         setFormCurrency(expense.currency)
         setFormProvider(expense.provider || "")
         setFormNotes(expense.notes || "")
@@ -138,10 +142,10 @@ export function AccountingExpensesView({
     }
 
     const handleSubmit = async () => {
-        if (!formDescription || !formAmount || !formAccountId) return
-        const amount = parseFloat(formAmount)
+        if (!formDescription.trim() || !formDate || !formAccountId) return
+        const amount = parseMoney(formAmount)
         const selectedAccount = accounts.find(acc => acc.id === formAccountId)
-        if (!Number.isFinite(amount) || amount <= 0 || !selectedAccount || selectedAccount.currency !== formCurrency) return
+        if (amount === null || amount <= 0 || !selectedAccount || selectedAccount.currency !== formCurrency) return
 
         setIsSubmitting(true)
         try {
@@ -163,7 +167,8 @@ export function AccountingExpensesView({
                                 ? 'freelancer'
                                 : 'vendor',
                     })
-                    counterpartyId = createdCounterparty?.id || ''
+                    if (!createdCounterparty) return
+                    counterpartyId = createdCounterparty.id
                 }
             }
 
@@ -188,47 +193,45 @@ export function AccountingExpensesView({
                 notes: formNotes || null,
             }
 
-            if (editingExpense) {
-                await onUpdateExpense(editingExpense.id, expenseData)
-            } else {
-                await onCreateExpense(expenseData)
-            }
+            const saved = editingExpense
+                ? await onUpdateExpense(editingExpense.id, expenseData)
+                : Boolean(await onCreateExpense(expenseData))
+
+            // Si no se guardó, la ventana queda abierta con lo cargado.
+            if (!saved) return
 
             setIsModalOpen(false)
             resetForm()
-            onRefresh()
         } finally {
             setIsSubmitting(false)
         }
     }
 
-    const handleDelete = async (id: string) => {
-        await onDeleteExpense(id)
-        setDeleteConfirm(null)
-        onRefresh()
+    const handleDelete = async (expense: ExpenseWithCategory) => {
+        const accepted = await confirm({
+            title: '¿Eliminar este gasto?',
+            description: `${expense.description} · ${formatCurrency(expense.amount, expense.currency)}. El saldo de la cuenta se recalcula sin este gasto${expense.receipt_url ? ' y se borra su comprobante' : ''}.`,
+            confirmText: 'Eliminar gasto',
+            tone: 'danger',
+        })
+        if (accepted) await onDeleteExpense(expense)
     }
 
-    const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, expenseId: string) => {
+    const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, expense: ExpenseWithCategory) => {
         const file = e.target.files?.[0]
+        // Limpiar el campo permite volver a elegir el mismo archivo si falló.
+        e.target.value = ''
         if (!file) return
 
-        setUploadingId(expenseId)
+        setUploadingId(expense.id)
         try {
-            await onUploadReceipt(file, expenseId)
-            onRefresh()
+            await onUploadReceipt(file, expense)
         } finally {
             setUploadingId(null)
         }
     }
 
-    const formatCurrency = (amount: number, currency: string = 'ARS') => {
-        return new Intl.NumberFormat('es-AR', {
-            style: 'currency',
-            currency: currency,
-            minimumFractionDigits: 0,
-            maximumFractionDigits: 2,
-        }).format(amount)
-    }
+    const formatCurrency = formatMoney
 
     // Export to CSV
     const exportToCSV = () => {
@@ -243,13 +246,7 @@ export function AccountingExpensesView({
             e.notes || ''
         ])
 
-        const csv = [headers, ...rows].map(row => row.map(cell => `"${cell}"`).join(',')).join('\n')
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `gastos_${new Date().toISOString().split('T')[0]}.csv`
-        a.click()
+        downloadCsv(`gastos_${getTodayDate()}.csv`, [headers, ...rows])
     }
 
     if (loading) {
@@ -301,6 +298,7 @@ export function AccountingExpensesView({
                 <AccountingExpenseAnalytics
                     analytics={analytics}
                     loading={analyticsLoading}
+                    error={analyticsError}
                     onFetch={onFetchAnalytics}
                 />
             ) : (
@@ -425,34 +423,32 @@ export function AccountingExpensesView({
                                             {expense.counterparty_name || expense.provider || '-'}
                                         </td>
                                         <td className="px-6 py-4">
-                                            {expense.receipt_url ? (
-                                                <a
-                                                    href={expense.receipt_url}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 text-xs"
-                                                >
-                                                    <ExternalLink className="h-3 w-3" />
-                                                    Ver
-                                                </a>
-                                            ) : (
-                                                <label className="cursor-pointer">
-                                                    <input
-                                                        type="file"
-                                                        accept="image/*,.pdf"
-                                                        className="hidden"
-                                                        onChange={(e) => handleFileUpload(e, expense.id)}
-                                                    />
-                                                    {uploadingId === expense.id ? (
-                                                        <Loader2 className="h-4 w-4 animate-spin text-white/40" />
-                                                    ) : (
-                                                        <span className="inline-flex items-center gap-1 text-white/40 hover:text-white/60 text-xs">
-                                                            <Upload className="h-3 w-3" />
-                                                            Subir
-                                                        </span>
-                                                    )}
-                                                </label>
-                                            )}
+                                            <div className="flex items-center gap-2 text-xs">
+                                                {expense.receipt_url && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => onOpenReceipt(expense.receipt_url!)}
+                                                        className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300"
+                                                    >
+                                                        <ExternalLink className="h-3 w-3" />
+                                                        Ver
+                                                    </button>
+                                                )}
+                                                {uploadingId === expense.id ? (
+                                                    <Loader2 className="h-4 w-4 animate-spin text-white/40" />
+                                                ) : (
+                                                    <label className="inline-flex cursor-pointer items-center gap-1 text-white/40 hover:text-white/60 focus-within:text-white">
+                                                        <input
+                                                            type="file"
+                                                            accept="application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif"
+                                                            className="sr-only"
+                                                            onChange={(e) => handleFileUpload(e, expense)}
+                                                        />
+                                                        <Upload className="h-3 w-3" />
+                                                        {expense.receipt_url ? 'Cambiar' : 'Subir'}
+                                                    </label>
+                                                )}
+                                            </div>
                                         </td>
                                         <td className="px-6 py-4 text-right">
                                             <div className="flex items-center justify-end gap-1">
@@ -462,29 +458,13 @@ export function AccountingExpensesView({
                                                 >
                                                     <Edit2 className="h-4 w-4" />
                                                 </button>
-                                                {deleteConfirm === expense.id ? (
-                                                    <div className="flex items-center gap-1">
-                                                        <button
-                                                            onClick={() => handleDelete(expense.id)}
-                                                            className="p-2 text-red-400 hover:bg-red-400/10 rounded-lg"
-                                                        >
-                                                            <Check className="h-4 w-4" />
-                                                        </button>
-                                                        <button
-                                                            onClick={() => setDeleteConfirm(null)}
-                                                            className="p-2 text-white/40 hover:bg-white/[0.05] rounded-lg"
-                                                        >
-                                                            <X className="h-4 w-4" />
-                                                        </button>
-                                                    </div>
-                                                ) : (
-                                                    <button
-                                                        onClick={() => setDeleteConfirm(expense.id)}
+                                                <button
+                                                        onClick={() => handleDelete(expense)}
+                                                    aria-label="Eliminar gasto"
                                                         className="p-2 text-white/40 hover:text-red-400 hover:bg-red-400/10 rounded-lg transition-colors"
                                                     >
                                                         <Trash2 className="h-4 w-4" />
                                                     </button>
-                                                )}
                                             </div>
                                         </td>
                                     </tr>
@@ -572,11 +552,11 @@ export function AccountingExpensesView({
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
                                     <label className="block text-sm font-medium text-white/80 mb-2">Monto *</label>
-                                    <input
-                                        type="number"
+                                    <MoneyInput
+                                        currency={formCurrency}
                                         value={formAmount}
-                                        onChange={(e) => setFormAmount(e.target.value)}
-                                        placeholder="0.00"
+                                        onValueChange={setFormAmount}
+                                        placeholder="0,00"
                                         className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-red-500"
                                     />
                                 </div>
@@ -691,7 +671,7 @@ export function AccountingExpensesView({
                             {/* Submit */}
                             <button
                                 onClick={handleSubmit}
-                                disabled={!formDescription || !formAmount || !formAccountId || parseFloat(formAmount) <= 0 || isSubmitting}
+                                disabled={!formDescription.trim() || !formDate || !formAccountId || (parseMoney(formAmount) ?? 0) <= 0 || isSubmitting}
                                 className="w-full mt-2 px-4 py-3 bg-red-500 text-white font-medium rounded-lg hover:bg-red-600 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
                             >
                                 {isSubmitting ? (

@@ -1,8 +1,11 @@
 "use client"
 
 import { useState, useMemo } from "react"
-import { Sparkles, Plus, Edit2, Trash2, X, Check, Loader2, ExternalLink, ShoppingCart, Filter, DollarSign, Camera, Laptop, Monitor, Package } from "lucide-react"
+import { Sparkles, Plus, Edit2, Trash2, Loader2, ExternalLink, ShoppingCart, Filter, DollarSign, Camera, Laptop, Monitor, Package } from "lucide-react"
+import { useConfirm } from "@/components/ui/confirm-provider"
 import { cn } from "@/lib/sistema/utils"
+import { moneyToInput, parseMoney } from "@/lib/sistema/money"
+import { MoneyInput } from "./money-input"
 import type { FutureInvestment, FutureInvestmentInsert, FutureInvestmentUpdate, InvestmentPriority, InvestmentCategory, Currency } from "@/types/accounting"
 
 interface AccountingInvestmentsViewProps {
@@ -12,7 +15,7 @@ interface AccountingInvestmentsViewProps {
     onUpdateInvestment: (id: string, updates: FutureInvestmentUpdate) => Promise<boolean>
     onDeleteInvestment: (id: string) => Promise<boolean>
     onMarkAsPurchased: (id: string) => Promise<boolean>
-    onRefresh: (includePurchased?: boolean) => void
+    onFetchInvestments: (includePurchased: boolean) => void
 }
 
 const PRIORITY_CONFIG: Record<InvestmentPriority, { label: string; color: string; bgColor: string }> = {
@@ -36,13 +39,12 @@ export function AccountingInvestmentsView({
     onUpdateInvestment,
     onDeleteInvestment,
     onMarkAsPurchased,
-    onRefresh,
+    onFetchInvestments,
 }: AccountingInvestmentsViewProps) {
+    const { confirm } = useConfirm()
     const [isModalOpen, setIsModalOpen] = useState(false)
     const [editingInvestment, setEditingInvestment] = useState<FutureInvestment | null>(null)
     const [isSubmitting, setIsSubmitting] = useState(false)
-    const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
-    const [purchaseConfirm, setPurchaseConfirm] = useState<string | null>(null)
     const [showPurchased, setShowPurchased] = useState(false)
     const [filterCategory, setFilterCategory] = useState<InvestmentCategory | 'all'>('all')
     const [filterPriority, setFilterPriority] = useState<InvestmentPriority | 'all'>('all')
@@ -76,7 +78,7 @@ export function AccountingInvestmentsView({
         setEditingInvestment(investment)
         setFormName(investment.name)
         setFormUrl(investment.url || "")
-        setFormPrice(investment.estimated_price?.toString() || "")
+        setFormPrice(moneyToInput(investment.estimated_price))
         setFormCurrency(investment.currency)
         setFormPriority(investment.priority)
         setFormCategory(investment.category)
@@ -85,50 +87,56 @@ export function AccountingInvestmentsView({
     }
 
     const handleSubmit = async () => {
-        if (!formName.trim()) return
+        const price = formPrice.trim() ? parseMoney(formPrice) : null
+        if (!formName.trim() || (formPrice.trim() && price === null)) return
 
         setIsSubmitting(true)
         try {
             const investmentData: FutureInvestmentInsert = {
                 name: formName.trim(),
                 url: formUrl.trim() || null,
-                estimated_price: formPrice ? parseFloat(formPrice) : null,
+                estimated_price: price,
                 currency: formCurrency,
                 priority: formPriority,
                 category: formCategory,
                 notes: formNotes.trim() || null,
             }
 
-            if (editingInvestment) {
-                await onUpdateInvestment(editingInvestment.id, investmentData)
-            } else {
-                await onCreateInvestment(investmentData)
-            }
+            const saved = editingInvestment
+                ? await onUpdateInvestment(editingInvestment.id, investmentData)
+                : Boolean(await onCreateInvestment(investmentData))
+            if (!saved) return
 
             setIsModalOpen(false)
             resetForm()
-            onRefresh(showPurchased)
         } finally {
             setIsSubmitting(false)
         }
     }
 
-    const handleDelete = async (id: string) => {
-        await onDeleteInvestment(id)
-        setDeleteConfirm(null)
-        onRefresh(showPurchased)
+    const handleDelete = async (investment: FutureInvestment) => {
+        const accepted = await confirm({
+            title: `¿Eliminar «${investment.name}»?`,
+            description: 'Se quita de la lista de inversiones. No cambia ningún saldo.',
+            confirmText: 'Eliminar',
+            tone: 'danger',
+        })
+        if (accepted) await onDeleteInvestment(investment.id)
     }
 
-    const handleMarkAsPurchased = async (id: string) => {
-        await onMarkAsPurchased(id)
-        setPurchaseConfirm(null)
-        onRefresh(showPurchased)
+    const handleMarkAsPurchased = async (investment: FutureInvestment) => {
+        const accepted = await confirm({
+            title: `¿Marcar «${investment.name}» como comprada?`,
+            description: 'Pasa a la lista de compradas. El gasto se registra aparte, en Gastos.',
+            confirmText: 'Marcar como comprada',
+        })
+        if (accepted) await onMarkAsPurchased(investment.id)
     }
 
     const handleToggleShowPurchased = () => {
         const newValue = !showPurchased
         setShowPurchased(newValue)
-        onRefresh(newValue)
+        onFetchInvestments(newValue)
     }
 
     // Filtered investments
@@ -345,31 +353,14 @@ export function AccountingInvestmentsView({
                                             <div className="flex items-center gap-1 flex-shrink-0">
                                                 {!investment.is_purchased && (
                                                     <>
-                                                        {purchaseConfirm === investment.id ? (
-                                                            <div className="flex items-center gap-1">
-                                                                <button
-                                                                    onClick={() => handleMarkAsPurchased(investment.id)}
-                                                                    className="p-1.5 text-emerald-400 hover:bg-emerald-400/10 rounded-lg"
-                                                                    title="Confirmar compra"
-                                                                >
-                                                                    <Check className="h-4 w-4" />
-                                                                </button>
-                                                                <button
-                                                                    onClick={() => setPurchaseConfirm(null)}
-                                                                    className="p-1.5 text-white/40 hover:bg-white/[0.05] rounded-lg"
-                                                                >
-                                                                    <X className="h-4 w-4" />
-                                                                </button>
-                                                            </div>
-                                                        ) : (
-                                                            <button
-                                                                onClick={() => setPurchaseConfirm(investment.id)}
+                                                        <button
+                                                                onClick={() => handleMarkAsPurchased(investment)}
+                                                    aria-label="Marcar como comprada"
                                                                 className="p-1.5 text-white/40 hover:text-emerald-400 hover:bg-emerald-400/10 rounded-lg transition-colors"
                                                                 title="Marcar como comprado"
                                                             >
                                                                 <ShoppingCart className="h-4 w-4" />
                                                             </button>
-                                                        )}
                                                     </>
                                                 )}
                                                 <button
@@ -378,29 +369,13 @@ export function AccountingInvestmentsView({
                                                 >
                                                     <Edit2 className="h-4 w-4" />
                                                 </button>
-                                                {deleteConfirm === investment.id ? (
-                                                    <div className="flex items-center gap-1">
-                                                        <button
-                                                            onClick={() => handleDelete(investment.id)}
-                                                            className="p-1.5 text-red-400 hover:bg-red-400/10 rounded-lg"
-                                                        >
-                                                            <Check className="h-4 w-4" />
-                                                        </button>
-                                                        <button
-                                                            onClick={() => setDeleteConfirm(null)}
-                                                            className="p-1.5 text-white/40 hover:bg-white/[0.05] rounded-lg"
-                                                        >
-                                                            <X className="h-4 w-4" />
-                                                        </button>
-                                                    </div>
-                                                ) : (
-                                                    <button
-                                                        onClick={() => setDeleteConfirm(investment.id)}
+                                                <button
+                                                        onClick={() => handleDelete(investment)}
+                                                    aria-label="Eliminar inversión"
                                                         className="p-1.5 text-white/40 hover:text-red-400 hover:bg-red-400/10 rounded-lg transition-colors"
                                                     >
                                                         <Trash2 className="h-4 w-4" />
                                                     </button>
-                                                )}
                                             </div>
                                         </div>
                                     </div>
@@ -452,11 +427,11 @@ export function AccountingInvestmentsView({
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
                                     <label className="block text-sm font-medium text-white/80 mb-2">Precio estimado</label>
-                                    <input
-                                        type="number"
+                                    <MoneyInput
+                                        currency={formCurrency}
                                         value={formPrice}
-                                        onChange={(e) => setFormPrice(e.target.value)}
-                                        placeholder="0.00"
+                                        onValueChange={setFormPrice}
+                                        placeholder="0,00"
                                         className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-amber-500 transition-colors"
                                     />
                                 </div>
@@ -516,7 +491,7 @@ export function AccountingInvestmentsView({
                             {/* Submit */}
                             <button
                                 onClick={handleSubmit}
-                                disabled={!formName.trim() || isSubmitting}
+                                disabled={!formName.trim() || (formPrice.trim() !== '' && parseMoney(formPrice) === null) || isSubmitting}
                                 className="w-full mt-2 px-4 py-3 bg-amber-500 text-white font-medium rounded-lg hover:bg-amber-600 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
                             >
                                 {isSubmitting ? (

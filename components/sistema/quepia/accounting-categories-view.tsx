@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react"
 import { Tags, Plus, Edit2, Trash2, X, Check, Loader2, Palette, ChevronDown, ChevronRight } from "lucide-react"
+import { useConfirm } from "@/components/ui/confirm-provider"
 import { cn } from "@/lib/sistema/utils"
 import type { ExpenseCategory, ExpenseCategoryInsert, ExpenseCategoryUpdate, ExpenseSubcategory, ExpenseSubcategoryInsert } from "@/types/accounting"
 
@@ -14,7 +15,6 @@ interface AccountingCategoriesViewProps {
     onDeleteCategory: (id: string) => Promise<boolean>
     onCreateSubcategory: (subcategory: ExpenseSubcategoryInsert) => Promise<any>
     onDeleteSubcategory: (id: string) => Promise<boolean>
-    onRefresh: () => void
 }
 
 const PRESET_COLORS = [
@@ -33,12 +33,11 @@ export function AccountingCategoriesView({
     onDeleteCategory,
     onCreateSubcategory,
     onDeleteSubcategory,
-    onRefresh,
 }: AccountingCategoriesViewProps) {
+    const { confirm } = useConfirm()
     const [isModalOpen, setIsModalOpen] = useState(false)
     const [editingCategory, setEditingCategory] = useState<ExpenseCategory | null>(null)
     const [isSubmitting, setIsSubmitting] = useState(false)
-    const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
 
     // Form state
     const [formName, setFormName] = useState("")
@@ -86,40 +85,48 @@ export function AccountingCategoriesView({
                 color: formColor,
             }
 
-            if (editingCategory) {
-                await onUpdateCategory(editingCategory.id, categoryData)
-            } else {
-                await onCreateCategory(categoryData)
-            }
+            const saved = editingCategory
+                ? await onUpdateCategory(editingCategory.id, categoryData)
+                : Boolean(await onCreateCategory(categoryData))
+            if (!saved) return
 
             setIsModalOpen(false)
             resetForm()
-            onRefresh()
         } finally {
             setIsSubmitting(false)
         }
     }
 
-    const handleDelete = async (id: string) => {
-        await onDeleteCategory(id)
-        setDeleteConfirm(null)
-        onRefresh()
+    const handleDelete = async (category: ExpenseCategory) => {
+        const count = getSubcategoriesForCategory(category.id).length
+        const accepted = await confirm({
+            title: `¿Eliminar la categoría «${category.name}»?`,
+            description: `Los gastos que la usan se conservan, pero quedan sin categoría.${count > 0 ? ` También se borran sus ${count} subcategorías.` : ''}`,
+            confirmText: 'Eliminar categoría',
+            tone: 'danger',
+        })
+        if (accepted) await onDeleteCategory(category.id)
     }
 
     const handleAddSubcategory = async (categoryId: string) => {
         if (!newSubcategoryName.trim()) return
-        await onCreateSubcategory({
+        const created = await onCreateSubcategory({
             category_id: categoryId,
             name: newSubcategoryName.trim()
         })
+        if (!created) return
         setNewSubcategoryName("")
         setAddingSubcategoryTo(null)
-        onRefresh()
     }
 
-    const handleDeleteSubcategory = async (id: string) => {
-        await onDeleteSubcategory(id)
-        onRefresh()
+    const handleDeleteSubcategory = async (subcategory: ExpenseSubcategory) => {
+        const accepted = await confirm({
+            title: `¿Eliminar la subcategoría «${subcategory.name}»?`,
+            description: 'Los gastos que la usan se conservan, pero quedan sin subcategoría.',
+            confirmText: 'Eliminar subcategoría',
+            tone: 'danger',
+        })
+        if (accepted) await onDeleteSubcategory(subcategory.id)
     }
 
     if (loading) {
@@ -184,29 +191,13 @@ export function AccountingCategoriesView({
                                     >
                                         <Edit2 className="h-4 w-4" />
                                     </button>
-                                    {deleteConfirm === category.id ? (
-                                        <div className="flex items-center gap-1">
-                                            <button
-                                                onClick={() => handleDelete(category.id)}
-                                                className="p-1.5 text-red-400 hover:bg-red-400/10 rounded-lg"
-                                            >
-                                                <Check className="h-4 w-4" />
-                                            </button>
-                                            <button
-                                                onClick={() => setDeleteConfirm(null)}
-                                                className="p-1.5 text-white/40 hover:bg-white/[0.05] rounded-lg"
-                                            >
-                                                <X className="h-4 w-4" />
-                                            </button>
-                                        </div>
-                                    ) : (
-                                        <button
-                                            onClick={() => setDeleteConfirm(category.id)}
+                                    <button
+                                            onClick={() => handleDelete(category)}
+                                                    aria-label="Eliminar categoría"
                                             className="p-1.5 text-white/40 hover:text-red-400 hover:bg-red-400/10 rounded-lg transition-colors"
                                         >
                                             <Trash2 className="h-4 w-4" />
                                         </button>
-                                    )}
                                 </div>
                             </div>
 
@@ -234,8 +225,9 @@ export function AccountingCategoriesView({
                                             <div key={sub.id} className="flex items-center justify-between group">
                                                 <span className="text-sm text-white/60">{sub.name}</span>
                                                 <button
-                                                    onClick={() => handleDeleteSubcategory(sub.id)}
-                                                    className="p-1 text-white/30 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all"
+                                                    onClick={() => handleDeleteSubcategory(sub)}
+                                                    aria-label={`Eliminar subcategoría ${sub.name}`}
+                                                    className="p-1 text-white/30 hover:text-red-400 opacity-60 group-hover:opacity-100 transition-all"
                                                 >
                                                     <X className="h-3 w-3" />
                                                 </button>
