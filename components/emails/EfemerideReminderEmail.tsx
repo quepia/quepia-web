@@ -44,13 +44,14 @@ export default function EfemerideReminderEmail({
     pendingProjects = ["Cliente A", "Cliente B"],
     actionUrl = "https://quepia.com/sistema?view=efemerides",
 }: EfemerideReminderEmailProps) {
+    const cuando = daysLeft === 0 ? 'Es hoy' : daysLeft === 1 ? 'Es mañana' : `En ${daysLeft} días`;
     const categoriaColor = CATEGORIA_COLORS[efemerideCategoria] || '#6b7280';
 
     return (
         <Html>
             <Tailwind>
                 <Head />
-                <Preview>{`${efemerideName} en ${daysLeft} días - ${pendingProjects.length} proyectos pendientes`}</Preview>
+                <Preview>{`${efemerideName}: ${cuando.toLowerCase()} - ${pendingProjects.length} proyectos pendientes`}</Preview>
                 <Body className="bg-[#0a0a0a] font-sans">
                     <Container className="mx-auto py-8 px-4">
                         {/* Main Card */}
@@ -110,7 +111,7 @@ export default function EfemerideReminderEmail({
                                             style={{ backgroundColor: '#f9731620', border: '1px solid #f9731640' }}
                                         >
                                             <Text className="text-[#f97316] text-sm font-bold m-0">
-                                                En {daysLeft} {daysLeft === 1 ? 'día' : 'días'}
+                                                {cuando}
                                             </Text>
                                         </div>
                                     </div>

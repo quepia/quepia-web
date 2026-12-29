@@ -65,7 +65,7 @@ export async function sendEmail({ type, to, data }: SendEmailParams) {
                 html = await render(ProposalEmail(data as any));
                 break;
             case 'efemeride_reminder':
-                subject = `Recordatorio: ${data.efemerideName} en ${data.daysLeft} días`;
+                subject = `Recordatorio: ${data.efemerideName} ${data.daysLeft === 0 ? 'es hoy' : data.daysLeft === 1 ? 'es mañana' : `en ${data.daysLeft} días`}`;
                 html = await render(EfemerideReminderEmail(data as any));
                 break;
             default:

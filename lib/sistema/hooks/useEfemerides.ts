@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { createClient } from '@/lib/sistema/supabase/client';
+import { getEfemerideOccurrence } from '@/lib/sistema/efemerides-schedule';
 import type {
   Efemeride,
   EfemerideInsert,
@@ -9,24 +10,6 @@ import type {
   EfemerideProyecto,
   EfemerideProyectoUpdate,
 } from '@/types/sistema';
-
-function getNextOccurrence(mes: number, dia: number): Date {
-  const now = new Date();
-  const thisYear = now.getFullYear();
-  let next = new Date(thisYear, mes - 1, dia);
-  if (next < now) {
-    next = new Date(thisYear + 1, mes - 1, dia);
-  }
-  return next;
-}
-
-function daysUntil(date: Date): number {
-  const now = new Date();
-  now.setHours(0, 0, 0, 0);
-  const target = new Date(date);
-  target.setHours(0, 0, 0, 0);
-  return Math.ceil((target.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-}
 
 export function useEfemerides() {
   const [efemerides, setEfemerides] = useState<Efemeride[]>([]);
@@ -117,8 +100,8 @@ export function useEfemerides() {
     return efemerides
       .filter((e) => e.activa)
       .map((e) => {
-        const next = getNextOccurrence(e.fecha_mes, e.fecha_dia);
-        return { ...e, nextDate: next, daysUntil: daysUntil(next) };
+        const { dateKey, year, daysLeft } = getEfemerideOccurrence(e.fecha_mes, e.fecha_dia);
+        return { ...e, nextDateKey: dateKey, nextYear: year, daysUntil: daysLeft };
       })
       .sort((a, b) => a.daysUntil - b.daysUntil);
   }, [efemerides]);

@@ -1,12 +1,13 @@
 "use client"
 
-import { useState, useMemo, useCallback } from "react"
+import { useState, useMemo, useCallback, useEffect } from "react"
 import {
   CalendarHeart,
   Plus,
   Pencil,
   Trash2,
   Upload,
+  ChevronLeft,
   ChevronRight,
   Clock,
   Loader2,
@@ -18,6 +19,11 @@ import {
   Copy,
   Check,
 } from "lucide-react"
+import { useToast } from "@/components/ui/toast-provider"
+import { useConfirm } from "@/components/ui/confirm-provider"
+import { useDialog } from "@/lib/sistema/hooks/useDialog"
+import { flattenWorkProjects } from "@/lib/sistema/project-tree"
+import { formatDateKey, getLocalDateKey } from "@/lib/sistema/task-deadlines"
 import { cn } from "@/lib/sistema/utils"
 import { useEfemerides, useEfemeridesProyectos } from "@/lib/sistema/hooks"
 import {
@@ -46,20 +52,6 @@ interface EfemeridesViewProps {
   isAdmin?: boolean
 }
 
-function flattenProjects(projects: ProjectWithChildren[]): { id: string; nombre: string; color: string }[] {
-  const result: { id: string; nombre: string; color: string }[] = []
-  const walk = (list: ProjectWithChildren[]) => {
-    list.forEach((p) => {
-      if (p.icon !== "folder") {
-        result.push({ id: p.id, nombre: p.nombre, color: p.color })
-      }
-      if (p.children?.length) walk(p.children)
-    })
-  }
-  walk(projects)
-  return result
-}
-
 function formatDaysLeft(days: number): string {
   if (days === 0) return "Hoy"
   if (days === 1) return "Mañana"
@@ -82,13 +74,16 @@ function getDaysLeftColor(days: number): string {
 const CATEGORIAS: EfemerideCategoria[] = ["patria", "comercial", "conmemorativa", "otro", "general"]
 
 export function EfemeridesView({ projects, userId, isAdmin }: EfemeridesViewProps) {
+  const { toast } = useToast()
+  const { confirm } = useConfirm()
   const {
     loading,
+    error: loadError,
     proximasEfemerides,
     fetchEfemerides,
   } = useEfemerides()
 
-  const flatProjects = useMemo(() => flattenProjects(projects), [projects])
+  const flatProjects = useMemo(() => flattenWorkProjects(projects), [projects])
   const projectIds = useMemo(() => flatProjects.map((p) => p.id), [flatProjects])
   const { asignaciones, fetchAsignaciones } = useEfemeridesProyectos(projectIds)
 
@@ -122,11 +117,21 @@ export function EfemeridesView({ projects, userId, isAdmin }: EfemeridesViewProp
   const [aiInputs, setAiInputs] = useState({
     pais: "Argentina",
     industria: "",
-    anio: String(new Date().getFullYear()),
+    anio: getLocalDateKey().slice(0, 4),
     extras: "",
   })
 
-  const currentYear = new Date().getFullYear()
+  const closeCreateModal = useCallback(() => setShowCreateModal(false), [])
+  const closeUploadModal = useCallback(() => setShowUploadModal(false), [])
+  const closeAIModal = useCallback(() => setShowAIModal(false), [])
+  const createDialogRef = useDialog<HTMLDivElement>(showCreateModal, closeCreateModal)
+  const uploadDialogRef = useDialog<HTMLDivElement>(showUploadModal, closeUploadModal)
+  const aiDialogRef = useDialog<HTMLDivElement>(showAIModal, closeAIModal)
+
+  useEffect(() => {
+    if (!uploadPreview) return
+    return () => URL.revokeObjectURL(uploadPreview)
+  }, [uploadPreview])
 
   const refreshEfemeridesData = useCallback(async () => {
     await Promise.all([fetchEfemerides(), fetchAsignaciones()])
@@ -141,23 +146,23 @@ export function EfemeridesView({ projects, userId, isAdmin }: EfemeridesViewProp
     return proximasEfemerides.find((e) => e.id === selectedEfemeride) || null
   }, [proximasEfemerides, selectedEfemeride])
 
-  const getProjectStatus = useCallback(
-    (efemerideId: string, projectId: string): EfemerideProyectoEstado => {
-      const a = asignaciones.find(
-        (x) => x.efemeride_id === efemerideId && x.project_id === projectId && x.anio === currentYear
-      )
-      return a?.estado || "pendiente"
-    },
-    [asignaciones, currentYear]
+  // Cada efeméride se sigue por el año en que ocurre: en diciembre, la del
+  // 1 de enero ya es la del año que viene.
+  const asignacionByKey = useMemo(
+    () => new Map(asignaciones.map((item) => [`${item.efemeride_id}:${item.project_id}:${item.anio}`, item])),
+    [asignaciones]
   )
 
   const getProjectAsignacion = useCallback(
-    (efemerideId: string, projectId: string) => {
-      return asignaciones.find(
-        (x) => x.efemeride_id === efemerideId && x.project_id === projectId && x.anio === currentYear
-      )
-    },
-    [asignaciones, currentYear]
+    (efemeride: { id: string; nextYear: number }, projectId: string) =>
+      asignacionByKey.get(`${efemeride.id}:${projectId}:${efemeride.nextYear}`),
+    [asignacionByKey]
+  )
+
+  const getProjectStatus = useCallback(
+    (efemeride: { id: string; nextYear: number }, projectId: string): EfemerideProyectoEstado =>
+      getProjectAsignacion(efemeride, projectId)?.estado || "pendiente",
+    [getProjectAsignacion]
   )
 
   const resetForm = () => {
@@ -188,6 +193,11 @@ export function EfemeridesView({ projects, userId, isAdmin }: EfemeridesViewProp
 
   const handleSaveEfemeride = async () => {
     if (!formNombre.trim()) return
+    // 2024 es bisiesto, así que acepta el 29 de febrero.
+    if (!Number.isInteger(formDia) || formDia < 1 || formDia > new Date(2024, formMes, 0).getDate()) {
+      toast({ title: "Esa fecha no existe", description: "Revisá el día y el mes.", variant: "error" })
+      return
+    }
     setFormSaving(true)
     try {
       let result: { success: boolean; error?: string }
@@ -223,16 +233,27 @@ export function EfemeridesView({ projects, userId, isAdmin }: EfemeridesViewProp
       resetForm()
     } catch (err) {
       console.error("Error saving efemeride:", err)
-      alert(err instanceof Error ? err.message : "Error guardando efeméride")
+      toast({
+        title: "No se pudo guardar la efeméride",
+        description: err instanceof Error ? err.message : undefined,
+        variant: "error",
+      })
     }
     setFormSaving(false)
   }
 
   const handleDeleteEfemeride = async (id: string) => {
-    if (!confirm("¿Eliminar esta efeméride?")) return
+    const nombre = proximasEfemerides.find((item) => item.id === id)?.nombre || "esta efeméride"
+    const accepted = await confirm({
+      title: `¿Eliminar «${nombre}»?`,
+      description: "Se borra de todos los clientes junto con su seguimiento. No se puede deshacer.",
+      confirmText: "Eliminar",
+      tone: "danger",
+    })
+    if (!accepted) return
     const result = await deleteEfemerideSincronizada(id)
     if (!result.success) {
-      alert(result.error || "No se pudo eliminar la efeméride.")
+      toast({ title: "No se pudo eliminar la efeméride", description: result.error, variant: "error" })
       return
     }
     await refreshEfemeridesData()
@@ -261,12 +282,12 @@ export function EfemeridesView({ projects, userId, isAdmin }: EfemeridesViewProp
   }
 
   const handleUploadAsset = async () => {
-    if (!uploadFile || !selectedEfemeride || !uploadProjectId) return
+    if (!uploadFile || !selectedEf || !uploadProjectId) return
     setUploading(true)
     try {
       const supabase = createClient()
       const ext = uploadFile.name.split(".").pop() || "file"
-      const path = `efemerides/${uploadProjectId}/${selectedEfemeride}/${Date.now()}.${ext}`
+      const path = `efemerides/${uploadProjectId}/${selectedEf.id}/${Date.now()}.${ext}`
 
       const { error: storageError } = await supabase.storage
         .from("sistema-assets")
@@ -279,9 +300,9 @@ export function EfemeridesView({ projects, userId, isAdmin }: EfemeridesViewProp
         .getPublicUrl(path)
 
       const result = await subirAssetEfemeride({
-        efemeride_id: selectedEfemeride,
+        efemeride_id: selectedEf.id,
         project_id: uploadProjectId,
-        anio: currentYear,
+        anio: selectedEf.nextYear,
         asset_url: urlData.publicUrl,
         asset_storage_path: path,
         notas: uploadNotas.trim() || undefined,
@@ -292,10 +313,18 @@ export function EfemeridesView({ projects, userId, isAdmin }: EfemeridesViewProp
       }
 
       setShowUploadModal(false)
+      toast(result.warning
+        ? { title: "Archivo guardado sin tarea", description: result.warning, variant: "warning" }
+        : { title: "Archivo subido y tarea creada", variant: "success" })
       await refreshEfemeridesData()
     } catch (err) {
       console.error("Error uploading:", err)
-      alert(err instanceof Error ? err.message : "Error subiendo asset")
+      toast({
+        title: "No se pudo completar la subida",
+        description: err instanceof Error ? err.message : undefined,
+        variant: "error",
+      })
+      await refreshEfemeridesData()
     }
     setUploading(false)
   }
@@ -333,7 +362,12 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
   }
 
   const handleCopyPrompt = async () => {
-    await navigator.clipboard.writeText(buildAIPrompt())
+    try {
+      await navigator.clipboard.writeText(buildAIPrompt())
+    } catch {
+      toast({ title: "No se pudo copiar", description: "Seleccioná el texto y copialo a mano.", variant: "error" })
+      return
+    }
     setAiCopied(true)
     setTimeout(() => setAiCopied(false), 2000)
   }
@@ -352,7 +386,7 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
       const parsed = JSON.parse(jsonStr)
       const items = parsed.efemerides || parsed
       if (!Array.isArray(items)) {
-        alert("El JSON no tiene el formato esperado. Debe contener un array 'efemerides'.")
+        toast({ title: "El JSON no tiene el formato esperado", description: "Tiene que incluir una lista «efemerides».", variant: "error" })
         setAiImporting(false)
         return
       }
@@ -391,12 +425,18 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
         }
       }
 
-      alert(`Importación completada: ${created} creadas, ${skipped} omitidas.`)
-      setShowAIModal(false)
-      setAiJson("")
+      toast({
+        title: created === 1 ? "Se creó 1 efeméride" : `Se crearon ${created} efemérides`,
+        description: skipped > 0 ? `${skipped} no se pudieron importar.` : undefined,
+        variant: created === 0 ? "error" : skipped > 0 ? "warning" : "success",
+      })
+      if (created > 0) {
+        setShowAIModal(false)
+        setAiJson("")
+      }
       await refreshEfemeridesData()
     } catch {
-      alert("No se pudo leer el JSON. Revisá el formato.")
+      toast({ title: "No se pudo leer el JSON", description: "Revisá que esté completo.", variant: "error" })
     }
     setAiImporting(false)
   }
@@ -412,7 +452,10 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
   return (
     <div className="flex flex-1 overflow-hidden">
       {/* Left Panel: Timeline */}
-      <div className="w-full md:w-[400px] lg:w-[440px] border-r border-white/[0.06] flex flex-col overflow-hidden shrink-0">
+      <div className={cn(
+        "w-full md:w-[400px] lg:w-[440px] border-r border-white/[0.06] flex-col overflow-hidden shrink-0 md:flex",
+        selectedEf ? "hidden" : "flex"
+      )}>
         {/* Header */}
         <div className="p-4 border-b border-white/[0.06]">
           <div className="flex items-center justify-between mb-3">
@@ -480,7 +523,12 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
           {filteredEfemerides.length === 0 ? (
             <div className="text-center py-12">
               <CalendarHeart className="h-8 w-8 text-white/20 mx-auto mb-3" />
-              <p className="text-sm text-white/40">No hay efemérides</p>
+              <p className="text-sm text-white/40">{loadError ? "No se pudieron cargar las efemérides" : "No hay efemérides"}</p>
+              {loadError && (
+                <button onClick={() => void refreshEfemeridesData()} className="mt-3 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-white/70 hover:bg-white/5">
+                  Reintentar
+                </button>
+              )}
             </div>
           ) : (
             filteredEfemerides.map((ef) => {
@@ -488,7 +536,7 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
               // Count project statuses
               const statusCounts = { pendiente: 0, en_progreso: 0, lista: 0, publicada: 0 }
               for (const p of flatProjects) {
-                const st = getProjectStatus(ef.id, p.id)
+                const st = getProjectStatus(ef, p.id)
                 statusCounts[st]++
               }
 
@@ -568,14 +616,21 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
       </div>
 
       {/* Right Panel: Detail */}
-      <div className="flex-1 overflow-y-auto">
+      <div className={cn("flex-1 overflow-y-auto md:block", !selectedEf && "hidden")}>
         {!selectedEf ? (
           <div className="flex flex-col items-center justify-center h-full text-center p-8">
             <CalendarHeart className="h-12 w-12 text-white/10 mb-4" />
-            <p className="text-white/40 text-sm">Selecciona una efeméride para ver detalles</p>
+            <p className="text-white/40 text-sm">Elegí una efeméride para ver el estado de cada cliente</p>
           </div>
         ) : (
-          <div className="p-6">
+          <div className="p-4 sm:p-6">
+            <button
+              onClick={() => setSelectedEfemeride(null)}
+              className="mb-3 flex min-h-10 items-center gap-1 text-sm text-white/60 hover:text-white md:hidden"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Todas las efemérides
+            </button>
             {/* Header */}
             <div className="flex items-start justify-between mb-6">
               <div>
@@ -591,10 +646,10 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
                     {EFEMERIDE_CATEGORIA_LABELS[selectedEf.categoria]}
                   </span>
                 </div>
-                <div className="flex items-center gap-4 text-sm text-white/50">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-white/50">
                   <span className="flex items-center gap-1.5">
                     <Clock className="h-3.5 w-3.5" />
-                    {selectedEf.fecha_dia}/{selectedEf.fecha_mes}
+                    {formatDateKey(selectedEf.nextDateKey, { day: "numeric", month: "long", year: "numeric" })}
                   </span>
                   <span
                     className={cn(
@@ -616,12 +671,14 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
                 <div className="flex items-center gap-1.5">
                   <button
                     onClick={() => openEditModal(selectedEf)}
+                    aria-label="Editar efeméride"
                     className="rounded-lg p-2 text-white/40 hover:bg-white/5 hover:text-white/70 transition-all"
                   >
                     <Pencil className="h-4 w-4" />
                   </button>
                   <button
                     onClick={() => handleDeleteEfemeride(selectedEf.id)}
+                    aria-label="Eliminar efeméride"
                     className="rounded-lg p-2 text-white/40 hover:bg-red-500/10 hover:text-red-400 transition-all"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -639,8 +696,8 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               {flatProjects.map((project) => {
-                const estado = getProjectStatus(selectedEf.id, project.id)
-                const asig = getProjectAsignacion(selectedEf.id, project.id)
+                const estado = getProjectStatus(selectedEf, project.id)
+                const asig = getProjectAsignacion(selectedEf, project.id)
 
                 return (
                   <div
@@ -688,7 +745,7 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
                             className="inline-flex items-center gap-1 text-xs text-quepia-cyan hover:underline"
                           >
                             <Eye className="h-3 w-3" />
-                            Ver asset
+                            Ver archivo
                           </a>
                         </div>
                       </div>
@@ -698,7 +755,7 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
                         className="w-full flex items-center justify-center gap-2 rounded-lg border border-dashed border-white/10 py-3 text-xs text-white/40 transition-all hover:border-quepia-cyan/30 hover:text-quepia-cyan hover:bg-quepia-cyan/5"
                       >
                         <Upload className="h-3.5 w-3.5" />
-                        Subir asset
+                        Subir archivo
                       </button>
                     )}
                   </div>
@@ -719,13 +776,14 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
           <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setShowCreateModal(false)} />
-          <div className="relative h-[100svh] w-full overflow-y-auto rounded-t-2xl border-0 border-white/10 bg-[#1a1a1a]/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:h-auto sm:max-w-md sm:rounded-2xl sm:border sm:p-6">
+          <div ref={createDialogRef} role="dialog" aria-modal="true" aria-label={editingEfemeride ? "Editar efeméride" : "Nueva efeméride"} className="relative h-[100svh] w-full overflow-y-auto rounded-t-2xl border-0 border-white/10 bg-[#1a1a1a]/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:h-auto sm:max-w-md sm:rounded-2xl sm:border sm:p-6">
             <div className="flex items-center justify-between mb-6">
               <h2 className="text-xl font-bold text-white">
-                {editingEfemeride ? "Editar Efeméride" : "Nueva Efeméride"}
+                {editingEfemeride ? "Editar efeméride" : "Nueva efeméride"}
               </h2>
               <button
                 onClick={() => setShowCreateModal(false)}
+                aria-label="Cerrar"
                 className="rounded-lg p-1.5 text-white/40 hover:bg-white/5 hover:text-white"
               >
                 <X className="h-5 w-5" />
@@ -852,13 +910,13 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
       {showAIModal && (
         <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center">
           <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setShowAIModal(false)} />
-          <div className="relative w-full h-[100svh] sm:h-auto sm:max-w-3xl bg-[#0a0a0a] border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-2xl shadow-2xl sm:max-h-[90vh] overflow-hidden flex flex-col">
+          <div ref={aiDialogRef} role="dialog" aria-modal="true" aria-label="Importar efemérides" className="relative w-full h-[100svh] sm:h-auto sm:max-w-3xl bg-[#0a0a0a] border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-2xl shadow-2xl sm:max-h-[90vh] overflow-hidden flex flex-col">
             <div className="p-4 sm:p-5 border-b border-white/10 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-5 w-5 text-quepia-cyan" />
                 <h3 className="text-lg font-semibold text-white">Importar efemérides con IA</h3>
               </div>
-              <button onClick={() => setShowAIModal(false)} className="text-white/40 hover:text-white transition-colors">
+              <button onClick={() => setShowAIModal(false)} aria-label="Cerrar" className="text-white/40 hover:text-white transition-colors">
                 <X className="h-5 w-5" />
               </button>
             </div>
@@ -967,14 +1025,15 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
       )}
 
       {/* Upload Asset Modal */}
-      {showUploadModal && selectedEfemeride && (
+      {showUploadModal && selectedEf && (
         <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
           <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setShowUploadModal(false)} />
-          <div className="relative h-[100svh] w-full overflow-y-auto rounded-t-2xl border-0 border-white/10 bg-[#1a1a1a]/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:h-auto sm:max-w-md sm:rounded-2xl sm:border sm:p-6">
+          <div ref={uploadDialogRef} role="dialog" aria-modal="true" aria-label="Subir archivo" className="relative h-[100svh] w-full overflow-y-auto rounded-t-2xl border-0 border-white/10 bg-[#1a1a1a]/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:h-auto sm:max-w-md sm:rounded-2xl sm:border sm:p-6">
             <div className="flex items-center justify-between mb-6">
-              <h2 className="text-xl font-bold text-white">Subir Asset</h2>
+              <h2 className="text-xl font-bold text-white">Subir archivo · {selectedEf.nombre} {selectedEf.nextYear}</h2>
               <button
                 onClick={() => setShowUploadModal(false)}
+                aria-label="Cerrar"
                 className="rounded-lg p-1.5 text-white/40 hover:bg-white/5 hover:text-white"
               >
                 <X className="h-5 w-5" />
@@ -1039,7 +1098,7 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
                 <textarea
                   value={uploadNotas}
                   onChange={(e) => setUploadNotas(e.target.value)}
-                  placeholder="Notas sobre el asset..."
+                  placeholder="Notas sobre el archivo…"
                   rows={2}
                   className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white outline-none placeholder:text-white/30 focus:border-quepia-cyan resize-none"
                 />
@@ -1060,7 +1119,7 @@ Devuelve SOLO JSON válido, sin texto extra. Usar este formato exacto:
                   {uploading ? (
                     <Loader2 className="h-4 w-4 animate-spin mx-auto" />
                   ) : (
-                    "Subir y Crear Tarea"
+                    "Subir y crear tarea"
                   )}
                 </button>
               </div>

@@ -4,6 +4,7 @@ import { requireProjectAccess, requireSistemaUser, requireSystem } from '@/lib/s
 import { createAdminClient } from '@/lib/sistema/supabase/admin'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { sendEmail } from '@/lib/sistema/email-service'
+import { getDueEfemerideReminders } from '@/lib/sistema/efemerides-schedule'
 import { toTaskDeadlineTimestamp } from '@/lib/sistema/task-deadlines'
 import type { EfemerideInsert, EfemerideUpdate } from '@/types/sistema'
 
@@ -19,8 +20,8 @@ interface SubirAssetParams {
   notas?: string
 }
 
-function buildEfemerideDateISO(anio: number, mes: number, dia: number) {
-  return new Date(Date.UTC(anio, mes - 1, dia, 12, 0, 0)).toISOString()
+function buildEfemerideDateKey(anio: number, mes: number, dia: number) {
+  return new Date(Date.UTC(anio, mes - 1, dia, 12, 0, 0)).toISOString().slice(0, 10)
 }
 
 async function requireAdminAccess() {
@@ -211,7 +212,7 @@ export async function subirAssetEfemeride(params: SubirAssetParams) {
 
     // Shared efemerides are rendered directly from sistema_efemerides. Project
     // assignments keep workflow/asset state only and do not create calendar copies.
-    const eventDateStr = buildEfemerideDateISO(params.anio, efemeride.fecha_mes, efemeride.fecha_dia)
+    const eventDateKey = buildEfemerideDateKey(params.anio, efemeride.fecha_mes, efemeride.fecha_dia)
 
     // 2. Find "LISTO PARA PUBLICAR" column
     const { data: columns } = await admin
@@ -224,68 +225,70 @@ export async function subirAssetEfemeride(params: SubirAssetParams) {
       (c) => c.nombre.toUpperCase().includes('LISTO') || c.nombre.toUpperCase().includes('PUBLICAR')
     ) || columns?.[columns.length - 1]
 
-    let taskData = null
-    if (targetColumn) {
-      // 3. Create task
-      const { data: task, error: taskError } = await admin
-        .from('sistema_tasks')
-        .insert({
-          project_id: params.project_id,
-          column_id: targetColumn.id,
-          titulo: `Efeméride: ${efemeride.nombre}`,
-          descripcion: `Asset para ${efemeride.nombre} (${efemeride.fecha_dia}/${efemeride.fecha_mes}/${params.anio}).\n${params.notas || ''}`,
-          priority: 'P2',
-          deadline: toTaskDeadlineTimestamp(eventDateStr),
-          labels: ['efemeride'],
-          orden: 0,
-        })
-        .select()
-        .single()
-
-      if (taskError) {
-        console.error('Error creating task:', taskError)
-      } else {
-        taskData = task
-      }
-
-      // 4. Create asset + asset version linked to the task
-      if (taskData) {
-        const { data: asset } = await admin
-          .from('sistema_assets')
-          .insert({
-            task_id: taskData.id,
-            project_id: params.project_id,
-            nombre: `${efemeride.nombre} - ${params.anio}`,
-            asset_type: 'single',
-            created_by: userId,
-          })
-          .select()
-          .single()
-
-        if (asset) {
-          await admin
-            .from('sistema_asset_versions')
-            .insert({
-              asset_id: asset.id,
-              version_number: 1,
-              file_url: params.asset_url,
-              storage_path: params.asset_storage_path || null,
-              thumbnail_url: params.thumbnail_url || null,
-              uploaded_by: userId,
-            })
-        }
-      }
+    if (!targetColumn) {
+      return { success: true, asignacion, calendarEvent: null, task: null, warning: 'El archivo quedó guardado, pero el proyecto no tiene columnas y no se pudo crear la tarea.' }
     }
 
-    // 5. Update the project assignment with its workflow task only.
-    const updatePayload: Record<string, string | null> = {}
-    if (taskData) updatePayload.task_id = taskData.id
+    // 3. Create task
+    const { data: taskData, error: taskError } = await admin
+      .from('sistema_tasks')
+      .insert({
+        project_id: params.project_id,
+        column_id: targetColumn.id,
+        titulo: `Efeméride: ${efemeride.nombre}`,
+        descripcion: `Asset para ${efemeride.nombre} (${efemeride.fecha_dia}/${efemeride.fecha_mes}/${params.anio}).\n${params.notas || ''}`,
+        priority: 'P2',
+        deadline: toTaskDeadlineTimestamp(eventDateKey),
+        labels: ['efemeride'],
+        orden: 0,
+      })
+      .select()
+      .single()
 
-    if (Object.keys(updatePayload).length > 0) {
-      await admin
-        .from('sistema_efemerides_proyectos')
-        .update(updatePayload)
-        .eq('id', asignacion.id)
+    if (taskError || !taskData) {
+      throw new Error(`El archivo se guardó, pero no se pudo crear la tarea: ${taskError?.message || 'sin respuesta'}`)
+    }
+
+    // 4. La asignación apunta a la tarea apenas existe.
+    const { error: linkError } = await admin
+      .from('sistema_efemerides_proyectos')
+      .update({ task_id: taskData.id })
+      .eq('id', asignacion.id)
+
+    if (linkError) {
+      console.error('Error linking efemeride task:', linkError)
+    }
+
+    // 5. Create asset + asset version linked to the task
+    const { data: asset, error: assetError } = await admin
+      .from('sistema_assets')
+      .insert({
+        task_id: taskData.id,
+        project_id: params.project_id,
+        nombre: `${efemeride.nombre} - ${params.anio}`,
+        asset_type: 'single',
+        created_by: userId,
+      })
+      .select()
+      .single()
+
+    if (assetError || !asset) {
+      throw new Error(`La tarea se creó, pero sin el archivo: ${assetError?.message || 'sin respuesta'}`)
+    }
+
+    const { error: versionError } = await admin
+      .from('sistema_asset_versions')
+      .insert({
+        asset_id: asset.id,
+        version_number: 1,
+        file_url: params.asset_url,
+        storage_path: params.asset_storage_path || null,
+        thumbnail_url: params.thumbnail_url || null,
+        uploaded_by: userId,
+      })
+
+    if (versionError) {
+      throw new Error(`La tarea se creó, pero sin el archivo: ${versionError.message}`)
     }
 
     revalidatePath('/sistema')
@@ -304,9 +307,6 @@ export async function checkEfemeridesNotificaciones() {
 
   try {
     requireSystem()
-    const now = new Date()
-    const currentYear = now.getFullYear()
-
     // Get all active efemerides
     const { data: efemerides, error: efError } = await admin
       .from('sistema_efemerides')
@@ -318,89 +318,100 @@ export async function checkEfemeridesNotificaciones() {
       return { success: true, notified: 0 }
     }
 
-    // Get existing notifications for this year
-    const { data: existingLogs } = await admin
+    const { data: existingLogs, error: logsError } = await admin
       .from('sistema_efemerides_notificaciones_log')
-      .select('efemeride_id, tipo')
-      .eq('anio', currentYear)
+      .select('efemeride_id, anio')
+      .eq('tipo', 'anticipacion')
 
-    const notifiedSet = new Set(
-      (existingLogs || []).map((l) => `${l.efemeride_id}:${l.tipo}`)
+    // Sin el registro no se sabe qué ya se avisó: mejor no mandar nada.
+    if (logsError) throw logsError
+
+    const reminders = getDueEfemerideReminders(
+      efemerides,
+      new Set((existingLogs || []).map((log) => `${log.efemeride_id}:${log.anio}`)),
     )
 
-    // Get all projects (for checking which ones are pending)
-    const { data: allProjects } = await admin
-      .from('sistema_projects')
-      .select('id, nombre')
-      .neq('icon', 'folder')
-
-    // Get all existing efemerides_proyectos for this year
-    const { data: existingAsignaciones } = await admin
-      .from('sistema_efemerides_proyectos')
-      .select('efemeride_id, project_id, estado')
-      .eq('anio', currentYear)
-
-    const asignacionMap = new Map<string, string>()
-    for (const a of existingAsignaciones || []) {
-      asignacionMap.set(`${a.efemeride_id}:${a.project_id}`, a.estado)
+    if (reminders.length === 0) {
+      return { success: true, notified: 0 }
     }
 
-    // Get admin emails
-    const { data: admins } = await admin
+    const { data: projectRows, error: projectsError } = await admin
+      .from('sistema_projects')
+      .select('id, nombre, icon, parent_id')
+
+    if (projectsError) throw projectsError
+
+    // Hay clientes con ícono de carpeta: solo se saltean las que agrupan proyectos.
+    const parentIds = new Set((projectRows || []).map((project) => project.parent_id).filter(Boolean))
+    const allProjects = (projectRows || []).filter((project) => project.icon !== 'folder' || !parentIds.has(project.id))
+
+    const { data: existingAsignaciones, error: asignacionesError } = await admin
+      .from('sistema_efemerides_proyectos')
+      .select('efemeride_id, project_id, anio, estado')
+      .in('anio', Array.from(new Set(reminders.map((reminder) => reminder.year))))
+
+    if (asignacionesError) throw asignacionesError
+
+    const asignacionMap = new Map(
+      (existingAsignaciones || []).map((item) => [`${item.efemeride_id}:${item.project_id}:${item.anio}`, item.estado as string]),
+    )
+
+    const { data: admins, error: adminsError } = await admin
       .from('sistema_users')
       .select('email, nombre')
       .eq('role', 'admin')
+      .eq('is_active', true)
+      .is('deleted_at', null)
 
+    if (adminsError) throw adminsError
     if (!admins || admins.length === 0) {
       return { success: true, notified: 0, message: 'No hay admins para notificar' }
     }
 
     let notifiedCount = 0
+    const failed: string[] = []
 
-    for (const ef of efemerides) {
-      const nextDate = new Date(currentYear, ef.fecha_mes - 1, ef.fecha_dia)
-      const diffMs = nextDate.getTime() - now.getTime()
-      const daysLeft = Math.ceil(diffMs / (1000 * 60 * 60 * 24))
+    for (const { efemeride: ef, year, daysLeft } of reminders) {
+      const pendingProjects = allProjects.filter((project) => {
+        if (!ef.global && ef.project_id && project.id !== ef.project_id) return false
+        const estado = asignacionMap.get(`${ef.id}:${project.id}:${year}`)
+        return !estado || estado === 'pendiente' || estado === 'en_progreso'
+      })
 
-      // Check if within anticipation window
-      if (daysLeft > 0 && daysLeft <= ef.dias_anticipacion) {
-        const key = `${ef.id}:anticipacion`
-        if (notifiedSet.has(key)) continue
-
-        // Find projects that don't have asset ready
-        const pendingProjects = (allProjects || []).filter((p) => {
-          const estado = asignacionMap.get(`${ef.id}:${p.id}`)
-          return !estado || estado === 'pendiente' || estado === 'en_progreso'
+      let delivered = 0
+      for (const adm of admins) {
+        const result = await sendEmail({
+          type: 'efemeride_reminder',
+          to: adm.email,
+          data: {
+            recipientName: adm.nombre,
+            efemerideName: ef.nombre,
+            efemerideDate: `${ef.fecha_dia}/${ef.fecha_mes}/${year}`,
+            efemerideCategoria: ef.categoria,
+            daysLeft,
+            pendingProjects: pendingProjects.map((project) => project.nombre),
+            actionUrl: 'https://quepia.com/sistema?view=efemerides',
+          },
         })
-
-        // Send email to all admins
-        for (const adm of admins) {
-          await sendEmail({
-            type: 'efemeride_reminder',
-            to: adm.email,
-            data: {
-              recipientName: adm.nombre,
-              efemerideName: ef.nombre,
-              efemerideDate: `${ef.fecha_dia}/${ef.fecha_mes}/${currentYear}`,
-              efemerideCategoria: ef.categoria,
-              daysLeft,
-              pendingProjects: pendingProjects.map((p) => p.nombre),
-              actionUrl: 'https://quepia.com/sistema?view=efemerides',
-            },
-          })
-        }
-
-        // Log notification
-        await admin
-          .from('sistema_efemerides_notificaciones_log')
-          .insert({
-            efemeride_id: ef.id,
-            anio: currentYear,
-            tipo: 'anticipacion',
-          })
-
-        notifiedCount++
+        if (result.success) delivered++
       }
+
+      // Si no salió ningún correo no se registra, así se reintenta mañana.
+      if (delivered === 0) {
+        failed.push(ef.nombre)
+        continue
+      }
+
+      const { error: logError } = await admin
+        .from('sistema_efemerides_notificaciones_log')
+        .insert({ efemeride_id: ef.id, anio: year, tipo: 'anticipacion' })
+
+      if (logError) console.error('Error logging efemeride notification:', logError)
+      notifiedCount++
+    }
+
+    if (failed.length > 0) {
+      return { success: false, notified: notifiedCount, error: `No salió el aviso de: ${failed.join(', ')}` }
     }
 
     return { success: true, notified: notifiedCount }
