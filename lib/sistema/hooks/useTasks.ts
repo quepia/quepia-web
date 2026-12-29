@@ -4,28 +4,22 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { createClient } from '@/lib/sistema/supabase/client';
 import { getDateKeyFromValue, toTaskDeadlineTimestamp } from '@/lib/sistema/task-deadlines';
 import { prepareTaskThumbnails } from '@/lib/sistema/task-thumbnails';
+import { applyRecentTaskPatches, applyTaskPatchToColumns, rememberColumns, subscribeTaskPatches } from '@/lib/sistema/task-sync';
 import type {
   Task,
   TaskInsert,
   TaskUpdate,
-  TaskWithDetails,
   Column,
   ColumnWithTasks,
   Subtask,
-  SubtaskInsert,
-  SubtaskUpdate,
-  Comment,
-  CommentInsert,
-  TaskLink,
-  TaskLinkInsert,
-  Priority,
-  CommentWithUser,
+  AssetType,
 } from '@/types/sistema';
-import { sendNotification, notifyTaskAssignment, notifyTaskComment } from '@/lib/sistema/actions/notifications';
+import { sendNotification, notifyTaskAssignment } from '@/lib/sistema/actions/notifications';
 
 type ProjectTaskLoadResult = {
   columns: ColumnWithTasks[];
   error: string | null;
+  startedAt: number;
   previews?: {
     urls: Promise<Record<string, string | null>>;
     hydrate: ReturnType<typeof prepareTaskThumbnails>['hydrate'];
@@ -279,7 +273,8 @@ export function useTasks(projectId?: string, options?: { includeCompletedThumbna
     const loadKey = `${targetProjectId}:${includeCompletedThumbnails ? 'all-thumbnails' : 'active-thumbnails'}`;
     const applyResult = (result: ProjectTaskLoadResult) => {
       if (isStaleRequest(requestId, targetProjectId)) return;
-      setColumns(result.columns);
+      // Lo que la ficha guardó durante esta lectura prevalece sobre ella.
+      setColumns(applyRecentTaskPatches(result.columns, result.startedAt));
       setError(result.error);
       initialLoadDone.current = true;
       setLoading(false);
@@ -304,6 +299,7 @@ export function useTasks(projectId?: string, options?: { includeCompletedThumbna
     });
     inFlightProjectTaskLoads.set(loadKey, sharedLoad);
 
+    const startedAt = Date.now();
     const loadSignal = AbortSignal.timeout(15_000);
     try {
       // Only show loading on initial load, not on refetches
@@ -393,6 +389,9 @@ export function useTasks(projectId?: string, options?: { includeCompletedThumbna
           return {
             id: typeof asset.id === "string" ? asset.id : "",
             approval_status: typeof asset.approval_status === "string" ? asset.approval_status : "pending",
+            asset_type: asset.asset_type as AssetType,
+            group_id: asset.group_id as string | null,
+            group_order: asset.group_order as number,
             thumbnail_url: path || null,
           };
         });
@@ -454,6 +453,7 @@ export function useTasks(projectId?: string, options?: { includeCompletedThumbna
       const result = {
         columns: columnsWithTasks,
         error: null,
+        startedAt,
         previews: { urls, hydrate: prepared.hydrate },
       };
       completeSharedLoad(result);
@@ -462,7 +462,7 @@ export function useTasks(projectId?: string, options?: { includeCompletedThumbna
       const message = loadSignal.aborted
         ? 'La carga tardó demasiado. Volvé a intentarlo.'
         : err instanceof Error ? err.message : 'No se pudieron cargar las tareas.';
-      completeSharedLoad({ columns: [], error: message });
+      completeSharedLoad({ columns: [], error: message, startedAt });
       // A retry must start a new request rather than reuse the failed result.
       if (inFlightProjectTaskLoads.get(loadKey) === sharedLoad) {
         inFlightProjectTaskLoads.delete(loadKey);
@@ -498,6 +498,12 @@ export function useTasks(projectId?: string, options?: { includeCompletedThumbna
       requestIdRef.current += 1;
     };
   }, [fetchTasks, projectId]);
+
+  // La ficha de tarea publica lo que confirmó la base y toma de acá su primera vista.
+  useEffect(() => subscribeTaskPatches((taskId, patch) => {
+    setColumns((current) => applyTaskPatchToColumns(current, taskId, patch));
+  }), []);
+  useEffect(() => { rememberColumns(columns); }, [columns]);
 
   const createTask = async (task: TaskInsert): Promise<Task | null> => {
     const normalizedTask = normalizeTaskInsertDeadline(task);
@@ -925,570 +931,5 @@ export function useTasks(projectId?: string, options?: { includeCompletedThumbna
     reorderColumns,
     reorderTasks,
     duplicateTask,
-  };
-}
-
-export function useTaskDetails(taskId?: string) {
-  const [task, setTask] = useState<TaskWithDetails | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const hasFetchedOnce = useRef(false);
-
-  const fetchTask = useCallback(async () => {
-    if (!taskId) {
-      setLoading(false);
-      return;
-    }
-
-    try {
-      // Only show loading spinner on initial load
-      if (!hasFetchedOnce.current) {
-        setLoading(true);
-      }
-      const supabase = createClient();
-
-      const { data, error: fetchError } = await supabase
-        .from('sistema_tasks')
-        .select(`
-          *,
-          assignee:sistema_users(id, nombre, avatar_url, email),
-          project:sistema_projects(id, nombre, color),
-          column:sistema_columns(id, nombre),
-          subtasks:sistema_subtasks(
-            *,
-            assignee:sistema_users(id, nombre, avatar_url)
-          ),
-          comments:sistema_comments(
-            *,
-            user:sistema_users(id, nombre, avatar_url)
-          ),
-          links:sistema_task_links(*)
-        `)
-        .eq('id', taskId)
-        .single();
-
-      if (fetchError) throw fetchError;
-
-      // Sort subtasks and comments
-      if (data) {
-        data.subtasks = (data.subtasks || []).sort(
-          (a: Subtask, b: Subtask) => a.orden - b.orden
-        );
-        data.comments = (data.comments || []).sort(
-          (a: Comment, b: Comment) =>
-            new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-        );
-      }
-
-      setTask(data);
-      setError(null);
-      hasFetchedOnce.current = true;
-    } catch (err) {
-      console.error('Error fetching task details:', err);
-      setError(err instanceof Error ? err.message : 'Error fetching task');
-    } finally {
-      setLoading(false);
-    }
-  }, [taskId]);
-
-  useEffect(() => {
-    hasFetchedOnce.current = false;
-    fetchTask();
-  }, [fetchTask]);
-
-  return {
-    task,
-    loading,
-    error,
-    refresh: fetchTask,
-  };
-}
-
-export function useSubtasks(taskId?: string) {
-  const [subtasks, setSubtasks] = useState<Subtask[]>([]);
-  const [loading, setLoading] = useState(false);
-  const hasFetchedOnce = useRef(false);
-
-  const fetchSubtasks = useCallback(async () => {
-    if (!taskId) return;
-
-    try {
-      if (!hasFetchedOnce.current) {
-        setLoading(true);
-      }
-      const supabase = createClient();
-
-      const { data, error } = await supabase
-        .from('sistema_subtasks')
-        .select(`
-          *,
-          assignee:sistema_users(id, nombre, avatar_url)
-        `)
-        .eq('task_id', taskId)
-        .order('orden', { ascending: true });
-
-      if (error) throw error;
-
-      setSubtasks(data || []);
-      hasFetchedOnce.current = true;
-    } catch (err) {
-      console.error('Error fetching subtasks:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [taskId]);
-
-  useEffect(() => {
-    hasFetchedOnce.current = false;
-    fetchSubtasks();
-  }, [fetchSubtasks]);
-
-  const createSubtask = async (subtask: SubtaskInsert): Promise<boolean> => {
-    try {
-      const supabase = createClient();
-
-      // Get max orden (guarding against invalid/null legacy data)
-      const ordenValues = subtasks
-        .map((s) => (typeof s.orden === 'number' && Number.isFinite(s.orden) ? s.orden : -1));
-      const maxOrden = ordenValues.length > 0 ? Math.max(...ordenValues) : -1;
-
-      const { error } = await supabase
-        .from('sistema_subtasks')
-        .insert({
-          ...subtask,
-          completed: subtask.completed ?? false,
-          orden: maxOrden + 1,
-        })
-
-      if (error) throw error;
-
-      // Sync from DB so ordering/relations stay consistent.
-      await fetchSubtasks();
-
-      // Notify task assignee (fire and forget)
-      if (taskId) {
-        supabase.auth.getUser().then(async ({ data: { user } }) => {
-          if (user) {
-            const { data: task } = await supabase
-              .from('sistema_tasks')
-              .select('assignee_id, titulo, project_id')
-              .eq('id', taskId)
-              .single();
-
-            if (task && task.assignee_id && task.assignee_id !== user.id) {
-              sendNotification({
-                userId: task.assignee_id,
-                actorId: user.id,
-                type: 'system',
-                title: `Nueva subtarea en: ${task.titulo}`,
-                content: `Se agregó la subtarea "${subtask.titulo}"`,
-                link: `/sistema?taskId=${taskId}`,
-                data: { taskId, projectId: task.project_id }
-              });
-            }
-          }
-        });
-      }
-
-      return true;
-    } catch (err) {
-      console.error('Error creating subtask:', err);
-      return false;
-    }
-  };
-
-  const updateSubtask = async (id: string, updates: SubtaskUpdate): Promise<boolean> => {
-    try {
-      // Optimistic update
-      setSubtasks(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
-
-      const supabase = createClient();
-      const { error } = await supabase
-        .from('sistema_subtasks')
-        .update(updates)
-        .eq('id', id);
-
-      if (error) {
-        await fetchSubtasks(); // Revert on error
-        throw error;
-      }
-
-      return true;
-    } catch (err) {
-      console.error('Error updating subtask:', err);
-      return false;
-    }
-  };
-
-  const deleteSubtask = async (id: string): Promise<boolean> => {
-    const prevSubtasks = subtasks;
-    try {
-      // Optimistic: remove from local list
-      setSubtasks(prev => prev.filter(s => s.id !== id));
-
-      const supabase = createClient();
-      const { error } = await supabase
-        .from('sistema_subtasks')
-        .delete()
-        .eq('id', id);
-
-      if (error) {
-        setSubtasks(prevSubtasks); // Revert on error
-        throw error;
-      }
-
-      return true;
-    } catch (err) {
-      console.error('Error deleting subtask:', err);
-      return false;
-    }
-  };
-
-  const toggleSubtask = async (id: string): Promise<boolean> => {
-    const subtask = subtasks.find((s) => s.id === id);
-    if (!subtask) return false;
-
-    const success = await updateSubtask(id, { completed: !subtask.completed });
-
-    if (success && taskId) {
-       try {
-          const supabase = createClient();
-          const { data: { user } } = await supabase.auth.getUser();
-          if (user) {
-            const { data: task } = await supabase
-              .from('sistema_tasks')
-              .select('assignee_id, titulo, project_id')
-              .eq('id', taskId)
-              .single();
-
-            if (task && task.assignee_id && task.assignee_id !== user.id) {
-               await sendNotification({
-                userId: task.assignee_id,
-                actorId: user.id,
-                type: 'system',
-                title: `Subtarea ${!subtask.completed ? 'completada' : 'pendiente'}`,
-                content: `En la tarea "${task.titulo}": ${subtask.titulo}`,
-                link: `/sistema?taskId=${taskId}`,
-                data: { taskId, projectId: task.project_id }
-              });
-            }
-          }
-       } catch (err) {
-         console.error("Error sending subtask notification", err);
-       }
-    }
-
-    return success;
-  };
-
-  const convertSubtaskToTask = async (
-    subtaskId: string,
-    columnId: string,
-    options?: { assigneeId?: string | null; priority?: Priority }
-  ): Promise<Task | null> => {
-    try {
-      const supabase = createClient();
-
-      // Get subtask info
-      const { data: subtask, error: subtaskError } = await supabase
-        .from('sistema_subtasks')
-        .select('*')
-        .eq('id', subtaskId)
-        .single();
-
-      if (subtaskError || !subtask) throw new Error('Subtask not found');
-
-      // Get parent task info
-      const { data: parentTask, error: parentError } = await supabase
-        .from('sistema_tasks')
-        .select('project_id, titulo, assignee_id')
-        .eq('id', subtask.task_id)
-        .single();
-
-      if (parentError || !parentTask) throw new Error('Parent task not found');
-
-      // Get max orden for the column
-      const { data: maxOrden } = await supabase
-        .from('sistema_tasks')
-        .select('orden')
-        .eq('column_id', columnId)
-        .order('orden', { ascending: false })
-        .limit(1)
-        .single();
-
-      const newOrden = (maxOrden?.orden || 0) + 1;
-
-      // Get current user for comment
-      const { data: { user } } = await supabase.auth.getUser();
-
-      // Create new task from subtask
-      const { data: newTask, error: createError } = await supabase
-        .from('sistema_tasks')
-        .insert({
-          project_id: parentTask.project_id,
-          column_id: columnId,
-          titulo: subtask.titulo,
-          descripcion: null,
-          assignee_id: options?.assigneeId ?? subtask.assignee_id,
-          priority: options?.priority ?? 'P4',
-          orden: newOrden,
-          completed: subtask.completed,
-          parent_task_id: subtask.task_id,
-        })
-        .select()
-        .single();
-
-      if (createError) throw createError;
-
-      // Add comment to new task referencing parent
-      await supabase.from('sistema_comments').insert({
-        task_id: newTask.id,
-        user_id: user?.id || parentTask.assignee_id,
-        contenido: `Convertida desde subtarea de: ${parentTask.titulo}`,
-      });
-
-      // Delete the subtask
-      const { error: deleteError } = await supabase
-        .from('sistema_subtasks')
-        .delete()
-        .eq('id', subtaskId);
-
-      if (deleteError) throw deleteError;
-
-      // Notify parent task assignee
-      if (user && parentTask.assignee_id && parentTask.assignee_id !== user.id) {
-        await sendNotification({
-          userId: parentTask.assignee_id,
-          actorId: user.id,
-          type: 'system',
-          title: `Subtarea convertida a tarea: ${subtask.titulo}`,
-          content: `La subtarea "${subtask.titulo}" fue convertida a tarea independiente`,
-          link: `/sistema?taskId=${newTask.id}`,
-          data: { taskId: newTask.id, projectId: parentTask.project_id }
-        });
-      }
-
-      // Optimistic: remove subtask from local list
-      setSubtasks(prev => prev.filter(s => s.id !== subtaskId));
-
-      return newTask;
-    } catch (err) {
-      console.error('Error converting subtask to task:', err);
-      return null;
-    }
-  };
-
-  return {
-    subtasks,
-    loading,
-    refresh: fetchSubtasks,
-    createSubtask,
-    updateSubtask,
-    deleteSubtask,
-    toggleSubtask,
-    convertSubtaskToTask,
-  };
-}
-
-export function useComments(taskId?: string) {
-  const [comments, setComments] = useState<CommentWithUser[]>([]);
-  const [loading, setLoading] = useState(false);
-  const hasFetchedOnce = useRef(false);
-
-  const fetchComments = useCallback(async () => {
-    if (!taskId) return;
-
-    try {
-      if (!hasFetchedOnce.current) {
-        setLoading(true);
-      }
-      const supabase = createClient();
-
-      const { data, error } = await supabase
-        .from('sistema_comments')
-        .select(`
-          *,
-          user:sistema_users(id, nombre, avatar_url),
-          asset:sistema_assets(id, nombre),
-          asset_version:sistema_asset_versions(id, version_number)
-        `)
-        .eq('task_id', taskId)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-
-      setComments(data || []);
-      hasFetchedOnce.current = true;
-    } catch (err) {
-      console.error('Error fetching comments:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [taskId]);
-
-  useEffect(() => {
-    hasFetchedOnce.current = false;
-    fetchComments();
-  }, [fetchComments]);
-
-  const createComment = async (comment: CommentInsert): Promise<CommentWithUser | null> => {
-    try {
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from('sistema_comments')
-        .insert(comment)
-        .select(`
-          *,
-          user:sistema_users(id, nombre, avatar_url),
-          asset:sistema_assets(id, nombre),
-          asset_version:sistema_asset_versions(id, version_number)
-        `)
-        .single();
-
-      if (error) throw error;
-
-      // Optimistic: prepend to comments list (ordered by created_at desc)
-      if (data) {
-        setComments(prev => [data, ...prev]);
-      }
-
-      // Notify (fire and forget)
-      if (comment.task_id) {
-        supabase.auth.getUser().then(({ data: { user } }) => {
-          if (user) {
-            notifyTaskComment(comment.task_id, comment.contenido, user.id);
-          }
-        });
-      }
-
-      return data;
-    } catch (err) {
-      console.error('Error creating comment:', err);
-      return null;
-    }
-  };
-
-  const deleteComment = async (id: string): Promise<boolean> => {
-    const prevComments = comments;
-    try {
-      // Optimistic: remove from local list
-      setComments(prev => prev.filter(c => c.id !== id));
-
-      const supabase = createClient();
-      const { error } = await supabase
-        .from('sistema_comments')
-        .delete()
-        .eq('id', id);
-
-      if (error) {
-        setComments(prevComments); // Revert on error
-        throw error;
-      }
-
-      return true;
-    } catch (err) {
-      console.error('Error deleting comment:', err);
-      return false;
-    }
-  };
-
-  return {
-    comments,
-    loading,
-    refresh: fetchComments,
-    createComment,
-    deleteComment,
-  };
-}
-
-export function useTaskLinks(taskId?: string) {
-  const [links, setLinks] = useState<TaskLink[]>([]);
-  const [loading, setLoading] = useState(false);
-  const hasFetchedOnce = useRef(false);
-
-  const fetchLinks = useCallback(async () => {
-    if (!taskId) return;
-
-    try {
-      if (!hasFetchedOnce.current) {
-        setLoading(true);
-      }
-      const supabase = createClient();
-
-      const { data, error } = await supabase
-        .from('sistema_task_links')
-        .select('*')
-        .eq('task_id', taskId)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-
-      setLinks(data || []);
-      hasFetchedOnce.current = true;
-    } catch (err) {
-      console.error('Error fetching links:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [taskId]);
-
-  useEffect(() => {
-    hasFetchedOnce.current = false;
-    fetchLinks();
-  }, [fetchLinks]);
-
-  const createLink = async (link: TaskLinkInsert): Promise<TaskLink | null> => {
-    try {
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from('sistema_task_links')
-        .insert(link)
-        .select()
-        .single();
-
-      if (error) throw error;
-
-      // Optimistic: prepend to links list
-      if (data) {
-        setLinks(prev => [data, ...prev]);
-      }
-
-      return data;
-    } catch (err) {
-      console.error('Error creating link:', err);
-      return null;
-    }
-  };
-
-  const deleteLink = async (id: string): Promise<boolean> => {
-    const prevLinks = links;
-    try {
-      // Optimistic: remove from local list
-      setLinks(prev => prev.filter(l => l.id !== id));
-
-      const supabase = createClient();
-      const { error } = await supabase
-        .from('sistema_task_links')
-        .delete()
-        .eq('id', id);
-
-      if (error) {
-        setLinks(prevLinks); // Revert on error
-        throw error;
-      }
-
-      return true;
-    } catch (err) {
-      console.error('Error deleting link:', err);
-      return false;
-    }
-  };
-
-  return {
-    links,
-    loading,
-    refresh: fetchLinks,
-    createLink,
-    deleteLink,
   };
 }

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useRef, useCallback } from "react"
+import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react"
 import {
     X,
     Circle,
@@ -30,10 +30,20 @@ import {
     Copy as CopyIcon,
 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
-import { getTaskDeadlineDateKey, toTaskDeadlineTimestamp } from "@/lib/sistema/task-deadlines"
-import { useTaskDetails, useSubtasks, useComments, useTaskLinks, useSistemaUsers, useTaskDependencies } from "@/lib/sistema/hooks"
+import { getLocalDateKey, getTaskDeadlineDateKey, isTaskDeadlineOverdue, toTaskDeadlineTimestamp } from "@/lib/sistema/task-deadlines"
+import { formatCivilDate, fromDateTimeInput, toDateTimeInput } from "@/lib/sistema/zoned-datetime"
+import { clearTaskDraft, getTaskDraft, getTaskDraftsVersion, setTaskDraft, subscribeTaskDrafts } from "@/lib/sistema/task-drafts"
+import { taskSaveQueue, type TaskSaveState } from "@/lib/sistema/task-save-queue"
+import { getKnownSiblingIds, publishTaskPatch } from "@/lib/sistema/task-sync"
+import { describeWriteError, removeTask, writeTaskFields, writeYoutubeMetadata } from "@/lib/sistema/task-writes"
+import { createClient } from "@/lib/sistema/supabase/client"
+import { useSistemaUsers } from "@/lib/sistema/hooks"
+import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
+import { useTaskDetail } from "@/lib/sistema/hooks/useTaskDetail"
+import { useToast } from "@/components/ui/toast-provider"
+import { useConfirm } from "@/components/ui/confirm-provider"
 import { notifyTaskAssignment, sendNotification } from "@/lib/sistema/actions/notifications"
-import type { CommentSource, CommentWithUser, Priority, SistemaUser, TaskType, Subtask } from "@/types/sistema"
+import type { CommentSource, CommentWithUser, Priority, SistemaUser, TaskType, TaskUpdate, TaskWithDetails, Subtask } from "@/types/sistema"
 import { PRIORITY_COLORS, PRIORITY_LABELS, TASK_TYPE_LABELS, TASK_TYPE_COLORS } from "@/types/sistema"
 import { UserAvatar } from "./user-avatar"
 import { RichDescription } from "./task-description"
@@ -99,38 +109,85 @@ function readYoutubeMetadata(typeMetadata: Record<string, unknown> | null | unde
     return youtube as YoutubeTaskMetadata
 }
 
-export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, taskIds, onNavigate }: TaskDetailModalProps) {
-    const { task, loading, refresh } = useTaskDetails(taskId)
-    const { subtasks, createSubtask, toggleSubtask, deleteSubtask, updateSubtask, convertSubtaskToTask } = useSubtasks(taskId)
-    const { comments, createComment, deleteComment } = useComments(taskId)
-    const { links, createLink, deleteLink } = useTaskLinks(taskId)
-    const { users } = useSistemaUsers({ enabled: isOpen })
-    const { dependencies, dependents, addDependency, removeDependency } = useTaskDependencies(taskId)
+export function TaskDetailModal(props: TaskDetailModalProps) {
+    if (!props.isOpen || !props.taskId) return null
+    // Una ficha por tarea: nada de lo escrito o cargado en una puede aparecer en otra.
+    return <TaskDetail key={props.taskId} {...props} taskId={props.taskId} />
+}
+
+type TextField = "titulo" | "descripcion" | "social_copy"
+type YoutubeTextField = "title" | "description" | "playlist" | "source_url" | "published_url" | "scheduled_at" | "tags"
+
+const FIELD_LABELS: Record<string, string> = {
+    titulo: "título",
+    descripcion: "descripción",
+    social_copy: "copy",
+    deadline: "vencimiento",
+    priority: "prioridad",
+    assignee_id: "responsable",
+    task_type: "tipo de tarea",
+    estimated_hours: "horas estimadas",
+    blocking_subtasks: "subtareas bloqueantes",
+    labels: "etiquetas",
+    completed: "estado",
+}
+
+function youtubeFieldToText(field: YoutubeTextField, metadata: YoutubeTaskMetadata) {
+    if (field === "tags") return Array.isArray(metadata.tags) ? metadata.tags.join(", ") : ""
+    if (field === "scheduled_at") return toDateTimeInput(metadata.scheduled_at)
+    return metadata[field] || ""
+}
+
+function textToYoutubeField(field: YoutubeTextField, text: string) {
+    if (field === "tags") return text.split(",").map((tag) => tag.trim()).filter(Boolean)
+    if (field === "scheduled_at") return fromDateTimeInput(text)
+    return text.trim()
+}
+
+function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: TaskDetailModalProps & { taskId: string }) {
+    const {
+        task, loaded, notFound, error, refresh, showPending,
+        subtasks, createSubtask, updateSubtask, toggleSubtask, deleteSubtask, convertSubtaskToTask,
+        comments, createComment, deleteComment,
+        links, createLink, deleteLink,
+        dependencies, dependents, addDependency, removeDependency,
+    } = useTaskDetail(taskId, userId)
+    const { users } = useSistemaUsers()
+    const { toast } = useToast()
+    const { confirm } = useConfirm()
+
+    // Los borradores se leen con `getTaskDraft`; esto redibuja cuando cambian.
+    useSyncExternalStore(subscribeTaskDrafts, getTaskDraftsVersion, () => 0)
 
     const currentUser = users.find((u) => u.id === userId) || null
+    const saveState = useSyncExternalStore(
+        taskSaveQueue.subscribe,
+        () => taskSaveQueue.getState(taskId),
+        () => taskSaveQueue.getState(taskId),
+    )
 
     const [showCompletedSubtasks, setShowCompletedSubtasks] = useState(false)
     const [showAddDep, setShowAddDep] = useState(false)
     const [depSearchQuery, setDepSearchQuery] = useState("")
-    const [comment, setComment] = useState("")
-    const [newSubtaskTitle, setNewSubtaskTitle] = useState("")
-    const [isAddingSubtask, setIsAddingSubtask] = useState(false)
-    const [newLinkUrl, setNewLinkUrl] = useState("")
-    const [isAddingLink, setIsAddingLink] = useState(false)
-    const [submitting, setSubmitting] = useState(false)
+    const comment = getTaskDraft(taskId, "comment") || ""
+    const newSubtaskTitle = getTaskDraft(taskId, "subtask") || ""
+    const newLinkUrl = getTaskDraft(taskId, "link") || ""
+    const [isAddingSubtask, setIsAddingSubtask] = useState(() => Boolean(getTaskDraft(taskId, "subtask")))
+    const [isAddingLink, setIsAddingLink] = useState(() => Boolean(getTaskDraft(taskId, "link")))
+    // El ref frena la reentrada por teclado antes de que React vuelva a dibujar.
+    const sendingRef = useRef(new Set<string>())
+    const [sending, setSending] = useState<ReadonlySet<string>>(new Set())
+    const [commentError, setCommentError] = useState("")
 
     // Editing states
     const [editingTitle, setEditingTitle] = useState(false)
-    const [titleValue, setTitleValue] = useState("")
     const [editingDesc, setEditingDesc] = useState(false)
-    const [descValue, setDescValue] = useState("")
     const [descExpanded, setDescExpanded] = useState(false)
     const [descReaderOpen, setDescReaderOpen] = useState(false)
     const [zernioOpen, setZernioOpen] = useState(false)
     const [copiedCopy, setCopiedCopy] = useState(false)
     const [columnTaskIds, setColumnTaskIds] = useState<string[]>([])
     const [editingSocialCopy, setEditingSocialCopy] = useState(false)
-    const [socialCopyValue, setSocialCopyValue] = useState("")
     const [showPriorityMenu, setShowPriorityMenu] = useState(false)
     const [showAssigneeMenu, setShowAssigneeMenu] = useState(false)
     const [editingDeadline, setEditingDeadline] = useState(false)
@@ -138,13 +195,14 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
     const [showTaskTypeMenu, setShowTaskTypeMenu] = useState(false)
     const [editingHours, setEditingHours] = useState(false)
     const [hoursValue, setHoursValue] = useState("")
-    const [youtubeData, setYoutubeData] = useState<YoutubeTaskMetadata>({})
     const [youtubeThumbPreviewUrl, setYoutubeThumbPreviewUrl] = useState<string | null>(null)
     const [uploadingYoutubeThumb, setUploadingYoutubeThumb] = useState(false)
-    const [showCopilot, setShowCopilot] = useState(false)
     const [copilotAction, setCopilotAction] = useState<CopilotAction | null>(null)
-    const [copilotResultAction, setCopilotResultAction] = useState<CopilotAction | null>(null)
-    const [copilotResult, setCopilotResult] = useState("")
+    const [copilotResultAction, setCopilotResultAction] = useState<CopilotAction | null>(
+        () => (getTaskDraft(taskId, "copilot-action") as CopilotAction | undefined) || null
+    )
+    const [copilotResult, setCopilotResult] = useState(() => getTaskDraft(taskId, "copilot") || "")
+    const [showCopilot, setShowCopilot] = useState(() => Boolean(getTaskDraft(taskId, "copilot")))
     const [copilotError, setCopilotError] = useState("")
     const [copilotFeedback, setCopilotFeedback] = useState("")
     const [copilotAssets, setCopilotAssets] = useState<CopilotAssetContext[]>([])
@@ -157,8 +215,27 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
     const [copilotGroundingVerified, setCopilotGroundingVerified] = useState(false)
     const copilotAbortRef = useRef<AbortController | null>(null)
 
+    const titleDraft = getTaskDraft(taskId, "titulo")
+    const descDraft = getTaskDraft(taskId, "descripcion")
+    const socialCopyDraft = getTaskDraft(taskId, "social_copy")
+    const titleValue = titleDraft ?? task?.titulo ?? ""
+    const descValue = descDraft ?? task?.descripcion ?? ""
+    const socialCopyValue = socialCopyDraft ?? task?.social_copy ?? ""
+    const youtubeData = readYoutubeMetadata(task?.type_metadata as Record<string, unknown> | null)
+
+    // La propuesta de la IA queda guardada con la tarea para la que se pidió.
+    useEffect(() => {
+        if (copilotAction !== null) return
+        if (copilotResult) {
+            setTaskDraft(taskId, "copilot", copilotResult)
+            setTaskDraft(taskId, "copilot-action", copilotResultAction || "generate")
+        } else {
+            clearTaskDraft(taskId, "copilot")
+            clearTaskDraft(taskId, "copilot-action")
+        }
+    }, [copilotAction, copilotResult, copilotResultAction, taskId])
+
     const loadCopilotAssets = useCallback(async () => {
-        if (!taskId) return
         setCopilotAssetsLoading(true)
         setCopilotAssetsError("")
         try {
@@ -182,21 +259,15 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
         }
     }, [taskId])
 
-    // No separate refresh on open - useTaskDetails already fetches when taskId changes
-
-    // Without an explicit list, prev/next walks the task's own kanban column.
+    // Sin una lista explícita, las flechas recorren la columna de la tarea.
+    const columnId = task?.column_id
+    const knownSiblingIds = getKnownSiblingIds(taskId, columnId)
+    const needsSiblings = !(taskIds && taskIds.length > 0) && !knownSiblingIds
     useEffect(() => {
-        if (taskIds && taskIds.length > 0) return
-        const columnId = task?.column_id
-        if (!columnId) {
-            setColumnTaskIds([])
-            return
-        }
+        if (!needsSiblings || !columnId) return
         let cancelled = false
         const loadSiblings = async () => {
-            const { createClient } = await import("@/lib/sistema/supabase/client")
-            const supabase = createClient()
-            const { data } = await supabase
+            const { data } = await createClient()
                 .from("sistema_tasks")
                 .select("id")
                 .eq("column_id", columnId)
@@ -206,75 +277,43 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
         }
         void loadSiblings()
         return () => { cancelled = true }
-    }, [task?.column_id, taskIds])
-
-    // Collapse the description again whenever we switch to another task.
-    useEffect(() => {
-        setDescExpanded(false)
-        setDescReaderOpen(false)
-        setZernioOpen(false)
-    }, [taskId])
+    }, [columnId, needsSiblings])
 
     useEffect(() => {
-        if (task) {
-            setTitleValue(task.titulo)
-            setDescValue(task.descripcion || "")
-            setSocialCopyValue(task.social_copy || "")
-            setYoutubeData(readYoutubeMetadata(task.type_metadata as Record<string, unknown> | null))
-        }
-    }, [task])
+        if (showCopilot) void loadCopilotAssets()
+    }, [showCopilot, loadCopilotAssets])
 
-    useEffect(() => {
-        setSelectedCopilotAssetIds(null)
-        setCopilotAssets([])
-        setCopilotAssetsError("")
-        setCopilotFeedback("")
-        setCopilotAssetsUsed(0)
-        setCopilotAssetsFailed(0)
-        setCopilotGroundingVerified(false)
-    }, [taskId])
-
-    useEffect(() => {
-        if (showCopilot && taskId) void loadCopilotAssets()
-    }, [showCopilot, taskId, loadCopilotAssets])
-
+    const youtubeThumbRef = youtubeData.thumbnail_path || youtubeData.thumbnail_url || null
     useEffect(() => {
         let cancelled = false
         const hydrateThumb = async () => {
-            const thumbRef = youtubeData.thumbnail_path || youtubeData.thumbnail_url
-            if (!thumbRef) {
+            if (!youtubeThumbRef) {
                 setYoutubeThumbPreviewUrl(null)
                 return
             }
-            if (/^https?:\/\//i.test(thumbRef)) {
-                setYoutubeThumbPreviewUrl(thumbRef)
+            if (/^https?:\/\//i.test(youtubeThumbRef)) {
+                setYoutubeThumbPreviewUrl(youtubeThumbRef)
                 return
             }
             try {
                 const response = await fetch("/api/assets/sign", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ paths: [thumbRef] }),
+                    body: JSON.stringify({ paths: [youtubeThumbRef] }),
                 })
                 const data = await response.json()
-                if (!cancelled) {
-                    setYoutubeThumbPreviewUrl(data?.urls?.[thumbRef] || null)
-                }
+                if (!cancelled) setYoutubeThumbPreviewUrl(data?.urls?.[youtubeThumbRef] || null)
             } catch (error) {
                 console.error("Error signing YouTube thumbnail:", error)
-                if (!cancelled) {
-                    setYoutubeThumbPreviewUrl(null)
-                }
+                if (!cancelled) setYoutubeThumbPreviewUrl(null)
             }
         }
-        hydrateThumb()
-        return () => {
-            cancelled = true
-        }
-    }, [youtubeData.thumbnail_path, youtubeData.thumbnail_url])
+        void hydrateThumb()
+        return () => { cancelled = true }
+    }, [youtubeThumbRef])
 
-    const navigationIds = taskIds && taskIds.length > 0 ? taskIds : columnTaskIds
-    const navigationIndex = taskId ? navigationIds.indexOf(taskId) : -1
+    const navigationIds = taskIds && taskIds.length > 0 ? taskIds : knownSiblingIds || columnTaskIds
+    const navigationIndex = navigationIds.indexOf(taskId)
     const prevTaskId = navigationIndex > 0 ? navigationIds[navigationIndex - 1] : null
     const nextTaskId = navigationIndex >= 0 && navigationIndex < navigationIds.length - 1
         ? navigationIds[navigationIndex + 1]
@@ -293,15 +332,18 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
         window.history.pushState({}, "", url)
     }, [onNavigate])
 
-    // Arrow keys walk the list, except while typing.
+    // Escape cierra de a una capa, y la ficha es la de más abajo.
+    const isTopLayer = useEscapeLayer(true, onClose)
+    useEscapeLayer(zernioOpen, () => setZernioOpen(false))
+    useEscapeLayer(descReaderOpen, () => setDescReaderOpen(false))
+
+    // Arrow keys walk the list, except while typing or behind another layer.
     useEffect(() => {
-        if (!isOpen) return
         const handleArrows = (e: KeyboardEvent) => {
             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
-            if (e.metaKey || e.ctrlKey || e.altKey) return
-            if (descReaderOpen || zernioOpen) return
+            if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !isTopLayer()) return
             const target = e.target as HTMLElement | null
-            if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return
+            if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "VIDEO", "AUDIO"].includes(target.tagName))) return
             const destination = e.key === "ArrowLeft" ? prevTaskId : nextTaskId
             if (!destination) return
             e.preventDefault()
@@ -309,30 +351,18 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
         }
         window.addEventListener("keydown", handleArrows)
         return () => window.removeEventListener("keydown", handleArrows)
-    }, [isOpen, prevTaskId, nextTaskId, goToTask, descReaderOpen, zernioOpen])
-
-    // Close on escape
-    useEffect(() => {
-        const handleEsc = (e: KeyboardEvent) => {
-            if (e.key !== "Escape") return
-            // Overlays swallow the first Escape.
-            if (zernioOpen) {
-                setZernioOpen(false)
-                return
-            }
-            if (descReaderOpen) {
-                setDescReaderOpen(false)
-                return
-            }
-            onClose()
-        }
-        if (isOpen) window.addEventListener("keydown", handleEsc)
-        return () => window.removeEventListener("keydown", handleEsc)
-    }, [isOpen, onClose, descReaderOpen, zernioOpen])
+    }, [prevTaskId, nextTaskId, goToTask, isTopLayer])
 
     useEffect(() => () => copilotAbortRef.current?.abort(), [])
 
-    if (!isOpen) return null
+    // Avisar antes de cerrar la pestaña con un guardado en curso.
+    useEffect(() => {
+        const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+            if (taskSaveQueue.hasPending()) event.preventDefault()
+        }
+        window.addEventListener("beforeunload", handleBeforeUnload)
+        return () => window.removeEventListener("beforeunload", handleBeforeUnload)
+    }, [])
 
     const completedSubtasks = subtasks.filter(st => st.completed)
     const pendingSubtasks = subtasks.filter(st => !st.completed)
@@ -359,8 +389,8 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
             .toUpperCase() || "?"
 
     const getCommentSourceLabel = (source?: CommentSource | null) => {
-        if (source === "asset_feedback") return "Feedback de asset"
-        if (source === "asset_status") return "Estado de asset"
+        if (source === "asset_feedback") return "Comentario sobre un archivo"
+        if (source === "asset_status") return "Estado de un archivo"
         if (source === "telegram_feedback") return "Telegram"
         return null
     }
@@ -373,81 +403,177 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
         return `${commentItem.asset.nombre}${versionSuffix}`
     }
 
-    const formatLocalDate = (date: Date) => {
-        const year = date.getFullYear()
-        const month = String(date.getMonth() + 1).padStart(2, "0")
-        const day = String(date.getDate()).padStart(2, "0")
-        return `${year}-${month}-${day}`
-    }
+    const reportFailure = (title: string, error: string) => toast({ title, description: error, variant: "error", duration: 6000 })
 
-    const getDateOnly = (value?: string | null) => (value ? value.split("T")[0] : "")
-
-    const isPastDate = (value?: string | null) => {
-        if (!value) return false
-        const date = new Date(`${getDateOnly(value)}T12:00:00`)
-        const today = new Date()
-        today.setHours(0, 0, 0, 0)
-        return date < today
-    }
-
-    const updateTaskField = async (field: string, value: unknown) => {
-        if (!taskId) return
-        try {
-            const { createClient } = await import("@/lib/sistema/supabase/client")
-            const supabase = createClient()
-            const updates: Record<string, unknown> = { [field]: value }
-            if (field === "completed") {
-                updates.completed_at = value ? new Date().toISOString() : null
-            }
-            await supabase.from("sistema_tasks").update(updates).eq("id", taskId)
-            refresh()
-            onUpdate?.()
-
-            // Handle notifications
-            if (userId) { // Ensure we have an actor
-                if (field === "assignee_id" && value && value !== userId) {
-                    // Assignment notification
-                    await notifyTaskAssignment({
-                        userId: value as string,
-                        actorId: userId,
-                        taskId,
-                        taskTitle: task?.titulo || "Tarea",
-                        projectId: task?.project_id,
-                        projectName: task?.project?.nombre,
-                        source: 'app',
-                    })
-                } else if (task?.assignee_id && task.assignee_id !== userId) {
-                    // Notify assignee of changes if they are not the actor
-                    const notifyFields = ['titulo', 'descripcion', 'deadline', 'priority', 'completed']
-                    if (notifyFields.includes(field)) {
-                        let title = `Actualización en tarea: ${task.titulo}`
-                        let content = field === "deadline"
-                            ? "Se actualizó el deadline de la tarea"
-                            : `Se actualizó ${field} en la tarea`
-
-                        if (field === 'completed') {
-                            title = `Tarea completada: ${task.titulo}`
-                            content = `La tarea ha sido marcada como ${value ? 'completada' : 'incompleta'}`
-                        } else if (field === 'priority') {
-                            content = `La prioridad cambió a ${PRIORITY_LABELS[value as Priority]}`
-                        }
-
-                        await sendNotification({
-                            userId: task.assignee_id,
-                            actorId: userId,
-                            type: 'system', // or status_change depending on field
-                            title: title,
-                            content: content,
-                            link: `/sistema?taskId=${taskId}`,
-                            data: { taskId, projectId: task?.project_id, field, value }
-                        })
-                    }
-                }
-            }
-        } catch (err) {
-            console.error("Error updating task:", err)
+    const notifyFieldChange = (field: string, value: unknown) => {
+        if (!userId || !task) return
+        const base = { actorId: userId, taskId, projectId: task.project_id }
+        const warn = () => toast({
+            title: "El cambio se guardó, pero no se pudo avisar",
+            description: "Avisale a la persona responsable por otro medio.",
+            variant: "warning",
+            duration: 6000,
+        })
+        if (field === "assignee_id") {
+            if (!value || value === userId) return
+            void notifyTaskAssignment({
+                ...base,
+                userId: value as string,
+                taskTitle: task.titulo || "Tarea",
+                projectName: task.project?.nombre,
+                source: "app",
+            }).then((result) => { if (!result.success) warn() }, warn)
+            return
         }
+        if (!task.assignee_id || task.assignee_id === userId) return
+        if (!["titulo", "descripcion", "deadline", "priority", "completed"].includes(field)) return
+        let title = `Actualización en tarea: ${task.titulo}`
+        let content = `Se actualizó: ${FIELD_LABELS[field]}`
+        if (field === "completed") {
+            title = value ? `Tarea completada: ${task.titulo}` : `Tarea reabierta: ${task.titulo}`
+            content = `La tarea se marcó como ${value ? "completada" : "pendiente"}`
+        } else if (field === "priority") {
+            content = `La prioridad cambió a ${PRIORITY_LABELS[value as Priority]}`
+        }
+        void sendNotification({
+            userId: task.assignee_id,
+            actorId: userId,
+            type: "system",
+            title,
+            content,
+            link: `/sistema?taskId=${taskId}`,
+            data: { taskId, projectId: task.project_id, field, value },
+        }).catch((err) => console.error("Error notifying task change:", err))
     }
+
+    const changedRef = useRef(false)
+    const deletedRef = useRef(false)
+
+    /**
+     * Guarda en orden y con reintento. El texto escrito se suelta recién cuando la
+     * base lo confirma, y solo si nadie siguió escribiendo.
+     */
+    const saveField = async (input: {
+        field: string
+        label: string
+        value: unknown
+        /** Columnas que toca. Solo eso se publica: el resto de la fila puede estar cambiando en el tablero. */
+        columns: (keyof TaskWithDetails)[]
+        write: () => ReturnType<typeof writeTaskFields>
+        draft?: string
+        pending?: Partial<TaskWithDetails>
+        onSaved?: () => void
+    }) => {
+        const clearPending = input.pending ? showPending(input.pending) : null
+        const result = await taskSaveQueue.save(taskId, {
+            field: input.field,
+            label: input.label,
+            value: typeof input.value === "object" ? JSON.stringify(input.value) : input.value,
+            run: async () => {
+                const written = await input.write()
+                if (!written.ok) return written
+                const row = written.data as TaskWithDetails
+                publishTaskPatch(taskId, Object.fromEntries(
+                    [...input.columns, "updated_at" as const].map((column) => [column, row[column]])
+                ))
+                if (input.draft !== undefined) clearTaskDraft(taskId, input.field, input.draft)
+                changedRef.current = true
+                input.onSaved?.()
+                return { ok: true }
+            },
+        })
+        clearPending?.()
+        if (!result.ok) {
+            reportFailure(
+                `No se guardó: ${input.label}`,
+                input.draft !== undefined ? `${result.error} Lo que escribiste sigue acá para reintentar.` : result.error,
+            )
+        }
+        return result.ok
+    }
+
+    const updateTaskField = (field: keyof TaskUpdate, value: unknown, extra?: { updates?: TaskUpdate; pending?: Partial<TaskWithDetails> }) => {
+        const updates = { [field]: value, ...extra?.updates } as TaskUpdate
+        return saveField({
+            field,
+            label: FIELD_LABELS[field] || field,
+            value,
+            columns: [
+                ...Object.keys(updates) as (keyof TaskUpdate)[],
+                ...(field === "assignee_id" ? ["assignee" as const] : []),
+            ],
+            write: () => writeTaskFields(taskId, updates),
+            pending: { ...updates, ...extra?.pending } as Partial<TaskWithDetails>,
+            onSaved: () => notifyFieldChange(field, value),
+        })
+    }
+
+    const editDraft = (field: string, value: string) => {
+        touchedRef.current.add(field)
+        setTaskDraft(taskId, field, value)
+    }
+
+    const discardDraft = (field: string) => {
+        touchedRef.current.delete(field)
+        clearTaskDraft(taskId, field)
+        taskSaveQueue.dismiss(taskId, field)
+    }
+
+    const commitText = async (field: TextField) => {
+        const draft = getTaskDraft(taskId, field)
+        if (draft === undefined || !task) return true
+        const value = draft.trim() || null
+        if (value === (task[field]?.trim() || null) || (field === "titulo" && !value)) {
+            discardDraft(field)
+            return true
+        }
+        return saveField({
+            field,
+            label: FIELD_LABELS[field],
+            value,
+            draft,
+            columns: [field],
+            write: () => writeTaskFields(taskId, { [field]: value } as TaskUpdate),
+            onSaved: () => notifyFieldChange(field, value),
+        })
+    }
+
+    const saveYoutube = (field: string, patch: Partial<YoutubeTaskMetadata>, draft?: string) => saveField({
+        field,
+        label: "ficha de YouTube",
+        value: patch,
+        draft,
+        columns: ["type_metadata"],
+        write: () => writeYoutubeMetadata(taskId, patch),
+    })
+
+    const commitYoutube = async (field: YoutubeTextField) => {
+        const key = `youtube:${field}`
+        const draft = getTaskDraft(taskId, key)
+        if (draft === undefined || !task) return true
+        const value = textToYoutubeField(field, draft)
+        const current = textToYoutubeField(field, youtubeFieldToText(field, youtubeData))
+        if (JSON.stringify(value) === JSON.stringify(current)) {
+            discardDraft(key)
+            return true
+        }
+        return saveYoutube(key, { [field]: value }, draft)
+    }
+
+    // Al cerrar o cambiar de tarea se guarda lo que quedó escrito en esta visita.
+    const touchedRef = useRef(new Set<string>())
+    const leaveRef = useRef<() => void>(() => {})
+    useEffect(() => {
+        leaveRef.current = () => {
+            if (deletedRef.current) return
+            for (const field of touchedRef.current) {
+                if (field.startsWith("youtube:")) void commitYoutube(field.slice(8) as YoutubeTextField)
+                else void commitText(field as TextField)
+            }
+            if (changedRef.current) onUpdate?.()
+        }
+    })
+    useEffect(() => () => leaveRef.current(), [])
 
     const handleCopySocialCopy = async () => {
         const text = socialCopyValue.trim()
@@ -456,38 +582,15 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
             await navigator.clipboard.writeText(text)
             setCopiedCopy(true)
             window.setTimeout(() => setCopiedCopy(false), 1800)
-        } catch (error) {
-            console.error("No se pudo copiar el copy:", error)
+        } catch {
+            reportFailure("No se pudo copiar", "El navegador no dio acceso al portapapeles.")
         }
-    }
-
-    const updateYoutubeMetadata = async (updates: Partial<YoutubeTaskMetadata>) => {
-        const nextYoutube = {
-            ...youtubeData,
-            ...updates,
-        }
-        const nextTypeMetadata = {
-            ...((task?.type_metadata as Record<string, unknown>) || {}),
-            youtube: nextYoutube,
-        }
-        setYoutubeData(nextYoutube)
-        await updateTaskField("type_metadata", nextTypeMetadata)
-    }
-
-    const handleYoutubeFieldChange = (field: keyof YoutubeTaskMetadata, value: YoutubeTaskMetadata[keyof YoutubeTaskMetadata]) => {
-        setYoutubeData((prev) => ({ ...prev, [field]: value }))
-    }
-
-    const handleYoutubeFieldBlur = async (field: keyof YoutubeTaskMetadata) => {
-        await updateYoutubeMetadata({ [field]: youtubeData[field] } as Partial<YoutubeTaskMetadata>)
     }
 
     const handleUploadYoutubeThumbnail = async (file: File) => {
-        if (!task || !taskId) return
+        if (!task) return
         setUploadingYoutubeThumb(true)
         try {
-            const { createClient } = await import("@/lib/sistema/supabase/client")
-            const supabase = createClient()
             const safeName = file.name
                 .normalize("NFKD")
                 .replace(/[^a-zA-Z0-9._-]/g, "-")
@@ -496,7 +599,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                 .toLowerCase() || `thumbnail-${Date.now()}.jpg`
             const path = `${task.project_id}/${taskId}/youtube-thumbnail-${Date.now()}-${safeName}`
 
-            const { error } = await supabase.storage
+            const { error } = await createClient().storage
                 .from("sistema-assets")
                 .upload(path, file, {
                     upsert: true,
@@ -504,41 +607,43 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                 })
             if (error) throw error
 
-            await updateYoutubeMetadata({
-                thumbnail_path: path,
-                thumbnail_url: path,
-            })
+            await saveYoutube("youtube:thumbnail", { thumbnail_path: path, thumbnail_url: path })
         } catch (error) {
-            console.error("Error uploading YouTube thumbnail:", error)
+            reportFailure("No se pudo subir la miniatura", describeWriteError(error))
         } finally {
             setUploadingYoutubeThumb(false)
         }
     }
 
-    const handleAddSubtask = async () => {
-        if (!newSubtaskTitle.trim() || !taskId || submitting) return
-        setSubmitting(true)
+    /** Un envío a la vez por acción; el texto se borra solo si se envió y no cambió. */
+    const sendOnce = async (key: string, draft: string, send: () => Promise<{ ok: true } | { ok: false; error: string }>) => {
+        if (sendingRef.current.has(key)) return null
+        sendingRef.current.add(key)
+        setSending(new Set(sendingRef.current))
         try {
-            const created = await createSubtask({ task_id: taskId, titulo: newSubtaskTitle.trim() })
-            if (!created) {
-                alert("No se pudo crear la subtarea. Reintentá y, si sigue fallando, recargá la página.")
-                return
-            }
-            setNewSubtaskTitle("")
-            setIsAddingSubtask(false)
-            onUpdate?.()
+            const result = await send()
+            if (result.ok) clearTaskDraft(taskId, key, draft)
+            return result
         } finally {
-            setSubmitting(false)
+            sendingRef.current.delete(key)
+            setSending(new Set(sendingRef.current))
         }
     }
 
+    const handleAddSubtask = async () => {
+        if (!newSubtaskTitle.trim()) return
+        const result = await sendOnce("subtask", newSubtaskTitle, () => createSubtask(newSubtaskTitle.trim()))
+        if (result && !result.ok) reportFailure("No se creó la subtarea", result.error)
+    }
+
     const handleAssignSubtask = async (subtaskId: string, assigneeId: string | null, subtaskTitle: string) => {
-        const updated = await updateSubtask(subtaskId, { assignee_id: assigneeId })
-        if (updated) {
-            onUpdate?.()
+        const result = await updateSubtask(subtaskId, { assignee_id: assigneeId })
+        if (!result.ok) {
+            reportFailure("No se cambió el responsable de la subtarea", result.error)
+            return
         }
         if (assigneeId && userId && assigneeId !== userId && task) {
-            await sendNotification({
+            void sendNotification({
                 userId: assigneeId,
                 actorId: userId,
                 type: 'assignment',
@@ -546,108 +651,110 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                 content: `Se te asignó la subtarea "${subtaskTitle}" en la tarea "${task.titulo}"`,
                 link: `/sistema?taskId=${taskId}`,
                 data: { taskId, projectId: task.project_id }
-            })
+            }).catch((err) => console.error("Error notifying subtask assignment:", err))
         }
     }
 
     const handleConvertSubtaskToTask = async (subtaskId: string, subtaskTitle: string) => {
-        // Default to first column of the project
-        if (!task?.project_id) return
-        
-        // Get columns for the project
-        const { createClient } = await import("@/lib/sistema/supabase/client")
-        const supabase = createClient()
-        const { data: columns } = await supabase
-            .from('sistema_columns')
-            .select('id, orden')
-            .eq('project_id', task.project_id)
-            .order('orden', { ascending: true })
-            .limit(1)
-        
-        const firstColumnId = columns?.[0]?.id
-        if (!firstColumnId) {
-            alert('No se encontró una columna para crear la tarea')
+        const accepted = await confirm({
+            title: `¿Convertir "${subtaskTitle}" en una tarea independiente?`,
+            description: "Se crea en la primera columna del proyecto y deja de ser subtarea de esta.",
+            confirmText: "Convertir",
+        })
+        if (!accepted) return
+        const result = await convertSubtaskToTask(subtaskId)
+        if (!result.ok) {
+            reportFailure("No se convirtió la subtarea", result.error)
             return
         }
-        
-        if (!confirm(`¿Convertir "${subtaskTitle}" en una tarea independiente?`)) return
-        
-        const newTask = await convertSubtaskToTask(subtaskId, firstColumnId)
-        if (newTask) {
-            onUpdate?.()
-            // Open the new task in a new tab or refresh
-            window.open(`/sistema?taskId=${newTask.id}`, '_blank')
-        } else {
-            alert('Error al convertir la subtarea')
-        }
+        if (result.data.warning) toast({ title: result.data.warning, variant: "warning", duration: 6000 })
+        onUpdate?.()
+        goToTask(result.data.task.id)
     }
 
     const handleToggleSubtask = async (subtaskId: string) => {
-        const success = await toggleSubtask(subtaskId)
-        if (success) {
-            onUpdate?.()
-        }
+        const result = await toggleSubtask(subtaskId)
+        if (!result.ok) reportFailure("No se actualizó la subtarea", result.error)
     }
 
-    const handleDeleteSubtask = async (subtaskId: string) => {
-        const success = await deleteSubtask(subtaskId)
-        if (success) {
-            onUpdate?.()
-        }
+    const handleDeleteSubtask = async (subtaskId: string, subtaskTitle: string) => {
+        if (!await confirm({ title: `¿Eliminar la subtarea "${subtaskTitle}"?`, confirmText: "Eliminar", tone: "danger" })) return
+        const result = await deleteSubtask(subtaskId)
+        if (!result.ok) reportFailure("No se eliminó la subtarea", result.error)
     }
 
     const handleAddComment = async () => {
-        if (!comment.trim() || !taskId || !userId) return
-        setSubmitting(true)
-        await createComment({ task_id: taskId, user_id: userId, contenido: comment.trim() })
-        setComment("")
-        setSubmitting(false)
+        if (!comment.trim()) return
+        setCommentError("")
+        const result = await sendOnce("comment", comment, () => createComment(comment.trim()))
+        if (result && !result.ok) setCommentError(result.error)
+    }
+
+    const handleDeleteComment = async (id: string) => {
+        if (!await confirm({ title: "¿Eliminar este comentario?", confirmText: "Eliminar", tone: "danger" })) return
+        const result = await deleteComment(id)
+        if (!result.ok) reportFailure("No se eliminó el comentario", result.error)
     }
 
     const handleAddLink = async () => {
-        if (!newLinkUrl.trim() || !taskId) return
-        setSubmitting(true)
-        await createLink({ task_id: taskId, url: newLinkUrl.trim() })
-        setNewLinkUrl("")
-        setIsAddingLink(false)
-        setSubmitting(false)
+        const typed = newLinkUrl.trim()
+        if (!typed) return
+        const url = /^[a-z][a-z0-9+.-]*:/i.test(typed) ? typed : `https://${typed}`
+        if (!/^https?:\/\//i.test(url) || !URL.canParse(url)) {
+            reportFailure("Ese enlace no es válido", "Tiene que ser una dirección web, por ejemplo https://drive.google.com/…")
+            return
+        }
+        const result = await sendOnce("link", newLinkUrl, () => createLink(url))
+        if (!result) return
+        if (!result.ok) reportFailure("No se agregó el enlace", result.error)
+        else if (getTaskDraft(taskId, "link") === undefined) setIsAddingLink(false)
+    }
+
+    const handleDeleteLink = async (id: string) => {
+        if (!await confirm({ title: "¿Eliminar este enlace?", confirmText: "Eliminar", tone: "danger" })) return
+        const result = await deleteLink(id)
+        if (!result.ok) reportFailure("No se eliminó el enlace", result.error)
     }
 
     const handleDeleteTask = async () => {
-        if (!taskId) return
-        if (!confirm("¿Eliminar esta tarea?")) return
-        try {
-            const { createClient } = await import("@/lib/sistema/supabase/client")
-            const supabase = createClient()
-            await supabase.from("sistema_tasks").delete().eq("id", taskId)
-            onUpdate?.()
-            onClose()
-        } catch (err) {
-            console.error("Error deleting task:", err)
+        if (!task) return
+        const accepted = await confirm({
+            title: `¿Eliminar "${task.titulo}"?`,
+            description: "También se borran sus subtareas, comentarios, enlaces y archivos. No se puede deshacer.",
+            confirmText: "Eliminar tarea",
+            tone: "danger",
+        })
+        if (!accepted) return
+        const result = await removeTask(taskId)
+        if (!result.ok) {
+            reportFailure("No se eliminó la tarea", result.error)
+            return
         }
+        deletedRef.current = true
+        publishTaskPatch(taskId, null)
+        onUpdate?.()
+        onClose()
     }
 
-    const handleSaveTitle = async () => {
-        if (titleValue.trim() && titleValue !== task?.titulo) {
-            await updateTaskField("titulo", titleValue.trim())
-        }
-        setEditingTitle(false)
+    const handleDeadline = (value: string | null) => {
+        setEditingDeadline(false)
+        if (!task || value === getTaskDeadlineDateKey(task)) return
+        // Las dos columnas juntas: si queda `due_date`, la base recrea el vencimiento.
+        void updateTaskField("deadline", toTaskDeadlineTimestamp(value), { updates: { due_date: value } })
     }
 
-    const handleSaveDesc = async () => {
-        const val = descValue.trim() || null
-        if (val !== (task?.descripcion || null)) {
-            await updateTaskField("descripcion", val)
-        }
-        setEditingDesc(false)
+    const handleHours = () => {
+        setEditingHours(false)
+        const parsed = parseFloat(hoursValue)
+        const value = Number.isFinite(parsed) && parsed > 0 ? parsed : null
+        if (!task || value === (task.estimated_hours ?? null)) return
+        void updateTaskField("estimated_hours", value)
     }
 
-    const handleSaveSocialCopy = async () => {
-        const val = socialCopyValue.trim() || null
-        if (val !== (task?.social_copy || null)) {
-            await updateTaskField("social_copy", val)
-        }
-        setEditingSocialCopy(false)
+    const handleAssignee = (assignee: SistemaUser | null) => {
+        setShowAssigneeMenu(false)
+        if (task?.assignee_id === (assignee?.id ?? null)) return
+        void updateTaskField("assignee_id", assignee?.id ?? null, { pending: { assignee } })
     }
 
     const toggleCopilotAsset = (assetId: string) => {
@@ -667,10 +774,10 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
         action: CopilotAction,
         options?: { currentCopy?: string; feedback?: string },
     ) => {
-        if (!taskId) return
         copilotAbortRef.current?.abort()
         const controller = new AbortController()
         const previousResult = copilotResult
+        const previousAction = copilotResultAction
         copilotAbortRef.current = controller
         setCopilotAction(action)
         setCopilotResultAction(action)
@@ -686,7 +793,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                 body: JSON.stringify({
                     taskId,
                     action,
-                    currentCopy: options?.currentCopy ?? socialCopyValue ?? task?.social_copy,
+                    currentCopy: options?.currentCopy ?? socialCopyValue,
                     feedback: options?.feedback,
                     selectedAssetIds: selectedCopilotAssetIds || [],
                 }),
@@ -713,7 +820,9 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
             void loadCopilotAssets()
         } catch (error) {
             if ((error as Error).name !== "AbortError") {
-                if (action === "revise") setCopilotResult(previousResult)
+                // Un intento fallido no se lleva la propuesta que ya había.
+                setCopilotResult(previousResult)
+                setCopilotResultAction(previousAction)
                 setCopilotError((error as Error).message)
             }
         } finally {
@@ -725,10 +834,11 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
     }
 
     const applyCopilotResult = async () => {
-        if (!copilotResult.trim()) return
         const nextCopy = copilotResult.trim()
-        setSocialCopyValue(nextCopy)
-        await updateTaskField("social_copy", nextCopy)
+        if (!nextCopy) return
+        setEditingSocialCopy(false)
+        editDraft("social_copy", nextCopy)
+        if (!await commitText("social_copy")) return
         setShowCopilot(false)
         setCopilotResult("")
         setCopilotResultAction(null)
@@ -742,16 +852,32 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
         void runCopilot("revise", { currentCopy, feedback })
     }
 
-    const handleOpenParentTask = async () => {
-        if (!task?.parent_task_id) return
-        // Open parent task in same view
-        window.open(`/sistema?taskId=${task.parent_task_id}`, '_blank')
-    }
-
     const readyToPublish = Boolean(socialCopyValue.trim())
-    const descriptionText = task?.descripcion?.trim() || ""
+    const descriptionText = descValue.trim()
     // Long briefs get collapsed in place and a dedicated reading view.
     const isLongDescription = descriptionText.length > 480 || descriptionText.split(/\r?\n/).length > 10
+    const deadlineKey = task ? getTaskDeadlineDateKey(task) : null
+    const isOverdue = Boolean(task && !task.completed && isTaskDeadlineOverdue(task))
+
+    const draftNotice = (field: TextField, editing: boolean) => {
+        if (editing || saveState.status === "saving" || getTaskDraft(taskId, field) === undefined) return null
+        return (
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-amber-200/80">
+                <span>Este texto todavía no está guardado.</span>
+                <button type="button" onClick={() => { void commitText(field) }} className="font-medium text-quepia-cyan hover:underline">Guardar</button>
+                <button type="button" onClick={() => discardDraft(field)} className="text-white/45 hover:text-white/75">Descartar</button>
+            </div>
+        )
+    }
+
+    const youtubeInput = (field: YoutubeTextField) => {
+        const key = `youtube:${field}`
+        return {
+            value: getTaskDraft(taskId, key) ?? youtubeFieldToText(field, youtubeData),
+            onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => editDraft(key, e.target.value),
+            onBlur: () => { void commitYoutube(field) },
+        }
+    }
 
     return (
         <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-5">
@@ -771,9 +897,11 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                         </span>
                     </div>
                     <div className="flex items-center gap-1">
+                        <SaveStatus state={saveState} onRetry={() => { void taskSaveQueue.retry(taskId) }} />
                         <button
-                            onClick={handleDeleteTask}
-                            className="rounded-lg p-2 text-white/30 transition-colors hover:bg-red-500/10 hover:text-red-300"
+                            onClick={() => { void handleDeleteTask() }}
+                            disabled={!task}
+                            className="rounded-lg p-2 text-white/30 transition-colors hover:bg-red-500/10 hover:text-red-300 disabled:opacity-30"
                             title="Eliminar tarea"
                             aria-label="Eliminar tarea"
                         >
@@ -813,19 +941,30 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                 </div>
 
                 {/* Content */}
-                {loading ? (
+                {!task && !notFound && !error ? (
                     <div className="flex-1 flex items-center justify-center py-12">
                         <Loader2 className="h-8 w-8 animate-spin text-quepia-cyan" />
                     </div>
                 ) : task ? (
                     <div className="flex-1 overflow-y-auto overflow-x-hidden">
+                        {(error || notFound) && (
+                            <div className="flex items-center justify-between gap-3 border-b border-red-400/20 bg-red-500/[0.06] px-4 py-2 text-xs text-red-200 sm:px-6">
+                                <span>{notFound ? "Esta tarea se eliminó o ya no tenés acceso." : `No se pudo cargar toda la tarea. ${error}`}</span>
+                                {!notFound && <button onClick={() => { void refresh() }} className="shrink-0 font-medium hover:underline">Reintentar</button>}
+                            </div>
+                        )}
                         <div className="flex min-w-0 flex-col md:flex-row">
                             {/* Main Content */}
                             <div className="flex min-w-0 flex-1 flex-col p-4 sm:p-7 lg:p-8">
                                 {/* Task Title */}
                                 <div className="mb-4 flex items-start gap-3">
                                     <button
-                                        onClick={() => updateTaskField("completed", !task.completed)}
+                                        onClick={() => {
+                                            const completed = !task.completed
+                                            void updateTaskField("completed", completed, {
+                                                updates: { completed_at: completed ? new Date().toISOString() : null },
+                                            })
+                                        }}
                                         className="mt-1 rounded-full transition-transform hover:scale-105"
                                         aria-label={task.completed ? "Marcar tarea como pendiente" : "Completar tarea"}
                                     >
@@ -839,25 +978,29 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                         <input
                                             type="text"
                                             value={titleValue}
-                                            onChange={(e) => setTitleValue(e.target.value)}
-                                            onBlur={handleSaveTitle}
+                                            onChange={(e) => editDraft("titulo", e.target.value)}
+                                            onBlur={() => { setEditingTitle(false); void commitText("titulo") }}
                                             onKeyDown={(e) => {
-                                                if (e.key === "Enter") handleSaveTitle()
-                                                if (e.key === "Escape") { setTitleValue(task.titulo); setEditingTitle(false) }
+                                                if (e.nativeEvent.isComposing) return
+                                                if (e.key === "Enter") { setEditingTitle(false); void commitText("titulo") }
+                                                if (e.key === "Escape") { e.preventDefault(); discardDraft("titulo"); setEditingTitle(false) }
                                             }}
                                             autoFocus
                                             className="flex-1 border-b border-quepia-cyan bg-transparent text-2xl font-semibold leading-tight text-white outline-none"
                                         />
                                     ) : (
+                                        <div className="min-w-0 flex-1">
                                         <h1
                                             onClick={() => setEditingTitle(true)}
                                             className={cn(
-                                                "flex-1 cursor-text rounded-lg px-1 -mx-1 text-2xl font-semibold leading-tight transition-colors hover:bg-white/[0.03]",
+                                                "cursor-text rounded-lg px-1 -mx-1 text-2xl font-semibold leading-tight transition-colors hover:bg-white/[0.03]",
                                                 task.completed ? "text-white/40 line-through" : "text-white"
                                             )}
                                         >
-                                            {task.titulo.replace(/\*/g, "")}
+                                            {titleValue.replace(/\*/g, "")}
                                         </h1>
+                                        {draftNotice("titulo", editingTitle)}
+                                        </div>
                                     )}
                                 </div>
 
@@ -900,10 +1043,11 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                 {editingDesc ? (
                                                     <textarea
                                                         value={descValue}
-                                                        onChange={(e) => setDescValue(e.target.value)}
-                                                        onBlur={handleSaveDesc}
+                                                        onChange={(e) => editDraft("descripcion", e.target.value)}
+                                                        onBlur={() => { setEditingDesc(false); void commitText("descripcion") }}
                                                         onKeyDown={(e) => {
-                                                            if (e.key === "Escape") { setDescValue(task.descripcion || ""); setEditingDesc(false) }
+                                                            // En textos largos, Escape sale guardando: nunca tira lo escrito.
+                                                            if (e.key === "Escape") { e.preventDefault(); setEditingDesc(false); void commitText("descripcion") }
                                                         }}
                                                         autoFocus
                                                         placeholder="Agregar descripción..."
@@ -943,6 +1087,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                         Agregá una descripción para que el equipo sepa qué debe entregar.
                                                     </button>
                                                 )}
+                                                {draftNotice("descripcion", editingDesc)}
                                             </div>
                                         </div>
                                         {/* Assets sit right under the brief: this is where the work lands. */}
@@ -972,26 +1117,22 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
 
                                                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                                     <div className="sm:col-span-2">
-                                                        <label className="mb-1 block text-xs text-white/45">Titulo YouTube</label>
+                                                        <label className="mb-1 block text-xs text-white/45">Título en YouTube</label>
                                                         <input
                                                             type="text"
-                                                            value={youtubeData.title || ""}
-                                                            onChange={(e) => handleYoutubeFieldChange("title", e.target.value)}
-                                                            onBlur={() => { void handleYoutubeFieldBlur("title") }}
+                                                            {...youtubeInput("title")}
                                                             className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan"
-                                                            placeholder="Titulo final para YouTube"
+                                                            placeholder="Título final para YouTube"
                                                         />
                                                     </div>
 
                                                     <div className="sm:col-span-2">
-                                                        <label className="mb-1 block text-xs text-white/45">Descripcion YouTube</label>
+                                                        <label className="mb-1 block text-xs text-white/45">Descripción en YouTube</label>
                                                         <textarea
-                                                            value={youtubeData.description || ""}
-                                                            onChange={(e) => handleYoutubeFieldChange("description", e.target.value)}
-                                                            onBlur={() => { void handleYoutubeFieldBlur("description") }}
+                                                            {...youtubeInput("description")}
                                                             rows={4}
                                                             className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan resize-y"
-                                                            placeholder="Descripcion final, enlaces, creditos y CTA"
+                                                            placeholder="Descripción final, enlaces, créditos y llamado a la acción"
                                                         />
                                                     </div>
 
@@ -999,11 +1140,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                         <label className="mb-1 block text-xs text-white/45">Origen del video</label>
                                                         <select
                                                             value={youtubeData.source_type || "youtube"}
-                                                            onChange={(e) => {
-                                                                const value = e.target.value as YoutubeSourceType
-                                                                handleYoutubeFieldChange("source_type", value)
-                                                                void updateYoutubeMetadata({ source_type: value })
-                                                            }}
+                                                            onChange={(e) => { void saveYoutube("youtube:source_type", { source_type: e.target.value as YoutubeSourceType }) }}
                                                             className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan [color-scheme:dark]"
                                                         >
                                                             <option value="youtube">YouTube</option>
@@ -1012,14 +1149,12 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                     </div>
 
                                                     <div>
-                                                        <label className="mb-1 block text-xs text-white/45">Playlist</label>
+                                                        <label className="mb-1 block text-xs text-white/45">Lista de reproducción</label>
                                                         <input
                                                             type="text"
-                                                            value={youtubeData.playlist || ""}
-                                                            onChange={(e) => handleYoutubeFieldChange("playlist", e.target.value)}
-                                                            onBlur={() => { void handleYoutubeFieldBlur("playlist") }}
+                                                            {...youtubeInput("playlist")}
                                                             className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan"
-                                                            placeholder="Nombre de playlist"
+                                                            placeholder="Nombre de la lista"
                                                         />
                                                     </div>
 
@@ -1027,9 +1162,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                         <label className="mb-1 block text-xs text-white/45">URL fuente (subida)</label>
                                                         <input
                                                             type="url"
-                                                            value={youtubeData.source_url || ""}
-                                                            onChange={(e) => handleYoutubeFieldChange("source_url", e.target.value)}
-                                                            onBlur={() => { void handleYoutubeFieldBlur("source_url") }}
+                                                            {...youtubeInput("source_url")}
                                                             className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan"
                                                             placeholder="https://drive.google.com/... o https://studio.youtube.com/..."
                                                         />
@@ -1039,45 +1172,26 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                         <label className="mb-1 block text-xs text-white/45">URL publicada</label>
                                                         <input
                                                             type="url"
-                                                            value={youtubeData.published_url || ""}
-                                                            onChange={(e) => handleYoutubeFieldChange("published_url", e.target.value)}
-                                                            onBlur={() => { void handleYoutubeFieldBlur("published_url") }}
+                                                            {...youtubeInput("published_url")}
                                                             className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan"
                                                             placeholder="https://www.youtube.com/watch?v=..."
                                                         />
                                                     </div>
 
                                                     <div>
-                                                        <label className="mb-1 block text-xs text-white/45">Programado para</label>
+                                                        <label className="mb-1 block text-xs text-white/45">Programado para (hora de Córdoba)</label>
                                                         <input
                                                             type="datetime-local"
-                                                            value={
-                                                                youtubeData.scheduled_at && !Number.isNaN(new Date(youtubeData.scheduled_at).getTime())
-                                                                    ? new Date(youtubeData.scheduled_at).toISOString().slice(0, 16)
-                                                                    : ""
-                                                            }
-                                                            onChange={(e) => {
-                                                                const value = e.target.value
-                                                                handleYoutubeFieldChange("scheduled_at", value ? new Date(value).toISOString() : null)
-                                                            }}
-                                                            onBlur={() => { void handleYoutubeFieldBlur("scheduled_at") }}
+                                                            {...youtubeInput("scheduled_at")}
                                                             className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan [color-scheme:dark]"
                                                         />
                                                     </div>
 
                                                     <div>
-                                                        <label className="mb-1 block text-xs text-white/45">Tags (coma separadas)</label>
+                                                        <label className="mb-1 block text-xs text-white/45">Etiquetas (separadas por comas)</label>
                                                         <input
                                                             type="text"
-                                                            value={Array.isArray(youtubeData.tags) ? youtubeData.tags.join(", ") : ""}
-                                                            onChange={(e) => {
-                                                                const tags = e.target.value
-                                                                    .split(",")
-                                                                    .map((tag) => tag.trim())
-                                                                    .filter(Boolean)
-                                                                handleYoutubeFieldChange("tags", tags)
-                                                            }}
-                                                            onBlur={() => { void handleYoutubeFieldBlur("tags") }}
+                                                            {...youtubeInput("tags")}
                                                             className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan"
                                                             placeholder="seo, growth, tutorial"
                                                         />
@@ -1085,22 +1199,22 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                 </div>
 
                                                 <div className="mt-4">
-                                                    <p className="mb-2 text-xs text-white/45">Thumbnail</p>
+                                                    <p className="mb-2 text-xs text-white/45">Miniatura</p>
                                                     <div className="flex flex-wrap items-center gap-3">
                                                         {youtubeThumbPreviewUrl ? (
                                                             <img
                                                                 src={youtubeThumbPreviewUrl}
-                                                                alt="Thumbnail YouTube"
+                                                                alt="Miniatura de YouTube"
                                                                 className="h-20 w-36 rounded-md border border-white/10 object-cover"
                                                             />
                                                         ) : (
                                                             <div className="flex h-20 w-36 items-center justify-center rounded-md border border-dashed border-white/20 text-xs text-white/35">
-                                                                Sin thumbnail
+                                                                Sin miniatura
                                                             </div>
                                                         )}
                                                         <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-white/70 hover:bg-white/[0.08]">
                                                             <Paperclip className="h-3.5 w-3.5" />
-                                                            {uploadingYoutubeThumb ? "Subiendo..." : "Subir thumbnail"}
+                                                            {uploadingYoutubeThumb ? "Subiendo..." : "Subir miniatura"}
                                                             <input
                                                                 type="file"
                                                                 accept="image/png,image/jpeg,image/webp"
@@ -1114,7 +1228,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                         </label>
                                                         {(youtubeData.thumbnail_path || youtubeData.thumbnail_url) && (
                                                             <button
-                                                                onClick={() => { void updateYoutubeMetadata({ thumbnail_path: null, thumbnail_url: null }) }}
+                                                                onClick={() => { void saveYoutube("youtube:thumbnail", { thumbnail_path: null, thumbnail_url: null }) }}
                                                                 className="rounded-lg border border-white/10 px-3 py-2 text-xs text-white/50 hover:bg-white/[0.06] hover:text-white/80"
                                                             >
                                                                 Quitar
@@ -1168,13 +1282,14 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                             {editingSocialCopy ? (
                                                 <textarea
                                                     value={socialCopyValue}
-                                                    onChange={(e) => setSocialCopyValue(e.target.value)}
-                                                    onBlur={handleSaveSocialCopy}
+                                                    onChange={(e) => editDraft("social_copy", e.target.value)}
+                                                    onBlur={() => { setEditingSocialCopy(false); void commitText("social_copy") }}
                                                     onKeyDown={(e) => {
-                                                        if (e.key === "Escape") { setSocialCopyValue(task.social_copy || ""); setEditingSocialCopy(false) }
+                                                        if (e.key === "Escape") { e.preventDefault(); setEditingSocialCopy(false); void commitText("social_copy") }
                                                     }}
+                                                    autoFocus
                                                     placeholder="Escribir copy para redes..."
-                                                    rows={4}
+                                                    rows={Math.min(18, Math.max(4, socialCopyValue.split("\n").length + 1))}
                                                     className="w-full resize-none rounded-xl border border-white/10 bg-black/10 p-3 font-mono text-sm leading-relaxed text-white/85 outline-none placeholder:text-white/35 focus:border-quepia-cyan/60"
                                                 />
                                             ) : (
@@ -1182,11 +1297,12 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                     onClick={() => setEditingSocialCopy(true)}
                                                     className="min-h-[56px] cursor-text whitespace-pre-wrap rounded-xl border border-transparent bg-black/10 p-3 font-mono text-sm leading-relaxed text-white/65 transition-colors hover:border-white/[0.07] hover:text-white/80"
                                                 >
-                                                    {task.social_copy || (
+                                                    {socialCopyValue || (
                                                         <span className="font-sans text-white/35">Agregá el copy o usá el Copiloto IA para crear una primera versión.</span>
                                                     )}
                                                 </div>
                                             )}
+                                            {draftNotice("social_copy", editingSocialCopy)}
                                             {showCopilot && (
                                                 <div className="mt-4 rounded-xl border border-quepia-cyan/20 bg-quepia-cyan/[0.04] p-3">
                                                     <div className="mb-3 rounded-lg border border-white/[0.07] bg-black/15 p-2.5">
@@ -1402,20 +1518,20 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                         type="text"
                                                         placeholder="Título de sub-tarea"
                                                         value={newSubtaskTitle}
-                                                        onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                                                        onChange={(e) => setTaskDraft(taskId, "subtask", e.target.value)}
                                                         onKeyDown={(e) => {
                                                             if (e.key === "Enter") {
                                                                 e.preventDefault()
-                                                                if (!submitting) handleAddSubtask()
+                                                                void handleAddSubtask()
                                                             }
-                                                            if (e.key === "Escape") { setIsAddingSubtask(false); setNewSubtaskTitle("") }
+                                                            if (e.key === "Escape") { e.preventDefault(); setIsAddingSubtask(false); clearTaskDraft(taskId, "subtask") }
                                                         }}
                                                         autoFocus
                                                         className="flex-1 border-b border-white/15 bg-transparent px-1 py-0.5 text-[13px] text-white outline-none transition-colors placeholder:text-white/25 focus:border-quepia-cyan"
                                                     />
                                                     <button
                                                         onClick={handleAddSubtask}
-                                                        disabled={!newSubtaskTitle.trim() || submitting}
+                                                        disabled={!newSubtaskTitle.trim() || sending.has("subtask")}
                                                         className="rounded bg-quepia-cyan px-2 py-1 text-[11px] font-medium text-black disabled:opacity-50"
                                                     >
                                                         Agregar
@@ -1430,7 +1546,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                             key={subtask.id}
                                                             subtask={subtask}
                                                             onToggle={() => handleToggleSubtask(subtask.id)}
-                                                            onDelete={() => handleDeleteSubtask(subtask.id)}
+                                                            onDelete={() => handleDeleteSubtask(subtask.id, subtask.titulo)}
                                                             onAssign={(uid) => handleAssignSubtask(subtask.id, uid, subtask.titulo)}
                                                             onConvert={() => handleConvertSubtaskToTask(subtask.id, subtask.titulo)}
                                                             users={users}
@@ -1441,7 +1557,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                             key={subtask.id}
                                                             subtask={subtask}
                                                             onToggle={() => handleToggleSubtask(subtask.id)}
-                                                            onDelete={() => handleDeleteSubtask(subtask.id)}
+                                                            onDelete={() => handleDeleteSubtask(subtask.id, subtask.titulo)}
                                                             onAssign={(uid) => handleAssignSubtask(subtask.id, uid, subtask.titulo)}
                                                             onConvert={() => handleConvertSubtaskToTask(subtask.id, subtask.titulo)}
                                                             users={users}
@@ -1484,8 +1600,8 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                                 <span className="block min-w-0 truncate">{link.titulo || link.url}</span>
                                                             </a>
                                                             <button
-                                                                onClick={() => deleteLink(link.id)}
-                                                                className="shrink-0 rounded p-1 opacity-0 transition-all hover:bg-white/[0.06] group-hover:opacity-100"
+                                                                onClick={() => { void handleDeleteLink(link.id) }}
+                                                                className="shrink-0 rounded p-1 opacity-0 transition-all hover:bg-white/[0.06] focus-visible:opacity-100 group-hover:opacity-100"
                                                                 aria-label="Eliminar enlace"
                                                             >
                                                                 <Trash2 className="h-3 w-3 text-white/40" />
@@ -1493,6 +1609,8 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                         </div>
                                                     ))}
                                                 </div>
+                                            ) : !loaded ? (
+                                                <p className="text-xs text-white/25">Cargando…</p>
                                             ) : !isAddingLink ? (
                                                 <p className="text-xs text-white/35">Agregá documentos, referencias o recursos relacionados con la tarea.</p>
                                             ) : null}
@@ -1503,16 +1621,16 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                         type="url"
                                                         placeholder="https://..."
                                                         value={newLinkUrl}
-                                                        onChange={(e) => setNewLinkUrl(e.target.value)}
+                                                        onChange={(e) => setTaskDraft(taskId, "link", e.target.value)}
                                                         onKeyDown={(e) => {
-                                                            if (e.key === "Enter") handleAddLink()
-                                                            if (e.key === "Escape") { setIsAddingLink(false); setNewLinkUrl("") }
+                                                            if (e.key === "Enter") void handleAddLink()
+                                                            if (e.key === "Escape") { e.preventDefault(); setIsAddingLink(false); clearTaskDraft(taskId, "link") }
                                                         }}
                                                         autoFocus
                                                         className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/10 px-3 py-2 text-sm text-white outline-none placeholder:text-white/30 focus:border-quepia-cyan"
                                                     />
-                                                    <button onClick={handleAddLink} disabled={!newLinkUrl.trim() || submitting} className="rounded-lg bg-quepia-cyan px-3 py-2 text-xs font-medium text-black disabled:opacity-50">Agregar</button>
-                                                    <button onClick={() => { setIsAddingLink(false); setNewLinkUrl("") }} className="px-2 py-2 text-xs text-white/50 hover:text-white/70">Cancelar</button>
+                                                    <button onClick={() => { void handleAddLink() }} disabled={!newLinkUrl.trim() || sending.has("link")} className="rounded-lg bg-quepia-cyan px-3 py-2 text-xs font-medium text-black disabled:opacity-50">Agregar</button>
+                                                    <button onClick={() => { setIsAddingLink(false); clearTaskDraft(taskId, "link") }} className="px-2 py-2 text-xs text-white/50 hover:text-white/70">Cancelar</button>
                                                 </div>
                                             )}
                                         </div>
@@ -1548,9 +1666,10 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                                 query={depSearchQuery}
                                                                 currentTaskId={taskId!}
                                                                 existingDepIds={dependencies.map(d => d.depends_on_id)}
-                                                                onAdd={async (id) => {
-                                                                    await addDependency(id)
-                                                                    setDepSearchQuery("")
+                                                                onAdd={async (dependsOn) => {
+                                                                    const result = await addDependency(dependsOn)
+                                                                    if (result.ok) setDepSearchQuery("")
+                                                                    else reportFailure("No se agregó la dependencia", result.error)
                                                                 }}
                                                             />
                                                         )}
@@ -1562,9 +1681,20 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                 <div className="space-y-1">
                                                     <p className="text-[10px] text-white/25 uppercase tracking-wider mb-1">Depende de:</p>
                                                     {dependencies.map(dep => (
-                                                        <DepItem key={dep.id} depId={dep.depends_on_id} onRemove={() => removeDependency(dep.depends_on_id)} />
+                                                        <DepItem
+                                                            key={dep.id}
+                                                            title={dep.task?.titulo}
+                                                            completed={dep.task?.completed}
+                                                            onOpen={() => goToTask(dep.depends_on_id)}
+                                                            onRemove={async () => {
+                                                                const result = await removeDependency(dep.id)
+                                                                if (!result.ok) reportFailure("No se quitó la dependencia", result.error)
+                                                            }}
+                                                        />
                                                     ))}
                                                 </div>
+                                            ) : !loaded ? (
+                                                <p className="text-xs text-white/25">Cargando…</p>
                                             ) : !showAddDep ? (
                                                 <p className="text-xs text-white/35">Esta tarea puede comenzar sin esperar a otra.</p>
                                             ) : null}
@@ -1573,7 +1703,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                 <div className="space-y-1 mt-3">
                                                     <p className="text-[10px] text-white/25 uppercase tracking-wider mb-1">Bloquea a:</p>
                                                     {dependents.map(dep => (
-                                                        <DepItem key={dep.id} depId={dep.task_id} />
+                                                        <DepItem key={dep.id} title={dep.task?.titulo} completed={dep.task?.completed} onOpen={() => goToTask(dep.task_id)} />
                                                     ))}
                                                 </div>
                                             )}
@@ -1625,13 +1755,13 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                                         </span>
                                                                     )}
                                                                     <span className="text-xs text-white/25">
-                                                                        {new Date(c.created_at).toLocaleDateString("es-AR")}
+                                                                        {new Date(c.created_at).toLocaleDateString("es-AR", { timeZone: "America/Argentina/Cordoba" })}
                                                                     </span>
                                                                 </div>
-                                                                <p className="text-sm text-white/65 mt-0.5">{c.contenido}</p>
+                                                                <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-white/65">{c.contenido}</p>
                                                             </div>
                                                             {c.user_id && c.user_id === userId && (
-                                                                <button onClick={() => deleteComment(c.id)} className="p-1 opacity-0 group-hover:opacity-100 hover:bg-white/[0.06] rounded transition-all">
+                                                                <button onClick={() => { void handleDeleteComment(c.id) }} aria-label="Eliminar comentario" className="p-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 hover:bg-white/[0.06] rounded transition-all">
                                                                     <Trash2 className="h-3 w-3 text-white/30" />
                                                                 </button>
                                                             )}
@@ -1654,24 +1784,31 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                         type="text"
                                                         placeholder="Agregar un comentario..."
                                                         value={comment}
-                                                        onChange={(e) => setComment(e.target.value)}
+                                                        onChange={(e) => { setCommentError(""); setTaskDraft(taskId, "comment", e.target.value) }}
                                                         onKeyDown={(e) => {
-                                                            if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleAddComment() }
+                                                            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void handleAddComment() }
                                                         }}
                                                         className="w-full rounded-xl border border-white/[0.09] bg-black/10 px-3 py-2.5 pr-12 text-sm text-white outline-none transition-colors placeholder:text-white/35 focus:border-quepia-cyan/50"
                                                     />
                                                     <button
-                                                        onClick={handleAddComment}
-                                                        disabled={!comment.trim() || submitting}
+                                                        onClick={() => { void handleAddComment() }}
+                                                        disabled={!comment.trim() || sending.has("comment")}
+                                                        aria-label="Enviar comentario"
                                                         className="absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-white/[0.06] rounded transition-colors disabled:opacity-30"
                                                     >
-                                                        <Send className="h-4 w-4 text-quepia-cyan" />
+                                                        {sending.has("comment")
+                                                            ? <Loader2 className="h-4 w-4 animate-spin text-white/50" />
+                                                            : <Send className="h-4 w-4 text-quepia-cyan" />}
                                                     </button>
                                                 </div>
                                             </div>
+                                            {commentError && (
+                                                <p className="mt-2 pl-10 text-xs text-red-300">
+                                                    No se envió. {commentError}{" "}
+                                                    <button type="button" onClick={() => { void handleAddComment() }} className="font-medium underline">Reintentar</button>
+                                                </p>
+                                            )}
                                         </div>
-
-                                        {/* Asset Panel */}
                                     </div>
                                 </div>
                             </div>
@@ -1680,14 +1817,14 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                             <div className="w-full border-t border-[#252b33] bg-[#101318] p-4 md:sticky md:top-0 md:w-72 md:self-start md:border-l md:border-t-0 sm:p-5">
                                 <div className="mb-4 flex items-center justify-between">
                                     <h2 className="text-xs font-semibold uppercase tracking-[0.12em] text-white/45">Propiedades</h2>
-                                    <span className="text-[11px] text-white/25">Click para editar</span>
+                                    <span className="text-[11px] text-white/25">Clic para editar</span>
                                 </div>
                                 <div className="space-y-1.5">
                                     {/* Parent Task - Only shown if this task was converted from a subtask */}
                                     {task?.parent_task_id && (
                                         <SidebarField label="Convertida desde">
                                             <button
-                                                onClick={handleOpenParentTask}
+                                                onClick={() => goToTask(task.parent_task_id)}
                                                 className="flex items-center gap-2 text-sm text-quepia-cyan hover:text-quepia-cyan/80 hover:bg-quepia-cyan/10 rounded px-1 -mx-1 py-0.5 transition-colors w-full text-left group"
                                                 title="Ver tarea padre"
                                             >
@@ -1734,7 +1871,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                             {showAssigneeMenu && (
                                                 <DropdownMenu onClose={() => setShowAssigneeMenu(false)}>
                                                     <button
-                                                        onClick={() => { updateTaskField("assignee_id", null); setShowAssigneeMenu(false) }}
+                                                        onClick={() => handleAssignee(null)}
                                                         className="w-full text-left px-3 py-2 text-sm text-white/50 hover:bg-white/[0.06] transition-colors"
                                                     >
                                                         Sin asignar
@@ -1742,7 +1879,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                     {users.map((u) => (
                                                         <button
                                                             key={u.id}
-                                                            onClick={() => { updateTaskField("assignee_id", u.id); setShowAssigneeMenu(false) }}
+                                                            onClick={() => handleAssignee(u)}
                                                             className={cn(
                                                                 "w-full text-left px-3 py-2 text-sm hover:bg-white/[0.06] transition-colors flex items-center gap-2",
                                                                 task.assignee_id === u.id ? "text-quepia-cyan" : "text-white/70"
@@ -1764,31 +1901,17 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                     </SidebarField>
 
                                     {/* Deadline */}
-                                    <SidebarField label="Deadline">
+                                    <SidebarField label="Vencimiento">
                                         {editingDeadline ? (
                                             <div>
                                                 <input
                                                     type="date"
                                                     value={deadlineValue}
                                                     onChange={(e) => setDeadlineValue(e.target.value)}
-                                                    onBlur={() => {
-                                                        const currentDeadlineDate = getTaskDeadlineDateKey(task)
-                                                        const val = deadlineValue || null
-                                                        if (val !== currentDeadlineDate) {
-                                                            updateTaskField("deadline", toTaskDeadlineTimestamp(val))
-                                                        }
-                                                        setEditingDeadline(false)
-                                                    }}
+                                                    onBlur={() => handleDeadline(deadlineValue || null)}
                                                     onKeyDown={(e) => {
-                                                        if (e.key === "Enter") {
-                                                            const currentDeadlineDate = getTaskDeadlineDateKey(task)
-                                                            const val = deadlineValue || null
-                                                            if (val !== currentDeadlineDate) {
-                                                                updateTaskField("deadline", toTaskDeadlineTimestamp(val))
-                                                            }
-                                                            setEditingDeadline(false)
-                                                        }
-                                                        if (e.key === "Escape") setEditingDeadline(false)
+                                                        if (e.key === "Enter") handleDeadline(deadlineValue || null)
+                                                        if (e.key === "Escape") { e.preventDefault(); setDeadlineValue(deadlineKey || ""); setEditingDeadline(false) }
                                                     }}
                                                     autoFocus
                                                     className="text-sm bg-white/[0.03] border border-white/10 rounded px-2 py-1 text-white outline-none focus:border-quepia-cyan w-full [color-scheme:dark]"
@@ -1804,44 +1927,52 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                             type="button"
                                                             onMouseDown={(e) => e.preventDefault()}
                                                             onClick={() => {
-                                                                const base = new Date()
-                                                                base.setHours(0, 0, 0, 0)
-                                                                base.setDate(base.getDate() + option.days)
-                                                                const dateStr = formatLocalDate(base)
-                                                                setDeadlineValue(dateStr)
-                                                                updateTaskField("deadline", toTaskDeadlineTimestamp(dateStr))
-                                                                setEditingDeadline(false)
+                                                                const base = new Date(`${getLocalDateKey()}T12:00:00Z`)
+                                                                base.setUTCDate(base.getUTCDate() + option.days)
+                                                                const value = base.toISOString().slice(0, 10)
+                                                                setDeadlineValue(value)
+                                                                handleDeadline(value)
                                                             }}
                                                             className="text-[11px] px-2 py-1 rounded-full bg-white/[0.04] text-white/70 hover:bg-white/[0.08] transition-colors"
                                                         >
                                                             {option.label}
                                                         </button>
                                                     ))}
+                                                    {deadlineKey && (
+                                                        <button
+                                                            type="button"
+                                                            onMouseDown={(e) => e.preventDefault()}
+                                                            onClick={() => { setDeadlineValue(""); handleDeadline(null) }}
+                                                            className="px-1 py-1 text-[11px] text-white/45 transition-colors hover:text-white/75"
+                                                        >
+                                                            Quitar
+                                                        </button>
+                                                    )}
                                                 </div>
                                             </div>
                                         ) : (
                                             <button
                                                 onClick={() => {
-                                                    setDeadlineValue(getTaskDeadlineDateKey(task) || "")
+                                                    setDeadlineValue(deadlineKey || "")
                                                     setEditingDeadline(true)
                                                 }}
                                                 className="flex items-center gap-2 text-sm hover:bg-white/[0.04] rounded px-1 -mx-1 py-0.5 transition-colors"
                                             >
-                                                {getTaskDeadlineDateKey(task) && isPastDate(getTaskDeadlineDateKey(task)) ? (
+                                                {isOverdue ? (
                                                     <AlertCircle className="h-4 w-4 text-red-400" />
                                                 ) : (
                                                     <Calendar className="h-4 w-4 text-white/30" />
                                                 )}
-                                                {getTaskDeadlineDateKey(task) ? (
+                                                {deadlineKey ? (
                                                     <span className={cn(
-                                                        isPastDate(getTaskDeadlineDateKey(task))
+                                                        isOverdue
                                                             ? "text-red-400"
                                                             : "text-white/70"
                                                     )}>
-                                                        {new Date(`${getTaskDeadlineDateKey(task)}T12:00:00`).toLocaleDateString("es-AR")}
+                                                        {formatCivilDate(deadlineKey)}
                                                     </span>
                                                 ) : (
-                                                    <span className="text-white/30">Agregar deadline</span>
+                                                    <span className="text-white/30">Agregar vencimiento</span>
                                                 )}
                                             </button>
                                         )}
@@ -1862,7 +1993,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                     {(["P1", "P2", "P3", "P4"] as Priority[]).map((p) => (
                                                         <button
                                                             key={p}
-                                                            onClick={() => { updateTaskField("priority", p); setShowPriorityMenu(false) }}
+                                                            onClick={() => { void updateTaskField("priority", p); setShowPriorityMenu(false) }}
                                                             className={cn(
                                                                 "w-full text-left px-3 py-2 text-sm hover:bg-white/[0.06] transition-colors flex items-center gap-2",
                                                                 task.priority === p ? "text-white" : "text-white/60"
@@ -1897,7 +2028,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                             {showTaskTypeMenu && (
                                                 <DropdownMenu onClose={() => setShowTaskTypeMenu(false)}>
                                                     <button
-                                                        onClick={() => { updateTaskField("task_type", null); setShowTaskTypeMenu(false) }}
+                                                        onClick={() => { void updateTaskField("task_type", null); setShowTaskTypeMenu(false) }}
                                                         className="w-full text-left px-3 py-2 text-sm text-white/40 hover:bg-white/[0.06] transition-colors"
                                                     >
                                                         Sin tipo
@@ -1905,7 +2036,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                     {(Object.keys(TASK_TYPE_LABELS) as TaskType[]).map((t) => (
                                                         <button
                                                             key={t}
-                                                            onClick={() => { updateTaskField("task_type", t); setShowTaskTypeMenu(false) }}
+                                                            onClick={() => { void updateTaskField("task_type", t); setShowTaskTypeMenu(false) }}
                                                             className={cn(
                                                                 "w-full text-left px-3 py-2 text-sm hover:bg-white/[0.06] transition-colors flex items-center gap-2",
                                                                 task.task_type === t ? "text-white" : "text-white/60"
@@ -1930,18 +2061,10 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                                 min="0"
                                                 value={hoursValue}
                                                 onChange={(e) => setHoursValue(e.target.value)}
-                                                onBlur={() => {
-                                                    const val = hoursValue.trim() === "" ? null : parseFloat(hoursValue)
-                                                    updateTaskField("estimated_hours", val && val > 0 ? val : null)
-                                                    setEditingHours(false)
-                                                }}
+                                                onBlur={handleHours}
                                                 onKeyDown={(e) => {
-                                                    if (e.key === "Enter") {
-                                                        const val = hoursValue.trim() === "" ? null : parseFloat(hoursValue)
-                                                        updateTaskField("estimated_hours", val && val > 0 ? val : null)
-                                                        setEditingHours(false)
-                                                    }
-                                                    if (e.key === "Escape") setEditingHours(false)
+                                                    if (e.key === "Enter") handleHours()
+                                                    if (e.key === "Escape") { e.preventDefault(); setHoursValue(task.estimated_hours?.toString() || ""); setEditingHours(false) }
                                                 }}
                                                 autoFocus
                                                 className="text-sm bg-white/[0.03] border border-white/10 rounded px-2 py-1 text-white outline-none focus:border-quepia-cyan w-20 [color-scheme:dark]"
@@ -1966,7 +2089,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                                     {/* Blocking Subtasks */}
                                     <SidebarField label="Subtareas bloqueantes">
                                         <button
-                                            onClick={() => updateTaskField("blocking_subtasks", !task.blocking_subtasks)}
+                                            onClick={() => { void updateTaskField("blocking_subtasks", !task.blocking_subtasks) }}
                                             className={cn(
                                                 "flex items-center gap-2 text-sm px-2 py-1 rounded transition-colors",
                                                 task.blocking_subtasks
@@ -1989,19 +2112,7 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
 
                                     {/* Labels */}
                                     <SidebarField label="Etiquetas">
-                                        {task.labels && task.labels.length > 0 ? (
-                                            <div className="flex flex-wrap gap-1">
-                                                {task.labels.map((label, i) => (
-                                                    <span key={i} className="px-2 py-0.5 text-xs rounded-full bg-white/[0.06] text-white/60">
-                                                        {label}
-                                                    </span>
-                                                ))}
-                                            </div>
-                                        ) : (
-                                            <span className="text-sm text-white/30 flex items-center gap-1">
-                                                <Tag className="h-4 w-4" /> Agregar
-                                            </span>
-                                        )}
+                                        <LabelsField labels={task.labels || []} onChange={(labels) => { void updateTaskField("labels", labels) }} />
                                     </SidebarField>
                                 </div>
 
@@ -2029,7 +2140,10 @@ export function TaskDetailModal({ taskId, isOpen, onClose, onUpdate, userId, tas
                     </div>
                 ) : (
                     <div className="flex-1 flex items-center justify-center py-12">
-                        <p className="text-white/30">Tarea no encontrada</p>
+                        <div className="text-center">
+                            <p className="text-sm text-white/45">{error ? `No se pudo cargar la tarea. ${error}` : "Esta tarea se eliminó o no tenés acceso."}</p>
+                            {error && <button onClick={() => { void refresh() }} className="mt-3 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-white/70 hover:bg-white/[0.06]">Reintentar</button>}
+                        </div>
                     </div>
                 )
                 }
@@ -2106,6 +2220,7 @@ function SidebarField({ label, children }: { label: string; children: React.Reac
 
 function DropdownMenu({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
     const ref = useRef<HTMLDivElement>(null)
+    useEscapeLayer(true, onClose)
 
     useEffect(() => {
         const handleClick = (e: MouseEvent) => {
@@ -2124,51 +2239,128 @@ function DropdownMenu({ children, onClose }: { children: React.ReactNode; onClos
     )
 }
 
+function SaveStatus({ state, onRetry }: { state: TaskSaveState; onRetry: () => void }) {
+    if (state.status === "idle") return null
+    const failedLabels = state.failed.map((item) => item.label).join(", ")
+    return (
+        <span
+            role="status"
+            title={state.failed.map((item) => `${item.label}: ${item.error}`).join("\n") || undefined}
+            className={cn("mr-1 flex items-center gap-1.5 whitespace-nowrap text-[11px]", state.status === "error" ? "text-red-300" : "text-white/40")}
+        >
+            {state.status === "saving" && <><Loader2 className="h-3 w-3 animate-spin" /> Guardando…</>}
+            {state.status === "saved" && <><Check className="h-3 w-3" /> Guardado</>}
+            {state.status === "error" && (
+                <>
+                    <AlertCircle className="h-3 w-3 shrink-0" />
+                    <span className="hidden max-w-48 truncate sm:inline">No se guardó: {failedLabels}</span>
+                    <button type="button" onClick={onRetry} className="font-medium underline">Reintentar</button>
+                </>
+            )}
+        </span>
+    )
+}
+
+function LabelsField({ labels, onChange }: { labels: string[]; onChange: (labels: string[]) => void }) {
+    const [adding, setAdding] = useState(false)
+    const [value, setValue] = useState("")
+
+    const add = (keepOpen: boolean) => {
+        const label = value.trim()
+        setValue("")
+        if (!keepOpen) setAdding(false)
+        if (!label || labels.some((item) => item.toLowerCase() === label.toLowerCase())) return
+        onChange([...labels, label])
+    }
+
+    return (
+        <div className="flex flex-wrap items-center gap-1">
+            {labels.map((label) => (
+                <span key={label} className="inline-flex items-center gap-1 rounded-md border border-white/10 py-0.5 pl-2 pr-1 text-xs text-white/60">
+                    {label}
+                    <button
+                        type="button"
+                        onClick={() => onChange(labels.filter((item) => item !== label))}
+                        aria-label={`Quitar etiqueta ${label}`}
+                        className="rounded p-0.5 text-white/30 hover:bg-white/10 hover:text-white/80"
+                    >
+                        <X className="h-3 w-3" />
+                    </button>
+                </span>
+            ))}
+            {adding ? (
+                <input
+                    type="text"
+                    value={value}
+                    maxLength={40}
+                    autoFocus
+                    placeholder="Nueva etiqueta"
+                    aria-label="Nueva etiqueta"
+                    onChange={(e) => setValue(e.target.value)}
+                    onBlur={() => add(false)}
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); add(true) }
+                        if (e.key === "Escape") { e.preventDefault(); setValue(""); setAdding(false) }
+                    }}
+                    className="w-28 rounded border border-white/10 bg-white/[0.03] px-2 py-0.5 text-xs text-white outline-none focus:border-quepia-cyan"
+                />
+            ) : (
+                <button type="button" onClick={() => setAdding(true)} className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-sm text-white/30 hover:bg-white/[0.04] hover:text-white/60">
+                    {labels.length === 0 ? <><Tag className="h-4 w-4" /> Agregar</> : <Plus className="h-3.5 w-3.5" aria-label="Agregar etiqueta" />}
+                </button>
+            )}
+        </div>
+    )
+}
+
+type DependencyTask = { id: string; titulo: string; completed: boolean }
+
 function DepSearchResults({ projectId, query, currentTaskId, existingDepIds, onAdd }: {
     projectId: string
     query: string
     currentTaskId: string
     existingDepIds: string[]
-    onAdd: (id: string) => void
+    onAdd: (task: DependencyTask) => void
 }) {
-    const [tasks, setTasks] = useState<{ id: string; titulo: string }[]>([])
+    const [tasks, setTasks] = useState<DependencyTask[] | null>(null)
+    const [failed, setFailed] = useState(false)
 
     useEffect(() => {
         let cancelled = false
-        const fetchTasks = async () => {
-            const { createClient } = await import("@/lib/sistema/supabase/client")
-            const supabase = createClient()
-            let q = supabase
+        const timer = window.setTimeout(async () => {
+            let q = createClient()
                 .from("sistema_tasks")
-                .select("id, titulo")
+                .select("id, titulo, completed")
                 .eq("project_id", projectId)
                 .neq("id", currentTaskId)
                 .order("titulo", { ascending: true })
                 .limit(50)
 
-            if (query) {
-                q = q.ilike("titulo", `%${query}%`)
-            }
+            if (query.trim()) q = q.ilike("titulo", `%${query.trim().replace(/[\\%_]/g, "\\$&")}%`)
 
-            const { data } = await q
-            if (!cancelled && data) {
-                setTasks(data.filter(t => !existingDepIds.includes(t.id)))
-            }
-        }
-        fetchTasks()
-        return () => { cancelled = true }
-    }, [projectId, query, currentTaskId, existingDepIds])
+            const { data, error } = await q
+            if (cancelled) return
+            setFailed(Boolean(error))
+            setTasks((data || []) as DependencyTask[])
+        }, query ? 200 : 0)
+        return () => { cancelled = true; window.clearTimeout(timer) }
+    }, [projectId, query, currentTaskId])
 
-    if (tasks.length === 0) {
-        return <p className="text-xs text-white/25 py-2 text-center">Sin resultados</p>
+    const available = (tasks || []).filter((task) => !existingDepIds.includes(task.id))
+    if (available.length === 0) {
+        return (
+            <p className="py-2 text-center text-xs text-white/25">
+                {tasks === null ? "Buscando…" : failed ? "No se pudo buscar. Probá de nuevo." : "Sin resultados"}
+            </p>
+        )
     }
 
     return (
         <>
-            {tasks.slice(0, 8).map(t => (
+            {available.slice(0, 8).map(t => (
                 <button
                     key={t.id}
-                    onClick={() => onAdd(t.id)}
+                    onClick={() => onAdd(t)}
                     className="w-full text-left flex items-center gap-2 px-2 py-1.5 text-sm text-white/60 hover:bg-white/[0.04] rounded transition-colors"
                 >
                     <Circle className="h-3 w-3 text-white/20 shrink-0" />
@@ -2179,24 +2371,15 @@ function DepSearchResults({ projectId, query, currentTaskId, existingDepIds, onA
     )
 }
 
-function DepItem({ depId, onRemove }: { depId: string; onRemove?: () => void }) {
-    const [title, setTitle] = useState<string>("...")
-
-    useEffect(() => {
-        (async () => {
-            const { createClient } = await import("@/lib/sistema/supabase/client")
-            const supabase = createClient()
-            const { data } = await supabase.from("sistema_tasks").select("titulo, completed").eq("id", depId).single()
-            if (data) setTitle(data.titulo)
-        })()
-    }, [depId])
-
+function DepItem({ title, completed, onOpen, onRemove }: { title?: string; completed?: boolean; onOpen: () => void; onRemove?: () => void }) {
     return (
         <div className="flex items-center gap-2 px-2 py-1 rounded hover:bg-white/[0.03] group">
-            <div className="w-1.5 h-1.5 rounded-full bg-amber-400/60 shrink-0" />
-            <span className="text-xs text-white/60 truncate flex-1">{title}</span>
+            <div className={cn("h-1.5 w-1.5 shrink-0 rounded-full", completed ? "bg-white/20" : "bg-amber-400/60")} />
+            <button type="button" onClick={onOpen} className={cn("flex-1 truncate text-left text-xs text-white/60 hover:text-white", completed && "text-white/35 line-through")}>
+                {title || "Tarea sin acceso"}
+            </button>
             {onRemove && (
-                <button onClick={onRemove} className="p-0.5 opacity-0 group-hover:opacity-100 hover:bg-white/[0.06] rounded transition-all">
+                <button onClick={onRemove} aria-label="Quitar dependencia" className="p-0.5 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 hover:bg-white/[0.06] rounded transition-all">
                     <X className="h-3 w-3 text-white/30" />
                 </button>
             )}
@@ -2205,7 +2388,7 @@ function DepItem({ depId, onRemove }: { depId: string; onRemove?: () => void }) 
 }
 
 function SubtaskItem({ subtask, onToggle, onDelete, onAssign, onConvert, users, completed }: {
-    subtask: Subtask & { assignee?: { id?: string; nombre: string; avatar_url?: string | null } | null };
+    subtask: Subtask;
     onToggle: () => void;
     onDelete: () => void;
     onAssign: (userId: string | null) => void;
@@ -2214,6 +2397,8 @@ function SubtaskItem({ subtask, onToggle, onDelete, onAssign, onConvert, users, 
     completed?: boolean;
 }) {
     const [showAssigneeMenu, setShowAssigneeMenu] = useState(false)
+    // Del directorio y no de la subtarea: así el avatar cambia en cuanto se reasigna.
+    const assignee = users.find((user) => user.id === subtask.assignee_id) || null
 
     return (
         <div className={cn(
@@ -2233,12 +2418,12 @@ function SubtaskItem({ subtask, onToggle, onDelete, onAssign, onConvert, users, 
             <div className="relative">
                 <button
                     onClick={() => setShowAssigneeMenu(!showAssigneeMenu)}
-                    title={subtask.assignee ? subtask.assignee.nombre : "Asignar"}
+                    title={assignee ? assignee.nombre : "Asignar"}
                 >
-                    {subtask.assignee ? (
+                    {assignee ? (
                         <UserAvatar
-                            name={subtask.assignee.nombre}
-                            avatarUrl={subtask.assignee.avatar_url}
+                            name={assignee.nombre}
+                            avatarUrl={assignee.avatar_url}
                             size={20}
                             fontSize={8}
                             fallbackClassName="bg-gradient-to-br from-quepia-cyan/60 to-quepia-magenta/60"

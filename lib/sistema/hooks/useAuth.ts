@@ -123,6 +123,7 @@ export function useAuth() {
         setSistemaUser(null);
         setLoading(false);
         sistemaUserLoads.clear();
+        usersCache = null;
       }
     });
     return () => {
@@ -159,10 +160,14 @@ type UseSistemaUsersOptions = {
   enabled?: boolean;
 };
 
+// El equipo casi no cambia: abrir otra tarea no vuelve a pedirlo.
+const USERS_FRESH_MS = 5 * 60_000;
+let usersCache: { users: SistemaUser[]; at: number } | null = null;
+
 export function useSistemaUsers(options?: UseSistemaUsersOptions) {
   const enabled = options?.enabled ?? true;
-  const [users, setUsers] = useState<SistemaUser[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [users, setUsers] = useState<SistemaUser[]>(() => usersCache?.users || []);
+  const [loading, setLoading] = useState(() => !usersCache);
 
   const fetchUsers = useCallback(async () => {
     if (!enabled) {
@@ -194,7 +199,8 @@ export function useSistemaUsers(options?: UseSistemaUsersOptions) {
         return;
       }
 
-      setUsers(data || []);
+      usersCache = { users: data || [], at: Date.now() };
+      setUsers(usersCache.users);
     } catch (err) {
       console.error('Error fetching users:', err);
     } finally {
@@ -203,8 +209,13 @@ export function useSistemaUsers(options?: UseSistemaUsersOptions) {
   }, [enabled]);
 
   useEffect(() => {
-    fetchUsers();
-  }, [fetchUsers]);
+    if (enabled && usersCache && Date.now() - usersCache.at < USERS_FRESH_MS) {
+      setUsers(usersCache.users);
+      setLoading(false);
+      return;
+    }
+    void fetchUsers();
+  }, [enabled, fetchUsers]);
 
   return {
     users,

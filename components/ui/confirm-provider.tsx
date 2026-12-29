@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useMemo, useState, useSyncExter
 import { createPortal } from "react-dom"
 import { AlertTriangle, CheckCircle2, X } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
 
 type ConfirmTone = "default" | "danger" | "success"
 
@@ -52,6 +53,8 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
         if (resolver) resolver(value)
         setResolver(null)
     }, [resolver])
+
+    useEscapeLayer(state.open, () => close(false))
 
     const confirm = useCallback((options: ConfirmOptions) => {
         return new Promise<boolean>((resolve) => {
@@ -108,6 +111,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                             </button>
                             <button
                                 onClick={() => close(true)}
+                                autoFocus
                                 className={cn(
                                     "min-h-10 rounded-xl px-3 py-2 text-sm font-semibold transition-colors",
                                     TONE_STYLES[state.tone || "default"]

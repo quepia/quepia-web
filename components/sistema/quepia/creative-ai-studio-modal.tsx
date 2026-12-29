@@ -33,6 +33,7 @@ import type {
 import { EMPTY_CREATIVE_PIECE_CONTEXT } from "@/lib/ai/creative-studio-types"
 import { readCreativeStudioDraft, saveCreativeStudioDraft } from "@/lib/sistema/creative-studio-draft"
 import { cn } from "@/lib/sistema/utils"
+import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
 
 interface CreativeAIStudioModalProps {
   taskId: string
@@ -290,17 +291,7 @@ export function CreativeAIStudioModal({ taskId, isOpen, onClose, initialAssetId 
     if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
   }, [])
 
-  useEffect(() => {
-    if (!isOpen) return
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      closeStudio()
-    }
-    window.addEventListener("keydown", handleEscape, true)
-    return () => window.removeEventListener("keydown", handleEscape, true)
-  }, [closeStudio, isOpen])
+  useEscapeLayer(isOpen, () => closeStudio())
 
   const callStudio = async (action: Exclude<BusyAction, "save" | null>, extra?: Record<string, unknown>) => {
     setBusyAction(action)

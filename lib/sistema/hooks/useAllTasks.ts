@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { Task, CalendarEvent } from '@/types/sistema';
+import { applyTaskPatchToList, rememberTasks, subscribeTaskPatches } from '@/lib/sistema/task-sync';
 
 export interface TaskWithProject extends Task {
   project?: { id: string; nombre: string; color: string; logo_url?: string | null } | null;
@@ -64,6 +65,11 @@ export function useAllTasks(userId?: string, options?: UseAllOptions) {
   useEffect(() => {
     fetchAllTasks();
   }, [fetchAllTasks]);
+
+  useEffect(() => subscribeTaskPatches((taskId, patch) => {
+    setTasks((current) => applyTaskPatchToList(current, taskId, patch));
+  }), []);
+  useEffect(() => { rememberTasks(tasks); }, [tasks]);
 
   return { tasks, loading, refresh: fetchAllTasks };
 }
