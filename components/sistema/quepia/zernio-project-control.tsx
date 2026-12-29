@@ -85,14 +85,14 @@ export function ZernioProjectControl({ projectId }: { projectId: string }) {
     }
   }
 
-  const connect = async (platform: string) => {
-    setAction(platform)
+  const connect = async (platform: string, loginMethod?: "facebook_login") => {
+    setAction(loginMethod ? `${platform}:${loginMethod}` : platform)
     setError("")
     try {
       const response = await fetch("/api/zernio/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId, platform }),
+        body: JSON.stringify({ projectId, platform, loginMethod }),
       })
       const data = await response.json().catch(() => null)
       if (!response.ok || !data?.authUrl) throw new Error(data?.error || "No se pudo iniciar la conexión")
@@ -187,14 +187,21 @@ export function ZernioProjectControl({ projectId }: { projectId: string }) {
                             <p className="text-sm capitalize text-white/80">{account.platform}</p>
                             <p className="text-[11px] text-white/35">{account.display_name || account.username || "Cuenta conectada"}</p>
                           </div>
-                          <span className={cn(
-                            "rounded-full px-2 py-0.5 text-[10px]",
-                            account.is_active && !account.needs_reconnection
-                              ? "bg-emerald-400/10 text-emerald-300"
-                              : "bg-amber-400/10 text-amber-300",
-                          )}>
-                            {account.is_active && !account.needs_reconnection ? "Lista" : "Reconectar"}
-                          </span>
+                          {account.is_active && !account.needs_reconnection ? (
+                            <span className="rounded-full bg-emerald-400/10 px-2 py-0.5 text-[10px] text-emerald-300">Lista</span>
+                          ) : state.canManage ? (
+                            <button
+                              type="button"
+                              onClick={() => void connect(account.platform)}
+                              disabled={Boolean(action)}
+                              className="inline-flex items-center gap-1 rounded-full bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-300 hover:bg-amber-400/20 disabled:opacity-40"
+                            >
+                              {action === account.platform && <Loader2 className="h-3 w-3 animate-spin" />}
+                              Reconectar
+                            </button>
+                          ) : (
+                            <span className="rounded-full bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-300">Desconectada</span>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -218,6 +225,18 @@ export function ZernioProjectControl({ projectId }: { projectId: string }) {
                         </button>
                       ))}
                     </div>
+                    <p className="mt-3 text-[11px] text-white/35">
+                      Instagram se conecta con su propio usuario. Para usar música de Instagram o colaboración pagada,{" "}
+                      <button
+                        type="button"
+                        onClick={() => void connect("instagram", "facebook_login")}
+                        disabled={Boolean(action)}
+                        className="text-white/60 underline underline-offset-2 hover:text-quepia-cyan disabled:opacity-40"
+                      >
+                        conectalo a través de Facebook
+                      </button>
+                      .
+                    </p>
                   </div>
                 )}
               </div>
