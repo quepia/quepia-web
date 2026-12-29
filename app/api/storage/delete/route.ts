@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { createClient } from "@/lib/sistema/supabase/server"
+import { requireSistemaUser, SistemaAccessError } from "@/lib/sistema/auth/require-user"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
 
 const BUCKET_NAME = "project-images"
@@ -9,14 +9,10 @@ export const dynamic = "force-dynamic"
 
 export async function POST(request: Request) {
   try {
-    const server = await createClient()
-    const {
-      data: { user },
-      error: authError,
-    } = await server.auth.getUser()
-
-    if (authError || !user) {
-      return NextResponse.json({ error: "No autorizado" }, { status: 401 })
+    // project-images guarda las fotos del sitio público: borrarlas es tarea de administración.
+    const session = await requireSistemaUser()
+    if (!session.isAdmin) {
+      return NextResponse.json({ error: "Solo un administrador puede eliminar imágenes" }, { status: 403 })
     }
 
     const body = await request.json().catch(() => ({}))
@@ -34,6 +30,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ok: true })
   } catch (error) {
+    if (error instanceof SistemaAccessError) return NextResponse.json({ error: error.message }, { status: error.status })
     const message = error instanceof Error ? error.message : "Error inesperado al eliminar imagen"
     return NextResponse.json({ error: message }, { status: 500 })
   }

@@ -666,7 +666,7 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
       const res = await fetch("/api/calendar-import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ events: eventsJson, projectId, userId }),
+        body: JSON.stringify({ events: eventsJson, projectId }),
       })
 
       const result = await res.json()

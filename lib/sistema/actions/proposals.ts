@@ -224,6 +224,10 @@ export async function postProposalComment(token: string, content: string, author
 }
 
 export async function submitProposalDecision(token: string, status: ProposalStatus) {
+  // El token del cliente solo habilita su decisión, no cualquier estado interno.
+  if (!['accepted', 'rejected', 'changes_requested'].includes(status)) {
+    return { success: false, error: 'La respuesta no es válida.' }
+  }
   const supabase = createAdminClient()
 
   try {

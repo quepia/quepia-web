@@ -2,43 +2,11 @@ import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { createClient } from "@/lib/sistema/supabase/server"
 import { createSignedUrl, isStoragePath } from "@/lib/sistema/assets-storage"
-import { logAssetAccess } from "@/lib/sistema/actions/assets"
+import { logAssetAccess } from "@/lib/sistema/asset-access-log"
+import { resolveClientToken } from "@/lib/sistema/auth/client-token"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
-
-async function resolveClientAccess(token: string) {
-  const supabase = createAdminClient()
-  // V1 token
-  const { data: v1 } = await supabase
-    .from("sistema_client_access")
-    .select("id, project_id")
-    .eq("access_token", token)
-    .single()
-
-  if (v1) return { client_access_id: v1.id as string, project_id: v1.project_id as string }
-
-  // V2 session token
-  if (token.length === 36) {
-    const { data: session } = await supabase
-      .from("sistema_client_sessions")
-      .select("client_access_id")
-      .eq("id", token)
-      .single()
-
-    if (session?.client_access_id) {
-      const { data: v2 } = await supabase
-        .from("sistema_client_access")
-        .select("id, project_id")
-        .eq("id", session.client_access_id)
-        .single()
-
-      if (v2) return { client_access_id: v2.id as string, project_id: v2.project_id as string }
-    }
-  }
-
-  return null
-}
 
 export async function POST(request: Request) {
   try {
@@ -78,7 +46,7 @@ export async function POST(request: Request) {
     let source: "admin" | "client" = "client"
 
     if (token) {
-      const access = await resolveClientAccess(token)
+      const access = await resolveClientToken(token)
       if (!access || access.project_id !== assetData.project_id) {
         return NextResponse.json({ error: "Acceso no autorizado" }, { status: 403 })
       }

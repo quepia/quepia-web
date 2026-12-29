@@ -1,10 +1,11 @@
 'use server'
 
-import { createClient } from '@/lib/sistema/supabase/server'
 import { createAdminClient } from '@/lib/sistema/supabase/admin'
 import { notifyUser } from '@/lib/sistema/notifications'
 import { sendEmail } from '@/lib/sistema/email-service'
 import { createClientDirectLink, getClientBaseUrl } from '@/lib/sistema/auth/client-session'
+import { resolveClientToken } from '@/lib/sistema/auth/client-token'
+import { requireProjectAccess, requireSistemaUser, requireSystem, requireTaskAssets, requireUserOrSystem } from '@/lib/sistema/auth/require-user'
 import {
     sendTelegramAssetDelivery,
     sendTelegramTaskSummary,
@@ -36,11 +37,6 @@ interface NotifyTaskAssignmentParams {
     source?: 'app' | 'telegram' | 'system'
 }
 
-interface ResolvedClientAccess {
-    project_id: string
-    nombre?: string | null
-}
-
 interface ExternalTaskCommentParams {
     taskId?: string | null
     assetId?: string | null
@@ -57,40 +53,6 @@ interface PersistTelegramMessageLinksParams {
     actorUserId: string
     headline?: string
     messages: TelegramSentMessageRecord[]
-}
-
-async function resolveClientAccessByToken(supabase: ReturnType<typeof createAdminClient>, token: string): Promise<ResolvedClientAccess | null> {
-    const { data: v1Access } = await supabase
-        .from('sistema_client_access')
-        .select('project_id, nombre')
-        .eq('access_token', token)
-        .single()
-
-    if (v1Access) {
-        return v1Access
-    }
-
-    if (token.length !== 36) {
-        return null
-    }
-
-    const { data: session } = await supabase
-        .from('sistema_client_sessions')
-        .select('client_access_id')
-        .eq('id', token)
-        .single()
-
-    if (!session?.client_access_id) {
-        return null
-    }
-
-    const { data: v2Access } = await supabase
-        .from('sistema_client_access')
-        .select('project_id, nombre')
-        .eq('id', session.client_access_id)
-        .single()
-
-    return v2Access || null
 }
 
 async function mirrorExternalCommentIntoTask(
@@ -189,7 +151,7 @@ async function persistTelegramMessageLinks(
 
 export async function sendNotification(params: SendNotificationParams) {
     try {
-        const supabase = await createClient()
+        const { server: supabase, userId: actorId } = await requireSistemaUser()
 
         // Retrieve the user to verify existence (and optionally their settings, though notifyUser handles checks)
         const { data: user, error } = await supabase
@@ -206,7 +168,7 @@ export async function sendNotification(params: SendNotificationParams) {
         // Call the internal notification logic
         await notifyUser({
             userId: params.userId,
-            actorId: params.actorId || undefined,
+            actorId,
             type: params.type,
             title: params.title,
             content: params.content,
@@ -223,6 +185,9 @@ export async function sendNotification(params: SendNotificationParams) {
 
 export async function notifyTaskAssignment(params: NotifyTaskAssignmentParams) {
     try {
+        const session = await requireUserOrSystem()
+        if (session) params = { ...params, actorId: session.userId }
+
         if (!params.userId || !params.taskId || !params.taskTitle) {
             return { success: false, error: 'Missing required task assignment fields' }
         }
@@ -257,9 +222,10 @@ export async function notifyTaskAssignment(params: NotifyTaskAssignmentParams) {
     }
 }
 
-export async function notifyTaskComment(taskId: string, content: string, authorId: string) {
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- el autor sale de la sesión; el parámetro queda por compatibilidad
+export async function notifyTaskComment(taskId: string, content: string, _authorId?: string) {
     try {
-        const supabase = await createClient()
+        const { server: supabase, userId: authorId } = await requireSistemaUser()
 
         // Get task details and project members
         const { data: task } = await supabase
@@ -298,7 +264,7 @@ export async function notifyClientFeedback(token: string, assetVersionId: string
     try {
         const supabase = createAdminClient()
 
-        const clientAccess = await resolveClientAccessByToken(supabase, token)
+        const clientAccess = await resolveClientToken(token)
 
         if (!clientAccess) return { success: false, error: 'Invalid token' }
 
@@ -307,12 +273,14 @@ export async function notifyClientFeedback(token: string, assetVersionId: string
             .from('sistema_asset_versions')
             .select(`
             *,
-            asset:sistema_assets(nombre, id, task_id)
+            asset:sistema_assets(nombre, id, task_id, project_id)
         `)
             .eq('id', assetVersionId)
             .single()
 
-        if (!version) return { success: false, error: 'Asset not found' }
+        if (!version || version.asset?.project_id !== clientAccess.project_id) {
+            return { success: false, error: 'Asset not found' }
+        }
 
         const taskCommentContent = `Feedback en "${version.asset?.nombre || 'Asset'}": ${content}`
         await mirrorExternalCommentIntoTask(supabase, {
@@ -357,6 +325,7 @@ export async function notifyTelegramReplyFeedback(params: {
     content: string
 }) {
     try {
+        requireSystem()
         const trimmedContent = params.content.trim()
         if (!trimmedContent) {
             return { success: false, ignored: true, error: 'Empty Telegram reply content.' }
@@ -478,7 +447,7 @@ export async function notifyClientAssetStatus(
     try {
         const supabase = createAdminClient()
 
-        const clientAccess = await resolveClientAccessByToken(supabase, token)
+        const clientAccess = await resolveClientToken(token)
 
         if (!clientAccess) return { success: false, error: 'Invalid token' }
 
@@ -486,6 +455,7 @@ export async function notifyClientAssetStatus(
             .from('sistema_assets')
             .select('id, nombre, task_id')
             .eq('id', assetId)
+            .eq('project_id', clientAccess.project_id)
             .single()
 
         if (!asset) return { success: false, error: 'Asset not found' }
@@ -623,7 +593,8 @@ function isValidEmail(value: string) {
 export async function notifyClientAssetDeliveryBatch(
     params: NotifyClientAssetDeliveryBatchParams
 ): Promise<NotifyClientAssetDeliveryBatchResult> {
-    const { projectId, taskId, actorUserId, uploadedAssetIds, mode } = params
+    const { projectId, taskId, uploadedAssetIds, mode } = params
+    let actorUserId = params.actorUserId
     const errors: string[] = []
     let sent = 0
     let failed = 0
@@ -639,6 +610,10 @@ export async function notifyClientAssetDeliveryBatch(
     try {
         const supabase = createAdminClient()
         const uniqueAssetIds = Array.from(new Set((uploadedAssetIds || []).filter(Boolean)))
+        const session = await requireSistemaUser()
+        actorUserId = session.userId
+        await requireProjectAccess(session, projectId, 'write')
+        await requireTaskAssets(projectId, taskId, uniqueAssetIds)
 
         if (!projectId || !taskId || !actorUserId || uniqueAssetIds.length === 0) {
             return {
@@ -973,7 +948,8 @@ export async function notifyClientAssetDeliveryBatch(
 export async function sendTaskAssetsToTelegram(
     params: SendTaskAssetsToTelegramParams
 ): Promise<SendTaskAssetsToTelegramResult> {
-    const { projectId, taskId, actorUserId, assetIds } = params
+    const { projectId, taskId, assetIds } = params
+    let actorUserId = params.actorUserId
     const errors: string[] = []
     let sent = 0
     let linkFallbacks = 0
@@ -982,6 +958,12 @@ export async function sendTaskAssetsToTelegram(
     try {
         const supabase = createAdminClient()
         const uniqueAssetIds = Array.from(new Set((assetIds || []).filter(Boolean)))
+        const session = await requireUserOrSystem()
+        if (session) {
+            actorUserId = session.userId
+            await requireProjectAccess(session, projectId, 'write')
+            await requireTaskAssets(projectId, taskId, uniqueAssetIds)
+        }
 
         if (!projectId || !taskId || !actorUserId || uniqueAssetIds.length === 0) {
             return {
@@ -1175,6 +1157,11 @@ export async function getTaskClientNotificationSchedules(
             return { success: false, schedules: [], error: 'Missing task id.' }
         }
 
+        const { server } = await requireSistemaUser()
+        // La tarea se lee con la sesión: si no es visible para el usuario, no hay avisos para mostrar.
+        const { data: task } = await server.from('sistema_tasks').select('id').eq('id', params.taskId).maybeSingle()
+        if (!task) return { success: false, schedules: [], error: 'No tenés acceso a esta tarea.' }
+
         const supabase = createAdminClient()
         const { data, error } = await supabase
             .from('sistema_client_notification_schedules')
@@ -1202,7 +1189,10 @@ export async function scheduleClientTelegramNotification(
     params: ScheduleClientTelegramNotificationParams
 ): Promise<ScheduleClientTelegramNotificationResult> {
     try {
-        const { projectId, taskId, actorUserId, scheduledAt } = params
+        const { projectId, taskId, scheduledAt } = params
+        const session = await requireSistemaUser()
+        const actorUserId = session.userId
+        await requireProjectAccess(session, projectId, 'write')
         const supabase = createAdminClient()
         const scheduledDate = new Date(scheduledAt)
 
@@ -1268,17 +1258,25 @@ export async function cancelClientTelegramNotification(
     params: CancelClientTelegramNotificationParams
 ) {
     try {
-        if (!params.scheduleId || !params.actorUserId) {
+        if (!params.scheduleId) {
             return { success: false, error: 'Faltan datos para cancelar el aviso.' }
         }
 
+        const session = await requireSistemaUser()
         const supabase = createAdminClient()
+        const { data: schedule } = await supabase
+            .from('sistema_client_notification_schedules')
+            .select('project_id')
+            .eq('id', params.scheduleId)
+            .maybeSingle()
+        if (!schedule) return { success: false, error: 'No se encontró el aviso.' }
+        await requireProjectAccess(session, schedule.project_id, 'write')
         const now = new Date().toISOString()
         const { data, error } = await supabase
             .from('sistema_client_notification_schedules')
             .update({
                 status: 'cancelled',
-                cancelled_by: params.actorUserId,
+                cancelled_by: session.userId,
                 cancelled_at: now,
                 updated_at: now,
             })
@@ -1312,6 +1310,7 @@ export async function processDueScheduledClientNotifications(
     let skipped = 0
 
     try {
+        requireSystem()
         const supabase = createAdminClient()
         const now = params.now ? new Date(params.now) : new Date()
         const nowIso = Number.isNaN(now.getTime()) ? new Date().toISOString() : now.toISOString()

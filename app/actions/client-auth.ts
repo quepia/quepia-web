@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { Resend } from "resend"
 import { createClientDirectLink, createClientSessionForAccess } from "@/lib/sistema/auth/client-session"
 import { getEmailFromAddress } from "@/lib/sistema/email-config"
+import { requireProjectAccess, requireSistemaUser, SistemaAccessError, type SistemaSession } from "@/lib/sistema/auth/require-user"
 
 let resendClient: Resend | null = null
 
@@ -153,12 +154,18 @@ export async function verifyClientLoginCode(email: string, code: string) {
  * the link via WhatsApp or any other channel.
  */
 export async function generateDirectAccessLink(clientAccessId: string) {
+    let session: SistemaSession
+    try {
+        session = await requireSistemaUser()
+    } catch (accessError) {
+        return { error: accessError instanceof SistemaAccessError ? accessError.message : "No se pudo verificar tu acceso." }
+    }
     const supabase = createAdminClient()
 
     // Verify the client access record exists
     const { data: client, error } = await supabase
         .from("sistema_client_access")
-        .select("id, nombre, email")
+        .select("id, nombre, email, project_id")
         .eq("id", clientAccessId)
         .single()
 
@@ -167,9 +174,11 @@ export async function generateDirectAccessLink(clientAccessId: string) {
     }
 
     try {
-        const session = await createClientDirectLink({ clientAccessId, ttlDays: 30 })
-        return { success: true, token: session.sessionId, link: session.link, clientName: client.nombre }
+        await requireProjectAccess(session, client.project_id, "manage")
+        const direct = await createClientDirectLink({ clientAccessId, ttlDays: 30 })
+        return { success: true, token: direct.sessionId, link: direct.link, clientName: client.nombre }
     } catch (sessionError) {
+        if (sessionError instanceof SistemaAccessError) return { error: sessionError.message }
         console.error("Error creating direct session:", sessionError)
         return { error: "Error al generar la sesión." }
     }

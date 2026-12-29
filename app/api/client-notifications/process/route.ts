@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { processDueScheduledClientNotifications } from "@/lib/sistema/actions/notifications"
+import { runAsSystem } from "@/lib/sistema/auth/system-context"
 
 export const dynamic = "force-dynamic"
 
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
 
     const url = new URL(request.url)
     const limit = Number(url.searchParams.get("limit") || "10")
-    const result = await processDueScheduledClientNotifications({ limit })
+    const result = await runAsSystem(() => processDueScheduledClientNotifications({ limit }))
 
     return NextResponse.json(result, { status: result.success ? 200 : 207 })
   } catch (error) {

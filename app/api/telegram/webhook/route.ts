@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/sistema/supabase/admin'
+import { runAsSystem } from '@/lib/sistema/auth/system-context'
 import { notifyTelegramReplyFeedback } from '@/lib/sistema/actions/notifications'
 import { replyToTelegramChat } from '@/lib/sistema/telegram-service'
 import { dispatchTelegramCommand, processWizardInput } from '@/lib/sistema/telegram-commands'
@@ -108,7 +109,8 @@ export async function POST(request: Request) {
   const webhookSecret = getTelegramWebhookSecret()
   const incomingSecret = request.headers.get('x-telegram-bot-api-secret-token')?.trim() || ''
 
-  if (webhookSecret && incomingSecret !== webhookSecret) {
+  // Sin secreto configurado el webhook queda cerrado.
+  if (!webhookSecret || incomingSecret !== webhookSecret) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
   }
 
@@ -208,7 +210,7 @@ export async function POST(request: Request) {
     }
 
     try {
-      const response = await dispatchTelegramCommand(content, chatId, senderId)
+      const response = await runAsSystem(() => dispatchTelegramCommand(content, chatId, senderId))
       await replyToTelegramChat(chatId, response)
       await updateInboundStatus(inboundId, { status: 'processed', processed_at: now })
       return NextResponse.json({ ok: true, status: 'command_processed' })
@@ -239,7 +241,7 @@ export async function POST(request: Request) {
 
   if (content && senderId) {
     try {
-      const wizard = await processWizardInput(chatId, senderId, content)
+      const wizard = await runAsSystem(() => processWizardInput(chatId, senderId, content))
       if (wizard.handled) {
         await replyToTelegramChat(chatId, wizard.response)
         await updateInboundStatus(inboundId, { status: 'processed', processed_at: now })
@@ -268,12 +270,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, ignored: 'empty_content' })
   }
 
-  const result = await notifyTelegramReplyFeedback({
+  const result = await runAsSystem(() => notifyTelegramReplyFeedback({
     chatId,
     replyToMessageId,
     authorName: senderName,
     content,
-  })
+  }))
 
   if (result.success) {
     await updateInboundStatus(inboundId, {

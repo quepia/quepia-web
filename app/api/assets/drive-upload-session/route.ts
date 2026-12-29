@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { createClient } from "@/lib/sistema/supabase/server"
+import { requireProjectAccess, requireSistemaUser, SistemaAccessError } from "@/lib/sistema/auth/require-user"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { sanitizeFilename } from "@/lib/sistema/assets-storage"
 import { createDriveResumableUploadSession, ensureDriveSourceFolder, ensureFolder } from "@/lib/sistema/google-drive-backup"
@@ -9,13 +9,7 @@ export const dynamic = "force-dynamic"
 
 export async function POST(request: Request) {
   try {
-    const server = await createClient()
-    const { data: userData } = await server.auth.getUser()
-    const userId = userData.user?.id
-
-    if (!userId) {
-      return NextResponse.json({ error: "No autorizado" }, { status: 401 })
-    }
+    const session = await requireSistemaUser()
 
     const body = await request.json()
     const taskId = String(body?.taskId || "")
@@ -29,21 +23,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Datos de archivo incompletos" }, { status: 400 })
     }
 
-    const { data: projectAccess } = await server
-      .from("sistema_projects")
-      .select("id")
-      .eq("id", projectId)
-      .single()
-
-    if (!projectAccess) {
-      return NextResponse.json({ error: "Proyecto no autorizado" }, { status: 403 })
-    }
+    await requireProjectAccess(session, projectId, "write")
 
     const admin = createAdminClient()
     const [projectResult, taskResult] = await Promise.all([
       admin.from("sistema_projects").select("nombre").eq("id", projectId).single(),
-      admin.from("sistema_tasks").select("titulo").eq("id", taskId).single(),
+      admin.from("sistema_tasks").select("titulo").eq("id", taskId).eq("project_id", projectId).single(),
     ])
+
+    if (!taskResult.data) return NextResponse.json({ error: "Tarea no autorizada" }, { status: 403 })
 
     const projectName = projectResult.data?.nombre || "Cliente"
     const taskTitle = taskResult.data?.titulo || taskId
@@ -67,6 +55,7 @@ export async function POST(request: Request) {
       sourceFolderId: sourceFolder.id,
     })
   } catch (error) {
+    if (error instanceof SistemaAccessError) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error("[DriveUploadSession] Error:", error)
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Error creando sesión de Drive" },

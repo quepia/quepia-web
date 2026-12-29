@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { createClient } from "@/lib/sistema/supabase/server"
+import { requireProjectAccess, requireSistemaUser, SistemaAccessError } from "@/lib/sistema/auth/require-user"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { ASSET_BUCKET, createSignedUrl, isStoragePath } from "@/lib/sistema/assets-storage"
 import { downloadDriveFile, extractGoogleDriveFileId } from "@/lib/sistema/google-drive-backup"
@@ -40,11 +40,8 @@ function currentVersion(asset: AssetRow): VersionRow | null {
 
 export async function POST(request: Request) {
     try {
-        const server = await createClient()
-        const { data: userData } = await server.auth.getUser()
-        if (!userData.user) {
-            return NextResponse.json({ error: "No autorizado" }, { status: 401 })
-        }
+        const session = await requireSistemaUser()
+        const { server } = session
 
         const body = await request.json().catch(() => null)
         const assetId = typeof body?.assetId === "string" ? body.assetId.trim() : ""
@@ -70,6 +67,8 @@ export async function POST(request: Request) {
         if (!asset) {
             return NextResponse.json({ error: "Asset no encontrado o sin acceso" }, { status: 404 })
         }
+
+        await requireProjectAccess(session, asset.project_id, "write")
 
         const version = currentVersion(asset)
         if (!version) {
@@ -159,6 +158,7 @@ export async function POST(request: Request) {
             durationSeconds: frame.durationSeconds,
         })
     } catch (error) {
+        if (error instanceof SistemaAccessError) return NextResponse.json({ error: error.message }, { status: error.status })
         console.error("[ReelCover] Error:", error)
         const message = error instanceof Error ? error.message : "Error extrayendo la portada"
         return NextResponse.json({ error: message }, { status: 500 })

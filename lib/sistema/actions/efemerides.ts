@@ -1,6 +1,6 @@
 'use server'
 
-import { createClient } from '@/lib/sistema/supabase/server'
+import { requireProjectAccess, requireSistemaUser, requireSystem } from '@/lib/sistema/auth/require-user'
 import { createAdminClient } from '@/lib/sistema/supabase/admin'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { sendEmail } from '@/lib/sistema/email-service'
@@ -24,30 +24,12 @@ function buildEfemerideDateISO(anio: number, mes: number, dia: number) {
 }
 
 async function requireAdminAccess() {
-  const admin = createAdminClient()
-  const supabase = await createClient()
-
-  const { data: authData, error: authError } = await supabase.auth.getUser()
-  if (authError || !authData?.user) {
-    throw new Error('No estás autenticado.')
-  }
-
-  const userId = authData.user.id
-  const { data: sistemaUser, error: sistemaUserError } = await admin
-    .from('sistema_users')
-    .select('role')
-    .eq('id', userId)
-    .single()
-
-  if (sistemaUserError) {
-    throw new Error(`No se pudo validar el permiso del usuario: ${sistemaUserError.message}`)
-  }
-
-  if (!sistemaUser || sistemaUser.role !== 'admin') {
+  const { userId, isAdmin } = await requireSistemaUser()
+  if (!isAdmin) {
     throw new Error('No tienes permisos para gestionar efemérides.')
   }
 
-  return { admin, userId }
+  return { admin: createAdminClient(), userId }
 }
 
 async function deleteCalendarEventsByIds(admin: AdminClient, eventIds: Array<string | null | undefined>) {
@@ -187,15 +169,11 @@ export async function deleteEfemerideSincronizada(id: string) {
 
 export async function subirAssetEfemeride(params: SubirAssetParams) {
   const admin = createAdminClient()
-  const supabase = await createClient()
 
   try {
-    // Auth check
-    const { data: authData, error: authError } = await supabase.auth.getUser()
-    if (authError || !authData?.user) {
-      throw new Error('No estás autenticado.')
-    }
-    const userId = authData.user.id
+    const session = await requireSistemaUser()
+    await requireProjectAccess(session, params.project_id, 'write')
+    const userId = session.userId
 
     // Get efemeride info
     const { data: efemeride, error: efError } = await admin
@@ -325,6 +303,7 @@ export async function checkEfemeridesNotificaciones() {
   const admin = createAdminClient()
 
   try {
+    requireSystem()
     const now = new Date()
     const currentYear = now.getFullYear()
 

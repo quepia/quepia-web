@@ -20,7 +20,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ urls: {} })
     }
 
-    const storagePaths = paths.filter(p => p && isStoragePath(p))
+    // La carpeta raíz es el proyecto (o briefs/<proyecto>): solo se firman los que el usuario puede ver.
+    const projectOf = (path: string) => {
+      const parts = path.split("/")
+      if (parts.includes("..")) return null
+      return parts[0] === "briefs" ? parts[1] : parts[0]
+    }
+    const requested = paths.filter(p => typeof p === "string" && p && isStoragePath(p))
+    const projectIds = Array.from(new Set(requested.map(projectOf)))
+      .filter((id): id is string => Boolean(id && /^[0-9a-f-]{36}$/i.test(id)))
+    const { data: visible, error: accessError } = projectIds.length > 0
+      ? await server.from("sistema_projects").select("id").in("id", projectIds)
+      : { data: [], error: null }
+    if (accessError) throw accessError
+    const visibleIds = new Set((visible || []).map(project => project.id as string))
+    const storagePaths = requested.filter(path => visibleIds.has(projectOf(path) || ""))
     const signed = await createSignedUrls(storagePaths, ASSET_SIGNED_URL_TTL)
 
     const urlMap: Record<string, string | null> = {}

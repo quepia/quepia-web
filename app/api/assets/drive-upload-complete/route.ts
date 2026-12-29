@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { createClient } from "@/lib/sistema/supabase/server"
+import { requireProjectAccess, requireSistemaUser, SistemaAccessError } from "@/lib/sistema/auth/require-user"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { createDriveImagePreviews } from "@/lib/sistema/drive-image-previews"
 
@@ -8,13 +8,8 @@ export const dynamic = "force-dynamic"
 
 export async function POST(request: Request) {
   try {
-    const server = await createClient()
-    const { data: userData } = await server.auth.getUser()
-    const authUserId = userData.user?.id
-
-    if (!authUserId) {
-      return NextResponse.json({ error: "No autorizado" }, { status: 401 })
-    }
+    const session = await requireSistemaUser()
+    const { server, userId: authUserId } = session
 
     const body = await request.json()
     const taskId = String(body?.taskId || "")
@@ -41,15 +36,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Usuario no autorizado" }, { status: 403 })
     }
 
-    const { data: projectAccess } = await server
-      .from("sistema_projects")
-      .select("id")
-      .eq("id", projectId)
-      .single()
-
-    if (!projectAccess) {
-      return NextResponse.json({ error: "Proyecto no autorizado" }, { status: 403 })
-    }
+    await requireProjectAccess(session, projectId, "write")
 
     const admin = createAdminClient()
     const { data: task } = await server.from("sistema_tasks").select("id").eq("id", taskId).eq("project_id", projectId).single()
@@ -129,6 +116,7 @@ export async function POST(request: Request) {
       versionId: version.id,
     })
   } catch (error) {
+    if (error instanceof SistemaAccessError) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error("[DriveUploadComplete] Error:", error)
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Error registrando archivo de Drive" },

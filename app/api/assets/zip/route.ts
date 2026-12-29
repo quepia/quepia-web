@@ -4,42 +4,12 @@ import { Readable, PassThrough } from "stream"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { createClient } from "@/lib/sistema/supabase/server"
 import { createSignedUrl, isStoragePath, sanitizeFilename } from "@/lib/sistema/assets-storage"
-import { logAssetAccess } from "@/lib/sistema/actions/assets"
+import { logAssetAccess } from "@/lib/sistema/asset-access-log"
+import { resolveClientToken } from "@/lib/sistema/auth/client-token"
 import { extractGoogleDriveFileId, fetchDriveFile } from "@/lib/sistema/google-drive-backup"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
-
-async function resolveClientAccess(token: string) {
-  const supabase = createAdminClient()
-  const { data: v1 } = await supabase
-    .from("sistema_client_access")
-    .select("id, project_id")
-    .eq("access_token", token)
-    .single()
-
-  if (v1) return { client_access_id: v1.id as string, project_id: v1.project_id as string }
-
-  if (token.length === 36) {
-    const { data: session } = await supabase
-      .from("sistema_client_sessions")
-      .select("client_access_id")
-      .eq("id", token)
-      .single()
-
-    if (session?.client_access_id) {
-      const { data: v2 } = await supabase
-        .from("sistema_client_access")
-        .select("id, project_id")
-        .eq("id", session.client_access_id)
-        .single()
-
-      if (v2) return { client_access_id: v2.id as string, project_id: v2.project_id as string }
-    }
-  }
-
-  return null
-}
 
 function buildZipEntryName(assetName?: string, originalFilename?: string, versionNumber?: number) {
   const extMatch = originalFilename?.split(".").pop()
@@ -75,7 +45,7 @@ export async function POST(request: Request) {
     let serverClient: Awaited<ReturnType<typeof createClient>> | null = null
 
     if (token) {
-      const access = await resolveClientAccess(token)
+      const access = await resolveClientToken(token)
       if (!access) return NextResponse.json({ error: "Acceso no autorizado" }, { status: 403 })
       clientAccessId = access.client_access_id
       projectId = access.project_id

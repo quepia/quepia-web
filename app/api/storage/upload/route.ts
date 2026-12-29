@@ -1,7 +1,7 @@
 import crypto from "node:crypto"
 import path from "node:path"
 import { NextResponse } from "next/server"
-import { createClient } from "@/lib/sistema/supabase/server"
+import { requireSistemaUser, SistemaAccessError } from "@/lib/sistema/auth/require-user"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
 
 const BUCKET_NAME = "project-images"
@@ -42,15 +42,7 @@ export const dynamic = "force-dynamic"
 
 export async function POST(request: Request) {
   try {
-    const server = await createClient()
-    const {
-      data: { user },
-      error: authError,
-    } = await server.auth.getUser()
-
-    if (authError || !user) {
-      return NextResponse.json({ error: "No autorizado" }, { status: 401 })
-    }
+    await requireSistemaUser()
 
     const { searchParams } = new URL(request.url)
     const rawFolder = String(searchParams.get("folder") || "proyectos")
@@ -81,6 +73,7 @@ export async function POST(request: Request) {
     const { data } = admin.storage.from(BUCKET_NAME).getPublicUrl(storagePath)
     return NextResponse.json({ url: data.publicUrl, path: storagePath })
   } catch (error) {
+    if (error instanceof SistemaAccessError) return NextResponse.json({ error: error.message }, { status: error.status })
     const message = error instanceof Error ? error.message : "Error inesperado al subir imagen"
     return NextResponse.json({ error: message }, { status: 500 })
   }

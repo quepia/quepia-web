@@ -1,4 +1,4 @@
-'use server'
+import 'server-only'
 
 import { createAdminClient } from '@/lib/sistema/supabase/admin'
 import { notifyTaskAssignment } from '@/lib/sistema/actions/notifications'
