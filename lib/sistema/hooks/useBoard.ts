@@ -25,7 +25,7 @@ const BOARD_SELECT = `
   id, project_id, nombre, orden, wip_limit, color, created_at,
   tasks:sistema_tasks(
     id, project_id, column_id, titulo, descripcion:descripcion_breve, link, assignee_id, priority,
-    due_date, deadline, labels, orden, completed, completed_at, task_type, estimated_hours,
+    due_date, deadline, planned_publish_at, labels, orden, completed, completed_at, task_type, estimated_hours,
     blocking_subtasks, parent_task_id, archived_at, created_at, updated_at,
     youtube:type_metadata->youtube,
     assignee:sistema_users(id, nombre, avatar_url),

@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Camera, Film, ImageUp, Instagram, Loader2, RefreshCw } from "lucide-react"
+import { Camera, ImageUp, Instagram, Loader2, RefreshCw } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 import { subscribeTaskPatches } from "@/lib/sistema/task-sync"
 
@@ -65,13 +65,11 @@ export function ReelCoverPanel({
     taskId,
     projectId,
     onCoverChanged,
-    embedded = false,
     assetId,
 }: {
     taskId: string
     projectId: string
     onCoverChanged?: () => void
-    embedded?: boolean
     assetId?: string
 }) {
     const [assets, setAssets] = useState<ReelAsset[]>([])
@@ -227,7 +225,7 @@ export function ReelCoverPanel({
 
     if (loading) {
         return (
-            <div className={cn("flex items-center gap-2 rounded-2xl border border-[#242a32] bg-[#12161b] px-4 py-3 text-xs text-white/35", !embedded && "mb-5")}>
+            <div className={cn("flex items-center gap-2 border-t border-sys-line py-5 text-xs text-sys-dim")}>
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 Buscando reels de la tarea…
             </div>
@@ -235,30 +233,29 @@ export function ReelCoverPanel({
     }
 
     return (
-        <div className={cn("rounded-2xl border border-[#242a32] bg-[#12161b] p-4 sm:p-5", !embedded && "mb-5")}>
+        <div className={cn("border-t border-sys-line py-5")}>
             <div className="mb-3 flex items-start justify-between gap-3">
                 <div>
                     <div className="flex items-center gap-2">
-                        <Film className="h-4 w-4 text-[#fb7185]" />
-                        <h3 className="text-sm font-semibold text-white/90">Portada del Reel</h3>
+                        <h3 className="text-[13px] font-semibold text-sys-strong">Portada del Reel</h3>
                     </div>
-                    <p className="mt-1 text-xs text-white/35">
+                    <p className="mt-1 text-xs text-sys-dim">
                         Elegí un frame del video o subí una imagen. Es la portada que viaja con el asset a la publicación.
                     </p>
                 </div>
                 <button
                     type="button"
                     onClick={() => { void load() }}
-                    className="rounded-lg p-1.5 transition-colors hover:bg-white/5"
+                    className="rounded-lg p-1.5 transition-colors hover:bg-sys-line/60"
                     title="Actualizar"
                     aria-label="Actualizar reels"
                 >
-                    <RefreshCw className="h-3.5 w-3.5 text-white/40" />
+                    <RefreshCw className="h-3.5 w-3.5 text-sys-dim" />
                 </button>
             </div>
 
             {assets.length === 0 ? (
-                <p className="rounded-lg border border-white/[0.08] bg-black/10 p-3 text-xs text-white/35">
+                <p className="rounded-lg border border-sys-line bg-sys-column p-3 text-xs text-sys-dim">
                     Subí el video como asset de tipo Reel para poder elegir su portada.
                 </p>
             ) : (
@@ -273,8 +270,8 @@ export function ReelCoverPanel({
                                     className={cn(
                                         "max-w-[180px] truncate rounded-md border px-2.5 py-1 text-[11px] transition-colors",
                                         asset.id === selectedId
-                                            ? "border-[#fb7185]/40 bg-[#fb7185]/10 text-white/85"
-                                            : "border-white/[0.08] text-white/40 hover:text-white/70"
+                                            ? "border-sys-accent bg-sys-column text-sys-strong"
+                                            : "border-sys-line text-sys-dim hover:text-sys-soft"
                                     )}
                                 >
                                     {asset.nombre}
@@ -298,34 +295,34 @@ export function ReelCoverPanel({
                                     }}
                                     onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
                                     onError={() => setVideoError("No se pudo cargar la vista previa del video. Todavía podés subir una portada manualmente.")}
-                                    className="max-h-64 w-full rounded-lg border border-white/[0.08] bg-black object-contain"
+                                    className="max-h-64 w-full rounded-lg border border-sys-line bg-black object-contain"
                                 />
                             ) : (
-                                <div className="flex h-40 items-center justify-center rounded-lg border border-dashed border-white/15 text-xs text-white/30">
+                                <div className="flex h-40 items-center justify-center rounded-lg border border-dashed border-sys-line text-xs text-sys-dim">
                                     El video no está disponible para previsualizar
                                 </div>
                             )}
 
-                            {videoError && <p className="mt-2 text-xs text-amber-200/75">{videoError}</p>}
+                            {videoError && <p className="mt-2 text-xs text-sys-warn">{videoError}</p>}
 
                             <div className="mt-2 flex flex-wrap items-center gap-2">
                                 <button
                                     type="button"
                                     onClick={() => { void applyCover({ timeSeconds: videoRef.current?.currentTime ?? currentTime }) }}
                                     disabled={working || !selected?.videoUrl || Boolean(videoError)}
-                                    className="inline-flex items-center gap-1.5 rounded-lg bg-quepia-cyan px-3 py-1.5 text-xs font-semibold text-black transition-opacity hover:opacity-90 disabled:opacity-40"
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-sys-accent px-3 py-1.5 text-xs font-semibold text-sys-on transition-opacity hover:opacity-90 disabled:opacity-40"
                                 >
                                     {working ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
                                     Usar este frame
                                 </button>
-                                <span className="font-mono text-[11px] tabular-nums text-white/30">
+                                <span className="font-mono text-[11px] tabular-nums text-sys-dim">
                                     {formatTime(currentTime)}{duration ? ` / ${formatTime(duration)}` : ""}
                                 </span>
                                 <button
                                     type="button"
                                     onClick={() => fileInputRef.current?.click()}
                                     disabled={working}
-                                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-white/60 transition-colors hover:border-white/25 hover:text-white/85 disabled:opacity-40"
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-sys-line px-3 py-1.5 text-xs text-sys-soft transition-colors hover:border-sys-dim hover:text-sys-strong disabled:opacity-40"
                                 >
                                     <ImageUp className="h-3.5 w-3.5" />
                                     Subir portada
@@ -346,33 +343,33 @@ export function ReelCoverPanel({
 
                         <div className="grid shrink-0 grid-cols-2 gap-2 sm:w-64">
                             <div>
-                                <p className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-white/35">Reel 9:16</p>
+                                <p className="mb-1.5 text-[11px] font-medium text-sys-dim">Reel 9:16</p>
                                 {selected?.coverUrl ? (
                                     // eslint-disable-next-line @next/next/no-img-element
-                                    <img src={selected.coverUrl} alt="Portada vertical del Reel" className="aspect-[9/16] w-full rounded-lg border border-white/[0.08] object-cover" />
+                                    <img src={selected.coverUrl} alt="Portada vertical del Reel" className="aspect-[9/16] w-full rounded-lg border border-sys-line object-cover" />
                                 ) : (
-                                    <div className="flex aspect-[9/16] w-full items-center justify-center rounded-lg border border-dashed border-white/15 px-2 text-center text-[11px] text-white/30">Sin portada</div>
+                                    <div className="flex aspect-[9/16] w-full items-center justify-center rounded-lg border border-dashed border-sys-line px-2 text-center text-[11px] text-sys-dim">Sin portada</div>
                                 )}
                             </div>
                             <div>
-                                <p className="mb-1.5 flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-white/35"><Instagram className="h-3 w-3" />Feed 4:5</p>
+                                <p className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-sys-dim"><Instagram className="h-3 w-3" />Feed 4:5</p>
                                 {selected?.coverUrl ? (
-                                    <div className="overflow-hidden rounded-lg border border-white/[0.08] bg-black">
+                                    <div className="overflow-hidden rounded-lg border border-sys-line bg-black">
                                         {/* eslint-disable-next-line @next/next/no-img-element */}
                                         <img src={selected.coverUrl} alt="Vista previa de la portada en el feed" className="aspect-[4/5] w-full object-cover object-center" />
-                                        <div className="flex items-center gap-1.5 px-1.5 py-1"><span className="h-3 w-3 rounded-full bg-white/15" /><span className="text-[8px] text-white/45">Vista del feed</span></div>
+                                        <div className="flex items-center gap-1.5 px-1.5 py-1"><span className="h-3 w-3 rounded-full bg-sys-line" /><span className="text-[11px] text-sys-dim">Vista del feed</span></div>
                                     </div>
                                 ) : (
-                                    <div className="flex aspect-[4/5] w-full items-center justify-center rounded-lg border border-dashed border-white/15 px-2 text-center text-[11px] text-white/30">Sin vista previa</div>
+                                    <div className="flex aspect-[4/5] w-full items-center justify-center rounded-lg border border-dashed border-sys-line px-2 text-center text-[11px] text-sys-dim">Sin vista previa</div>
                                 )}
-                                <p className="mt-1 text-[8px] leading-tight text-white/20">Recorte central aproximado.</p>
+                                <p className="mt-1 text-[11px] leading-tight text-sys-dim">Recorte central aproximado.</p>
                             </div>
                         </div>
                     </div>
                 </>
             )}
 
-            {error && <p className="mt-3 text-xs text-red-300">{error}</p>}
+            {error && <p className="mt-3 text-xs text-sys-danger">{error}</p>}
         </div>
     )
 }

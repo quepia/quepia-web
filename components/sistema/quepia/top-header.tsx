@@ -44,7 +44,7 @@ interface HeaderAction {
 function UnreadBadge({ count }: { count: number }) {
     if (count === 0) return null
     return (
-        <span className="pointer-events-none absolute right-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-quepia-cyan px-1 text-[10px] font-semibold text-[#042423]">
+        <span className="pointer-events-none absolute right-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-sys-accent px-1 text-[10px] font-semibold text-sys-on">
             {count > 99 ? "99+" : count}
         </span>
     )

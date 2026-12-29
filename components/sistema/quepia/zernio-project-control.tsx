@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react"
 import { CheckCircle2, Loader2, Plus, Radio, RefreshCw, Unplug, X } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { BOARD_BUTTON } from "./board-popover"
 
 const PLATFORMS = [
   { id: "instagram", label: "Instagram" },
@@ -107,10 +108,10 @@ export function ZernioProjectControl({ projectId }: { projectId: string }) {
       <button
         type="button"
         onClick={handleOpen}
-        className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 px-3 text-xs text-white/70 transition-colors hover:bg-white/5"
+        className={BOARD_BUTTON}
         title="Canales sociales conectados con Zernio"
       >
-        <Radio className="h-3.5 w-3.5 text-quepia-cyan" />
+        <Radio className="h-3.5 w-3.5" />
         Zernio
       </button>
 

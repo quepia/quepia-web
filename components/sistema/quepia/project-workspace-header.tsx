@@ -1,10 +1,15 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { LayoutGrid, Radar } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 
-export type ProjectWorkspaceSection = "production" | "intelligence"
+export type ProjectWorkspaceSection = "production" | "stories" | "intelligence"
+
+const SECTIONS: { id: ProjectWorkspaceSection; label: string }[] = [
+  { id: "production", label: "Tablero" },
+  { id: "stories", label: "Historias" },
+  { id: "intelligence", label: "Inteligencia" },
+]
 
 interface ProjectWorkspaceHeaderProps {
   projectName: string
@@ -19,39 +24,29 @@ export function ProjectWorkspaceHeader({
   onSectionChange,
   actions,
 }: ProjectWorkspaceHeaderProps) {
-  const tabClass = (section: ProjectWorkspaceSection) => cn(
-    "inline-flex min-h-9 items-center gap-2 rounded-lg px-3 text-xs font-medium transition-colors",
-    activeSection === section
-      ? "bg-white/[0.09] text-white"
-      : "text-white/45 hover:bg-white/[0.05] hover:text-white/75",
-  )
-
   return (
-    <div className="flex flex-col gap-3 border-b border-white/[0.06] px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
-        <h1 className="truncate text-lg font-semibold text-white">{projectName}</h1>
-        <nav aria-label="Secciones del proyecto" className="flex items-center gap-1 rounded-xl border border-white/[0.06] bg-black/20 p-1">
+    <div className="flex shrink-0 items-stretch justify-between gap-3 border-b border-sys-line/70 px-3 sm:px-5">
+      {/* El nombre del proyecto ya está en la ubicación, justo arriba. */}
+      <h1 className="sr-only">{projectName}</h1>
+      <nav aria-label="Secciones del proyecto" className="flex shrink-0 gap-4 sm:gap-5">
+        {SECTIONS.map(({ id, label }) => (
           <button
+            key={id}
             type="button"
-            onClick={() => onSectionChange("production")}
-            className={tabClass("production")}
-            aria-current={activeSection === "production" ? "page" : undefined}
+            onClick={() => onSectionChange(id)}
+            aria-current={activeSection === id ? "page" : undefined}
+            className={cn(
+              "-mb-px h-11 border-b-2 text-[13px] font-medium transition-colors focus-visible:!outline-offset-[-2px]",
+              activeSection === id
+                ? "border-sys-strong text-sys-strong"
+                : "border-transparent text-sys-dim hover:text-sys-soft",
+            )}
           >
-            <LayoutGrid className="h-3.5 w-3.5" />
-            Producción
+            {label}
           </button>
-          <button
-            type="button"
-            onClick={() => onSectionChange("intelligence")}
-            className={tabClass("intelligence")}
-            aria-current={activeSection === "intelligence" ? "page" : undefined}
-          >
-            <Radar className="h-3.5 w-3.5" />
-            Inteligencia
-          </button>
-        </nav>
-      </div>
-      {actions ? <div className="flex w-full items-center gap-2 overflow-x-auto sm:w-auto sm:justify-end">{actions}</div> : null}
+        ))}
+      </nav>
+      {actions ? <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">{actions}</div> : null}
     </div>
   )
 }

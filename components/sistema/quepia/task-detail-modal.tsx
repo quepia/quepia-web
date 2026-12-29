@@ -5,13 +5,11 @@ import {
     X,
     Circle,
     CheckCircle2,
-    Hash,
     Calendar,
     AlertCircle,
     Flag,
     Tag,
     Plus,
-    Link2,
     Paperclip,
     Loader2,
     Trash2,
@@ -29,6 +27,7 @@ import {
     Radio,
     Copy as CopyIcon,
 } from "lucide-react"
+import { columnLabel } from "@/lib/sistema/board-view"
 import { cn } from "@/lib/sistema/utils"
 import { getLocalDateKey, getTaskDeadlineDateKey, isTaskDeadlineOverdue, toTaskDeadlineTimestamp } from "@/lib/sistema/task-deadlines"
 import { formatCivilDate, fromDateTimeInput, toDateTimeInput } from "@/lib/sistema/zoned-datetime"
@@ -44,7 +43,7 @@ import { useToast } from "@/components/ui/toast-provider"
 import { useConfirm } from "@/components/ui/confirm-provider"
 import { notifyTaskAssignment, sendNotification } from "@/lib/sistema/actions/notifications"
 import type { CommentSource, CommentWithUser, Priority, SistemaUser, TaskType, TaskUpdate, TaskWithDetails, Subtask } from "@/types/sistema"
-import { PRIORITY_COLORS, PRIORITY_LABELS, TASK_TYPE_LABELS, TASK_TYPE_COLORS } from "@/types/sistema"
+import { PRIORITY_LABELS, TASK_TYPE_LABELS } from "@/types/sistema"
 import { UserAvatar } from "./user-avatar"
 import { RichDescription } from "./task-description"
 import { ReelCoverPanel } from "./reel-cover-panel"
@@ -868,10 +867,10 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
     const draftNotice = (field: TextField, editing: boolean) => {
         if (editing || saveState.status === "saving" || getTaskDraft(taskId, field) === undefined) return null
         return (
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-amber-200/80">
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-sys-warn">
                 <span>Este texto todavía no está guardado.</span>
-                <button type="button" onClick={() => { void commitText(field) }} className="font-medium text-quepia-cyan hover:underline">Guardar</button>
-                <button type="button" onClick={() => discardDraft(field)} className="text-white/45 hover:text-white/75">Descartar</button>
+                <button type="button" onClick={() => { void commitText(field) }} className="font-medium text-sys-accent hover:underline">Guardar</button>
+                <button type="button" onClick={() => discardDraft(field)} className="text-sys-dim hover:text-sys-soft">Descartar</button>
             </div>
         )
     }
@@ -887,19 +886,16 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
 
     return (
         <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-5">
-            <div className="absolute inset-0 bg-black/75 backdrop-blur-[3px]" onClick={onClose} />
+            <div className="absolute inset-0 bg-black/60" onClick={onClose} />
 
-            <div className="relative flex h-[100svh] w-full flex-col overflow-hidden border-0 bg-[#0d1014] shadow-[0_28px_90px_rgba(0,0,0,0.58)] sm:h-auto sm:max-h-[92vh] sm:max-w-6xl sm:rounded-2xl sm:border sm:border-[#2a3038]">
+            <div className="relative flex h-[100svh] w-full flex-col overflow-hidden border-0 bg-sys-panel sm:shadow-2xl sm:h-auto sm:max-h-[92vh] sm:max-w-6xl sm:rounded-lg sm:border sm:border-sys-line">
                 {/* Header */}
-                <div className="flex min-h-14 items-center justify-between gap-4 border-b border-[#252b33] bg-[#101318] px-4 sm:px-6">
-                    <div className="flex min-w-0 items-center gap-2 text-sm text-white/60">
-                        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-quepia-cyan/20 bg-quepia-cyan/[0.07]">
-                            <Hash className="h-4 w-4 text-quepia-cyan" />
-                        </div>
-                        <span className="truncate font-medium text-white/75">{task?.project?.nombre || "Proyecto"}</span>
-                        <span className="text-white/20">/</span>
-                        <span className="shrink-0 text-xs font-medium uppercase tracking-[0.08em] text-white/35">
-                            {task?.column?.nombre || "Columna"}
+                <div className="flex min-h-14 items-center justify-between gap-4 border-b border-sys-line bg-sys-panel px-4 sm:px-6">
+                    <div className="flex min-w-0 items-center gap-2 text-sm text-sys-soft">
+                        <span className="truncate font-medium text-sys-soft">{task?.project?.nombre || "Proyecto"}</span>
+                        <span className="text-sys-dim">/</span>
+                        <span className="shrink-0 text-xs font-medium text-sys-dim">
+                            {task?.column?.nombre ? columnLabel(task.column.nombre) : "Columna"}
                         </span>
                     </div>
                     <div className="flex items-center gap-1">
@@ -907,32 +903,32 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                         <button
                             onClick={() => { void handleDeleteTask() }}
                             disabled={!task}
-                            className="rounded-lg p-2 text-white/30 transition-colors hover:bg-red-500/10 hover:text-red-300 disabled:opacity-30"
+                            className="rounded-lg p-2 text-sys-dim transition-colors hover:bg-sys-danger/10 hover:text-sys-danger disabled:opacity-30"
                             title="Eliminar tarea"
                             aria-label="Eliminar tarea"
                         >
                             <Trash2 className="h-4 w-4" />
                         </button>
                         {navigationIds.length > 1 && (
-                            <div className="mr-1 flex items-center gap-0.5 border-r border-white/[0.08] pr-2">
+                            <div className="mr-1 flex items-center gap-0.5 border-r border-sys-line pr-2">
                                 <button
                                     onClick={() => goToTask(prevTaskId)}
                                     disabled={!prevTaskId}
-                                    className="rounded-lg p-1.5 text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-25 disabled:hover:bg-transparent"
+                                    className="rounded-lg p-1.5 text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-strong disabled:cursor-not-allowed disabled:opacity-25 disabled:hover:bg-transparent"
                                     title="Tarea anterior (←)"
                                     aria-label="Tarea anterior"
                                 >
                                     <ChevronLeft className="h-4 w-4" />
                                 </button>
                                 {navigationIndex >= 0 && (
-                                    <span className="px-1 font-mono text-[11px] tabular-nums text-white/30">
+                                    <span className="px-1 font-mono text-[11px] tabular-nums text-sys-dim">
                                         {navigationIndex + 1}/{navigationIds.length}
                                     </span>
                                 )}
                                 <button
                                     onClick={() => goToTask(nextTaskId)}
                                     disabled={!nextTaskId}
-                                    className="rounded-lg p-1.5 text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-25 disabled:hover:bg-transparent"
+                                    className="rounded-lg p-1.5 text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-strong disabled:cursor-not-allowed disabled:opacity-25 disabled:hover:bg-transparent"
                                     title="Tarea siguiente (→)"
                                     aria-label="Tarea siguiente"
                                 >
@@ -940,7 +936,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                 </button>
                             </div>
                         )}
-                        <button onClick={onClose} className="rounded-lg p-2 text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white" aria-label="Cerrar tarea">
+                        <button onClick={onClose} className="rounded-lg p-2 text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-strong" aria-label="Cerrar tarea">
                             <X className="h-4 w-4" />
                         </button>
                     </div>
@@ -949,12 +945,12 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                 {/* Content */}
                 {!task && !notFound && !error ? (
                     <div className="flex-1 flex items-center justify-center py-12">
-                        <Loader2 className="h-8 w-8 animate-spin text-quepia-cyan" />
+                        <Loader2 className="h-8 w-8 animate-spin text-sys-accent" />
                     </div>
                 ) : task ? (
                     <div className="flex-1 overflow-y-auto overflow-x-hidden">
                         {(error || notFound) && (
-                            <div className="flex items-center justify-between gap-3 border-b border-red-400/20 bg-red-500/[0.06] px-4 py-2 text-xs text-red-200 sm:px-6">
+                            <div className="flex items-center justify-between gap-3 border-b border-sys-danger/20 bg-sys-danger/[0.06] px-4 py-2 text-xs text-sys-danger sm:px-6">
                                 <span>{notFound ? "Esta tarea se eliminó o ya no tenés acceso." : `No se pudo cargar toda la tarea. ${error}`}</span>
                                 {!notFound && <button onClick={() => { void refresh() }} className="shrink-0 font-medium hover:underline">Reintentar</button>}
                             </div>
@@ -975,9 +971,9 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                         aria-label={task.completed ? "Marcar tarea como pendiente" : "Completar tarea"}
                                     >
                                         {task.completed ? (
-                                            <CheckCircle2 className="h-6 w-6 text-emerald-400" />
+                                            <CheckCircle2 className="h-6 w-6 text-sys-ok" />
                                         ) : (
-                                            <Circle className="h-6 w-6 text-white/35 transition-colors hover:text-quepia-cyan" />
+                                            <Circle className="h-6 w-6 text-sys-dim transition-colors hover:text-sys-accent" />
                                         )}
                                     </button>
                                     {editingTitle ? (
@@ -992,15 +988,15 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                 if (e.key === "Escape") { e.preventDefault(); discardDraft("titulo"); setEditingTitle(false) }
                                             }}
                                             autoFocus
-                                            className="flex-1 border-b border-quepia-cyan bg-transparent text-2xl font-semibold leading-tight text-white outline-none"
+                                            className="flex-1 border-b border-sys-accent bg-transparent text-2xl font-semibold leading-tight text-sys-strong outline-none"
                                         />
                                     ) : (
                                         <div className="min-w-0 flex-1">
                                         <h1
                                             onClick={() => setEditingTitle(true)}
                                             className={cn(
-                                                "cursor-text rounded-lg px-1 -mx-1 text-2xl font-semibold leading-tight transition-colors hover:bg-white/[0.03]",
-                                                task.completed ? "text-white/40 line-through" : "text-white"
+                                                "cursor-text rounded-lg px-1 -mx-1 text-2xl font-semibold leading-tight transition-colors hover:bg-sys-line/60",
+                                                task.completed ? "text-sys-dim line-through" : "text-sys-strong"
                                             )}
                                         >
                                             {titleValue.replace(/\*/g, "")}
@@ -1014,9 +1010,9 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                 <div className="grid min-w-0 grid-cols-1 gap-x-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
                                     <div className="flex min-w-0 flex-col">
                                         {/* Description */}
-                                        <div className="mb-5 rounded-2xl border border-[#242a32] bg-[#12161b]">
-                                            <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-2.5">
-                                                <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/40">
+                                        <div className="pb-5">
+                                            <div className="mb-2 flex items-center justify-between gap-2">
+                                                <h3 className="text-[13px] font-semibold text-sys-strong">
                                                     Descripción
                                                 </h3>
                                                 {!editingDesc && (
@@ -1025,7 +1021,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                             <button
                                                                 type="button"
                                                                 onClick={() => setDescReaderOpen(true)}
-                                                                className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] text-white/40 transition-colors hover:bg-white/[0.06] hover:text-white/80"
+                                                                className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-strong"
                                                                 title="Abrir en modo lectura"
                                                             >
                                                                 <Maximize2 className="h-3.5 w-3.5" />
@@ -1035,7 +1031,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                         <button
                                                             type="button"
                                                             onClick={() => setEditingDesc(true)}
-                                                            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] text-white/40 transition-colors hover:bg-white/[0.06] hover:text-white/80"
+                                                            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-strong"
                                                             title="Editar descripción"
                                                         >
                                                             <Pencil className="h-3.5 w-3.5" />
@@ -1045,7 +1041,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                 )}
                                             </div>
 
-                                            <div className="p-4">
+                                            <div>
                                                 {editingDesc ? (
                                                     <textarea
                                                         value={descValue}
@@ -1058,7 +1054,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                         autoFocus
                                                         placeholder="Agregar descripción..."
                                                         rows={Math.min(24, Math.max(6, descValue.split("\n").length + 1))}
-                                                        className="w-full resize-y rounded-xl border border-white/10 bg-black/20 p-3 font-mono text-[12.5px] leading-[1.6] text-white/85 outline-none placeholder:text-white/35 focus:border-quepia-cyan/60"
+                                                        className="w-full resize-y rounded-lg border border-sys-line bg-sys-column p-3 text-[12.5px] leading-[1.6] text-sys-strong outline-none placeholder:text-sys-dim focus:border-sys-accent/60"
                                                     />
                                                 ) : descriptionText ? (
                                                     <div className="relative">
@@ -1070,14 +1066,14 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                         >
                                                             <RichDescription text={descriptionText} />
                                                             {!descExpanded && isLongDescription && (
-                                                                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#12161b] to-transparent" />
+                                                                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-sys-panel to-transparent" />
                                                             )}
                                                         </div>
                                                         {isLongDescription && (
                                                             <button
                                                                 type="button"
                                                                 onClick={() => setDescExpanded((v) => !v)}
-                                                                className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-quepia-cyan/80 transition-colors hover:text-quepia-cyan"
+                                                                className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-sys-accent/80 transition-colors hover:text-sys-accent"
                                                             >
                                                                 <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", descExpanded && "rotate-180")} />
                                                                 {descExpanded ? "Ver menos" : "Ver descripción completa"}
@@ -1088,7 +1084,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                     <button
                                                         type="button"
                                                         onClick={() => setEditingDesc(true)}
-                                                        className="w-full rounded-lg text-left text-[13px] text-white/35 transition-colors hover:text-white/55"
+                                                        className="w-full rounded-lg text-left text-[13px] text-sys-dim transition-colors hover:text-sys-soft"
                                                     >
                                                         Agregá una descripción para que el equipo sepa qué debe entregar.
                                                     </button>
@@ -1098,7 +1094,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                         </div>
                                         {/* Assets sit right under the brief: this is where the work lands. */}
                                         {taskId && task?.project_id && userId && (
-                                            <div className="mb-5 rounded-2xl border border-quepia-cyan/15 bg-[#12161b] p-4 shadow-[inset_0_1px_0_rgba(42,231,228,0.06)] sm:p-5">
+                                            <div className="border-t border-sys-line py-5">
                                                 <AssetPanel
                                                     key={taskId}
                                                     taskId={taskId}
@@ -1121,36 +1117,36 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                             />
                                         )}
                                         {showYoutubePanel && (
-                                            <div className="mb-5 rounded-2xl border border-red-500/20 bg-red-500/5 p-4 sm:p-5">
-                                                <h3 className="mb-3 text-sm font-medium text-white">Ficha YouTube</h3>
+                                            <div className="border-t border-sys-line py-5">
+                                                <h3 className="mb-3 text-[13px] font-semibold text-sys-strong">Ficha YouTube</h3>
 
                                                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                                     <div className="sm:col-span-2">
-                                                        <label className="mb-1 block text-xs text-white/45">Título en YouTube</label>
+                                                        <label className="mb-1 block text-xs text-sys-dim">Título en YouTube</label>
                                                         <input
                                                             type="text"
                                                             {...youtubeInput("title")}
-                                                            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan"
+                                                            className="w-full rounded-lg border border-sys-line bg-sys-column px-3 py-2 text-sm text-sys-strong outline-none focus:border-sys-accent"
                                                             placeholder="Título final para YouTube"
                                                         />
                                                     </div>
 
                                                     <div className="sm:col-span-2">
-                                                        <label className="mb-1 block text-xs text-white/45">Descripción en YouTube</label>
+                                                        <label className="mb-1 block text-xs text-sys-dim">Descripción en YouTube</label>
                                                         <textarea
                                                             {...youtubeInput("description")}
                                                             rows={4}
-                                                            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan resize-y"
+                                                            className="w-full rounded-lg border border-sys-line bg-sys-column px-3 py-2 text-sm text-sys-strong outline-none focus:border-sys-accent resize-y"
                                                             placeholder="Descripción final, enlaces, créditos y llamado a la acción"
                                                         />
                                                     </div>
 
                                                     <div>
-                                                        <label className="mb-1 block text-xs text-white/45">Origen del video</label>
+                                                        <label className="mb-1 block text-xs text-sys-dim">Origen del video</label>
                                                         <select
                                                             value={youtubeData.source_type || "youtube"}
                                                             onChange={(e) => { void saveYoutube("youtube:source_type", { source_type: e.target.value as YoutubeSourceType }) }}
-                                                            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan [color-scheme:dark]"
+                                                            className="w-full rounded-lg border border-sys-line bg-sys-column px-3 py-2 text-sm text-sys-strong outline-none focus:border-sys-accent [color-scheme:dark]"
                                                         >
                                                             <option value="youtube">YouTube</option>
                                                             <option value="drive">Google Drive</option>
@@ -1158,70 +1154,70 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                     </div>
 
                                                     <div>
-                                                        <label className="mb-1 block text-xs text-white/45">Lista de reproducción</label>
+                                                        <label className="mb-1 block text-xs text-sys-dim">Lista de reproducción</label>
                                                         <input
                                                             type="text"
                                                             {...youtubeInput("playlist")}
-                                                            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan"
+                                                            className="w-full rounded-lg border border-sys-line bg-sys-column px-3 py-2 text-sm text-sys-strong outline-none focus:border-sys-accent"
                                                             placeholder="Nombre de la lista"
                                                         />
                                                     </div>
 
                                                     <div className="sm:col-span-2">
-                                                        <label className="mb-1 block text-xs text-white/45">URL fuente (subida)</label>
+                                                        <label className="mb-1 block text-xs text-sys-dim">URL fuente (subida)</label>
                                                         <input
                                                             type="url"
                                                             {...youtubeInput("source_url")}
-                                                            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan"
+                                                            className="w-full rounded-lg border border-sys-line bg-sys-column px-3 py-2 text-sm text-sys-strong outline-none focus:border-sys-accent"
                                                             placeholder="https://drive.google.com/... o https://studio.youtube.com/..."
                                                         />
                                                     </div>
 
                                                     <div className="sm:col-span-2">
-                                                        <label className="mb-1 block text-xs text-white/45">URL publicada</label>
+                                                        <label className="mb-1 block text-xs text-sys-dim">URL publicada</label>
                                                         <input
                                                             type="url"
                                                             {...youtubeInput("published_url")}
-                                                            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan"
+                                                            className="w-full rounded-lg border border-sys-line bg-sys-column px-3 py-2 text-sm text-sys-strong outline-none focus:border-sys-accent"
                                                             placeholder="https://www.youtube.com/watch?v=..."
                                                         />
                                                     </div>
 
                                                     <div>
-                                                        <label className="mb-1 block text-xs text-white/45">Programado para (hora de Córdoba)</label>
+                                                        <label className="mb-1 block text-xs text-sys-dim">Programado para (hora de Córdoba)</label>
                                                         <input
                                                             type="datetime-local"
                                                             {...youtubeInput("scheduled_at")}
-                                                            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan [color-scheme:dark]"
+                                                            className="w-full rounded-lg border border-sys-line bg-sys-column px-3 py-2 text-sm text-sys-strong outline-none focus:border-sys-accent [color-scheme:dark]"
                                                         />
                                                     </div>
 
                                                     <div>
-                                                        <label className="mb-1 block text-xs text-white/45">Etiquetas (separadas por comas)</label>
+                                                        <label className="mb-1 block text-xs text-sys-dim">Etiquetas (separadas por comas)</label>
                                                         <input
                                                             type="text"
                                                             {...youtubeInput("tags")}
-                                                            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-quepia-cyan"
+                                                            className="w-full rounded-lg border border-sys-line bg-sys-column px-3 py-2 text-sm text-sys-strong outline-none focus:border-sys-accent"
                                                             placeholder="seo, growth, tutorial"
                                                         />
                                                     </div>
                                                 </div>
 
                                                 <div className="mt-4">
-                                                    <p className="mb-2 text-xs text-white/45">Miniatura</p>
+                                                    <p className="mb-2 text-xs text-sys-dim">Miniatura</p>
                                                     <div className="flex flex-wrap items-center gap-3">
                                                         {youtubeThumbPreviewUrl ? (
                                                             <img
                                                                 src={youtubeThumbPreviewUrl}
                                                                 alt="Miniatura de YouTube"
-                                                                className="h-20 w-36 rounded-md border border-white/10 object-cover"
+                                                                className="h-20 w-36 rounded-md border border-sys-line object-cover"
                                                             />
                                                         ) : (
-                                                            <div className="flex h-20 w-36 items-center justify-center rounded-md border border-dashed border-white/20 text-xs text-white/35">
+                                                            <div className="flex h-20 w-36 items-center justify-center rounded-md border border-dashed border-sys-line text-xs text-sys-dim">
                                                                 Sin miniatura
                                                             </div>
                                                         )}
-                                                        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-white/70 hover:bg-white/[0.08]">
+                                                        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-sys-line bg-sys-column px-3 py-2 text-xs text-sys-soft hover:bg-sys-line/60">
                                                             <Paperclip className="h-3.5 w-3.5" />
                                                             {uploadingYoutubeThumb ? "Subiendo..." : "Subir miniatura"}
                                                             <input
@@ -1238,7 +1234,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                         {(youtubeData.thumbnail_path || youtubeData.thumbnail_url) && (
                                                             <button
                                                                 onClick={() => { void saveYoutube("youtube:thumbnail", { thumbnail_path: null, thumbnail_url: null }) }}
-                                                                className="rounded-lg border border-white/10 px-3 py-2 text-xs text-white/50 hover:bg-white/[0.06] hover:text-white/80"
+                                                                className="rounded-lg border border-sys-line px-3 py-2 text-xs text-sys-dim hover:bg-sys-line/60 hover:text-sys-strong"
                                                             >
                                                                 Quitar
                                                             </button>
@@ -1250,12 +1246,9 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                     </div>
                                     <div className="flex min-w-0 flex-col">
                                         {/* Social Media Copy */}
-                                        <div className="mb-5 rounded-2xl border border-[#242a32] bg-[#12161b] p-4 sm:p-5">
-                                            <h3 className="mb-4 flex items-center justify-between gap-2 text-sm font-semibold text-white/90">
-                                                <span className="flex items-center gap-2">
-                                                    <Sparkles className="h-4 w-4 text-quepia-cyan" />
-                                                    Copy / SEO
-                                                </span>
+                                        <div className="border-t border-sys-line py-5 lg:border-t-0 lg:pt-0">
+                                            <h3 className="mb-3 flex items-center justify-between gap-2 text-[13px] font-semibold text-sys-strong">
+                                                <span>Copy / SEO</span>
                                                 <span className="flex items-center gap-1.5">
                                                     <button
                                                         type="button"
@@ -1264,8 +1257,8 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                         className={cn(
                                                             "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
                                                             copiedCopy
-                                                                ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
-                                                                : "border-white/10 text-white/45 hover:border-white/25 hover:text-white/80",
+                                                                ? "border-sys-ok/40 bg-sys-ok/10 text-sys-ok"
+                                                                : "border-sys-line text-sys-dim hover:border-sys-dim hover:text-sys-strong",
                                                             !socialCopyValue.trim() && "cursor-not-allowed opacity-40"
                                                         )}
                                                         title="Copiar el copy al portapapeles"
@@ -1279,8 +1272,8 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                         className={cn(
                                                             "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
                                                             showCopilot
-                                                                ? "border-quepia-cyan/40 bg-quepia-cyan/10 text-quepia-cyan"
-                                                                : "border-white/10 text-white/45 hover:border-quepia-cyan/30 hover:text-quepia-cyan"
+                                                                ? "border-sys-accent/40 bg-sys-accent/10 text-sys-accent"
+                                                                : "border-sys-line text-sys-dim hover:border-sys-accent/30 hover:text-sys-accent"
                                                         )}
                                                     >
                                                         <Sparkles className="h-3.5 w-3.5" />
@@ -1299,45 +1292,45 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                     autoFocus
                                                     placeholder="Escribir copy para redes..."
                                                     rows={Math.min(18, Math.max(4, socialCopyValue.split("\n").length + 1))}
-                                                    className="w-full resize-none rounded-xl border border-white/10 bg-black/10 p-3 font-mono text-sm leading-relaxed text-white/85 outline-none placeholder:text-white/35 focus:border-quepia-cyan/60"
+                                                    className="w-full resize-none rounded-lg border border-sys-line bg-sys-column p-3 text-sm leading-relaxed text-sys-strong outline-none placeholder:text-sys-dim focus:border-sys-accent/60"
                                                 />
                                             ) : (
                                                 <div
                                                     onClick={() => setEditingSocialCopy(true)}
-                                                    className="min-h-[56px] cursor-text whitespace-pre-wrap rounded-xl border border-transparent bg-black/10 p-3 font-mono text-sm leading-relaxed text-white/65 transition-colors hover:border-white/[0.07] hover:text-white/80"
+                                                    className="min-h-[56px] cursor-text whitespace-pre-wrap rounded-lg border border-transparent bg-sys-column p-3 text-sm leading-relaxed text-sys-soft transition-colors hover:border-sys-dim hover:text-sys-strong"
                                                 >
                                                     {socialCopyValue || (
-                                                        <span className="font-sans text-white/35">Agregá el copy o usá el Copiloto IA para crear una primera versión.</span>
+                                                        <span className="font-sans text-sys-dim">Agregá el copy o usá el Copiloto IA para crear una primera versión.</span>
                                                     )}
                                                 </div>
                                             )}
                                             {draftNotice("social_copy", editingSocialCopy)}
                                             {showCopilot && (
-                                                <div className="mt-4 rounded-xl border border-quepia-cyan/20 bg-quepia-cyan/[0.04] p-3">
-                                                    <div className="mb-3 rounded-lg border border-white/[0.07] bg-black/15 p-2.5">
+                                                <div className="mt-4 rounded-lg border border-sys-accent/20 bg-sys-accent/[0.04] p-3">
+                                                    <div className="mb-3 rounded-lg border border-sys-line bg-sys-column p-2.5">
                                                         <div className="mb-2 flex items-center justify-between gap-2">
-                                                            <span className="text-[11px] font-medium uppercase tracking-wide text-white/45">
+                                                            <span className="text-[11px] font-medium text-sys-dim">
                                                                 Contexto visual
                                                             </span>
                                                             {!copilotAssetsLoading && copilotAssets.length > 0 && (
-                                                                <span className="text-[11px] text-white/30">
+                                                                <span className="text-[11px] text-sys-dim">
                                                                     {(selectedCopilotAssetIds || []).length}/{copilotAssets.length} seleccionados
                                                                 </span>
                                                             )}
                                                         </div>
 
                                                         {copilotAssetsLoading ? (
-                                                            <div className="flex items-center gap-2 text-xs text-white/35">
+                                                            <div className="flex items-center gap-2 text-xs text-sys-dim">
                                                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                                                 Buscando assets de la tarea…
                                                             </div>
                                                         ) : copilotAssetsError ? (
-                                                            <div className="flex items-center justify-between gap-3 text-xs text-red-300">
+                                                            <div className="flex items-center justify-between gap-3 text-xs text-sys-danger">
                                                                 <span>{copilotAssetsError}</span>
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => void loadCopilotAssets()}
-                                                                    className="shrink-0 rounded-md border border-red-300/20 px-2 py-1 text-[11px] transition-colors hover:bg-red-300/10"
+                                                                    className="shrink-0 rounded-md border border-sys-danger/20 px-2 py-1 text-[11px] transition-colors hover:bg-sys-danger/10"
                                                                 >
                                                                     Reintentar
                                                                 </button>
@@ -1356,19 +1349,19 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                                                 className={cn(
                                                                                     "inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-colors",
                                                                                     isSelected
-                                                                                        ? "border-quepia-cyan/35 bg-quepia-cyan/10 text-white/75"
-                                                                                        : "border-white/[0.07] bg-white/[0.02] text-white/30"
+                                                                                        ? "border-sys-accent/35 bg-sys-accent/10 text-sys-soft"
+                                                                                        : "border-sys-line bg-sys-column text-sys-dim"
                                                                                 )}
                                                                             >
-                                                                                {isSelected ? <Check className="h-3 w-3 text-quepia-cyan" /> : <Paperclip className="h-3 w-3" />}
+                                                                                {isSelected ? <Check className="h-3 w-3 text-sys-accent" /> : <Paperclip className="h-3 w-3" />}
                                                                                 <span className="truncate">{asset.name}</span>
                                                                                 {asset.assetType === "carousel" && (
-                                                                                    <span className="text-white/25">#{asset.groupOrder + 1}</span>
+                                                                                    <span className="text-sys-dim">#{asset.groupOrder + 1}</span>
                                                                                 )}
                                                                                 <span
                                                                                     className={cn(
                                                                                         "h-1.5 w-1.5 shrink-0 rounded-full",
-                                                                                        asset.status === "ready" ? "bg-emerald-400" : "bg-amber-300/70"
+                                                                                        asset.status === "ready" ? "bg-sys-ok" : "bg-sys-warn/70"
                                                                                     )}
                                                                                     title={asset.status === "ready" ? "Análisis listo" : "Se analizará al generar"}
                                                                                 />
@@ -1376,15 +1369,15 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                                         )
                                                                     })}
                                                                 </div>
-                                                                <p className="mt-2 text-[10px] leading-relaxed text-white/25">
+                                                                <p className="mt-2 text-[11px] leading-relaxed text-sys-dim">
                                                                     Verde: análisis guardado. Amarillo: se analizará al generar. La versión más reciente de cada asset es la que se usa.
                                                                 </p>
-                                                                <p className="mt-1.5 text-[10px] leading-relaxed text-quepia-cyan/60">
+                                                                <p className="mt-1.5 text-[11px] leading-relaxed text-sys-accent/60">
                                                                     Los assets seleccionados definen el tema y los datos del copy; el brief aporta tono y dirección.
                                                                 </p>
                                                             </>
                                                         ) : (
-                                                            <p className="text-xs text-white/30">
+                                                            <p className="text-xs text-sys-dim">
                                                                 No hay assets adjuntos. El Copiloto usará el título, el brief y el copy disponible.
                                                             </p>
                                                         )}
@@ -1397,7 +1390,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                                 type="button"
                                                                 onClick={() => void runCopilot(action.id)}
                                                                 disabled={copilotAction !== null || copilotAssetsLoading || selectedCopilotAssetIds === null}
-                                                                className="rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs text-white/65 transition-colors hover:border-quepia-cyan/30 hover:text-white disabled:opacity-40"
+                                                                className="rounded-md border border-sys-line bg-sys-column px-2.5 py-1.5 text-xs text-sys-soft transition-colors hover:border-sys-accent/30 hover:text-sys-strong disabled:opacity-40"
                                                             >
                                                                 {copilotAction === action.id && <Loader2 className="mr-1 inline h-3 w-3 animate-spin" />}
                                                                 {action.label}
@@ -1406,15 +1399,15 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                     </div>
 
                                                     {(copilotResult || copilotAction) && (
-                                                        <div className="rounded-lg border border-white/[0.08] bg-black/20 p-3">
-                                                            <div className="min-h-16 whitespace-pre-wrap text-sm leading-relaxed text-white/70">
-                                                                {copilotResult || <span className="text-white/35">Preparando propuesta…</span>}
+                                                        <div className="rounded-lg border border-sys-line bg-sys-column p-3">
+                                                            <div className="min-h-16 whitespace-pre-wrap text-sm leading-relaxed text-sys-soft">
+                                                                {copilotResult || <span className="text-sys-dim">Preparando propuesta…</span>}
                                                             </div>
                                                             {copilotResult && !copilotAction && (
-                                                                <div className="mt-3 border-t border-white/[0.06] pt-3">
+                                                                <div className="mt-3 border-t border-sys-line pt-3">
                                                                     {copilotResultAction !== "review" && (
                                                                         <div className="mb-3">
-                                                                            <label className="mb-1.5 block text-[11px] font-medium text-white/40">
+                                                                            <label className="mb-1.5 block text-[11px] font-medium text-sys-dim">
                                                                                 ¿Qué querés cambiar de este copy?
                                                                             </label>
                                                                             <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -1427,13 +1420,13 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                                                     rows={2}
                                                                                     maxLength={2000}
                                                                                     placeholder="Ej: hacelo más corto, menos comercial y sin hashtags…"
-                                                                                    className="min-h-16 flex-1 resize-none rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-2 text-xs text-white/70 outline-none placeholder:text-white/20 focus:border-quepia-cyan/40"
+                                                                                    className="min-h-16 flex-1 resize-none rounded-md border border-sys-line bg-sys-column px-2.5 py-2 text-xs text-sys-soft outline-none placeholder:text-sys-dim focus:border-sys-accent/40"
                                                                                 />
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={reviseCopilotResult}
                                                                                     disabled={!copilotFeedback.trim()}
-                                                                                    className="rounded-md border border-quepia-cyan/30 bg-quepia-cyan/10 px-3 py-2 text-xs font-medium text-quepia-cyan hover:bg-quepia-cyan/15 disabled:cursor-not-allowed disabled:opacity-35"
+                                                                                    className="rounded-md border border-sys-accent/30 bg-sys-accent/10 px-3 py-2 text-xs font-medium text-sys-accent hover:bg-sys-accent/15 disabled:cursor-not-allowed disabled:opacity-35"
                                                                                 >
                                                                                     Mejorar con feedback
                                                                                 </button>
@@ -1444,7 +1437,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                                         <button
                                                                             type="button"
                                                                             onClick={() => setCopilotResult("")}
-                                                                            className="px-2 py-1 text-xs text-white/40 hover:text-white/70"
+                                                                            className="px-2 py-1 text-xs text-sys-dim hover:text-sys-soft"
                                                                         >
                                                                             Descartar
                                                                         </button>
@@ -1452,7 +1445,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                                             <button
                                                                                 type="button"
                                                                                 onClick={() => void applyCopilotResult()}
-                                                                                className="rounded-md bg-quepia-cyan px-3 py-1.5 text-xs font-medium text-black hover:bg-quepia-cyan/90"
+                                                                                className="rounded-md bg-sys-accent px-3 py-1.5 text-xs font-medium text-sys-on hover:bg-sys-accent/90"
                                                                             >
                                                                                 Aplicar al copy
                                                                             </button>
@@ -1464,27 +1457,26 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                     )}
 
                                                     {copilotError && (
-                                                        <p className="mt-2 text-xs text-red-300">{copilotError}</p>
+                                                        <p className="mt-2 text-xs text-sys-danger">{copilotError}</p>
                                                     )}
                                                     {!copilotAction && (copilotAssetsUsed > 0 || copilotAssetsFailed > 0) && (
-                                                        <p className="mt-2 text-[11px] text-white/30">
+                                                        <p className="mt-2 text-[11px] text-sys-dim">
                                                             {copilotAssetsUsed > 0 && `${copilotAssetsUsed} asset(s) usados como fuente visual principal.`}
                                                             {copilotGroundingVerified && " Copy verificado contra esos assets."}
                                                             {copilotAssetsFailed > 0 && ` ${copilotAssetsFailed} no pudieron analizarse.`}
                                                         </p>
                                                     )}
-                                                    <p className="mt-2 text-[11px] text-white/25">La IA nunca modifica el copy sin tu aprobación.</p>
+                                                    <p className="mt-2 text-[11px] text-sys-dim">La IA nunca modifica el copy sin tu aprobación.</p>
                                                 </div>
                                             )}
                                         </div>
                                         {/* Subtasks: a dense checklist, not a section that competes with the work itself. */}
-                                        <div className="mb-4 rounded-xl border border-[#242a32] bg-[#12161b] px-3 py-2.5">
+                                        <div className="border-t border-sys-line py-5">
                                             <div className="flex items-center justify-between gap-2">
                                                 <div className="flex min-w-0 items-center gap-2">
-                                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-white/35" />
-                                                    <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/45">Subtareas</span>
+                                                    <span className="text-[13px] font-semibold text-sys-strong">Subtareas</span>
                                                     {subtasks.length > 0 && (
-                                                        <span className="font-mono text-[11px] text-white/30">
+                                                        <span className="text-[12px] tabular-nums text-sys-dim">
                                                             {completedSubtasks.length}/{subtasks.length}
                                                         </span>
                                                     )}
@@ -1493,7 +1485,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                     {completedSubtasks.length > 0 && (
                                                         <button
                                                             onClick={() => setShowCompletedSubtasks(!showCompletedSubtasks)}
-                                                            className="text-[11px] text-white/30 transition-colors hover:text-white/60"
+                                                            className="text-[11px] text-sys-dim transition-colors hover:text-sys-soft"
                                                         >
                                                             {showCompletedSubtasks ? "Ocultar" : "Ver"} hechas
                                                         </button>
@@ -1501,7 +1493,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                     {!isAddingSubtask && (
                                                         <button
                                                             onClick={() => setIsAddingSubtask(true)}
-                                                            className="flex h-6 w-6 items-center justify-center rounded-md text-white/35 transition-colors hover:bg-white/[0.06] hover:text-quepia-cyan"
+                                                            className="flex h-6 w-6 items-center justify-center rounded-md text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-accent"
                                                             title="Agregar sub-tarea"
                                                             aria-label="Agregar sub-tarea"
                                                         >
@@ -1512,9 +1504,9 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                             </div>
 
                                             {subtasks.length > 0 && (
-                                                <div className="mt-2 h-[2px] overflow-hidden rounded-full bg-white/[0.06]">
+                                                <div className="mt-2 h-[2px] overflow-hidden rounded-full bg-sys-line">
                                                     <div
-                                                        className="h-full rounded-full bg-emerald-400/60 transition-all duration-300"
+                                                        className="h-full rounded-full bg-sys-ok/60 transition-all duration-300"
                                                         style={{ width: `${(completedSubtasks.length / subtasks.length) * 100}%` }}
                                                     />
                                                 </div>
@@ -1522,7 +1514,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
 
                                             {isAddingSubtask && (
                                                 <div className="mt-2 flex items-center gap-2">
-                                                    <Circle className="h-3.5 w-3.5 shrink-0 text-white/25" />
+                                                    <Circle className="h-3.5 w-3.5 shrink-0 text-sys-dim" />
                                                     <input
                                                         type="text"
                                                         placeholder="Título de sub-tarea"
@@ -1536,12 +1528,12 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                             if (e.key === "Escape") { e.preventDefault(); setIsAddingSubtask(false); clearTaskDraft(taskId, "subtask") }
                                                         }}
                                                         autoFocus
-                                                        className="flex-1 border-b border-white/15 bg-transparent px-1 py-0.5 text-[13px] text-white outline-none transition-colors placeholder:text-white/25 focus:border-quepia-cyan"
+                                                        className="flex-1 border-b border-sys-line bg-transparent px-1 py-0.5 text-[13px] text-sys-strong outline-none transition-colors placeholder:text-sys-dim focus:border-sys-accent"
                                                     />
                                                     <button
                                                         onClick={handleAddSubtask}
                                                         disabled={!newSubtaskTitle.trim() || sending.has("subtask")}
-                                                        className="rounded bg-quepia-cyan px-2 py-1 text-[11px] font-medium text-black disabled:opacity-50"
+                                                        className="rounded bg-sys-accent px-2 py-1 text-[11px] font-medium text-sys-on disabled:opacity-50"
                                                     >
                                                         Agregar
                                                     </button>
@@ -1578,17 +1570,16 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                         </div>
 
                                         {/* Links */}
-                                        <div className="mb-5 rounded-2xl border border-[#242a32] bg-[#12161b] p-4 sm:p-5">
+                                        <div className="border-t border-sys-line py-5">
                                             <div className="mb-3 flex items-center justify-between gap-3">
                                                 <div className="flex items-center gap-2">
-                                                    <Link2 className="h-4 w-4 text-white/45" />
-                                                    <h3 className="text-sm font-semibold text-white/90">Enlaces</h3>
+                                                    <h3 className="text-[13px] font-semibold text-sys-strong">Enlaces</h3>
                                                     {links.length > 0 && (
-                                                        <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] text-white/45">{links.length}</span>
+                                                        <span className="text-[12px] tabular-nums text-sys-dim">{links.length}</span>
                                                     )}
                                                 </div>
                                                 {!isAddingLink && (
-                                                    <button onClick={() => setIsAddingLink(true)} className="flex items-center gap-1 text-xs font-medium text-quepia-cyan/80 transition-colors hover:text-quepia-cyan">
+                                                    <button onClick={() => setIsAddingLink(true)} className="flex items-center gap-1 text-xs font-medium text-sys-accent/80 transition-colors hover:text-sys-accent">
                                                         <Plus className="h-3.5 w-3.5" /> Agregar
                                                     </button>
                                                 )}
@@ -1597,31 +1588,31 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                             {links.length > 0 ? (
                                                 <div className="mb-3 min-w-0 space-y-1">
                                                     {links.map((link) => (
-                                                        <div key={link.id} className="group flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/[0.03]">
+                                                        <div key={link.id} className="group flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-sys-line/60">
                                                             <a
                                                                 href={link.url}
                                                                 target="_blank"
                                                                 rel="noopener noreferrer"
                                                                 title={link.url}
-                                                                className="flex min-w-0 flex-1 items-center gap-2 text-sm text-quepia-cyan hover:underline"
+                                                                className="flex min-w-0 flex-1 items-center gap-2 text-sm text-sys-accent hover:underline"
                                                             >
                                                                 <ArrowUpRight className="h-4 w-4 shrink-0" />
                                                                 <span className="block min-w-0 truncate">{link.titulo || link.url}</span>
                                                             </a>
                                                             <button
                                                                 onClick={() => { void handleDeleteLink(link.id) }}
-                                                                className="shrink-0 rounded p-1 opacity-0 transition-all hover:bg-white/[0.06] focus-visible:opacity-100 group-hover:opacity-100"
+                                                                className="shrink-0 rounded p-1 opacity-0 transition-all hover:bg-sys-line/60 focus-visible:opacity-100 group-hover:opacity-100"
                                                                 aria-label="Eliminar enlace"
                                                             >
-                                                                <Trash2 className="h-3 w-3 text-white/40" />
+                                                                <Trash2 className="h-3 w-3 text-sys-dim" />
                                                             </button>
                                                         </div>
                                                     ))}
                                                 </div>
                                             ) : !loaded ? (
-                                                <p className="text-xs text-white/25">Cargando…</p>
+                                                <p className="text-xs text-sys-dim">Cargando…</p>
                                             ) : !isAddingLink ? (
-                                                <p className="text-xs text-white/35">Agregá documentos, referencias o recursos relacionados con la tarea.</p>
+                                                <p className="text-xs text-sys-dim">Agregá documentos, referencias o recursos relacionados con la tarea.</p>
                                             ) : null}
 
                                             {isAddingLink && (
@@ -1636,37 +1627,36 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                             if (e.key === "Escape") { e.preventDefault(); setIsAddingLink(false); clearTaskDraft(taskId, "link") }
                                                         }}
                                                         autoFocus
-                                                        className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/10 px-3 py-2 text-sm text-white outline-none placeholder:text-white/30 focus:border-quepia-cyan"
+                                                        className="min-w-0 flex-1 rounded-lg border border-sys-line bg-sys-column px-3 py-2 text-sm text-sys-strong outline-none placeholder:text-sys-dim focus:border-sys-accent"
                                                     />
-                                                    <button onClick={() => { void handleAddLink() }} disabled={!newLinkUrl.trim() || sending.has("link")} className="rounded-lg bg-quepia-cyan px-3 py-2 text-xs font-medium text-black disabled:opacity-50">Agregar</button>
-                                                    <button onClick={() => { setIsAddingLink(false); clearTaskDraft(taskId, "link") }} className="px-2 py-2 text-xs text-white/50 hover:text-white/70">Cancelar</button>
+                                                    <button onClick={() => { void handleAddLink() }} disabled={!newLinkUrl.trim() || sending.has("link")} className="rounded-lg bg-sys-accent px-3 py-2 text-xs font-medium text-sys-on disabled:opacity-50">Agregar</button>
+                                                    <button onClick={() => { setIsAddingLink(false); clearTaskDraft(taskId, "link") }} className="px-2 py-2 text-xs text-sys-dim hover:text-sys-soft">Cancelar</button>
                                                 </div>
                                             )}
                                         </div>
 
                                         {/* Dependencies Section */}
-                                        <div className="mb-5 rounded-2xl border border-[#242a32] bg-[#12161b] p-4 sm:p-5">
+                                        <div className="border-t border-sys-line py-5">
                                             <div className="flex items-center justify-between mb-3">
-                                                <span className="flex items-center gap-2 text-sm font-semibold text-white/90">
-                                                    <GitBranch className="h-4 w-4 text-white/45" />
+                                                <span className="text-[13px] font-semibold text-sys-strong">
                                                     Dependencias
                                                 </span>
                                                 <button
                                                     onClick={() => setShowAddDep(!showAddDep)}
-                                                    className="text-xs text-quepia-cyan/80 hover:text-quepia-cyan transition-colors"
+                                                    className="text-xs text-sys-accent/80 hover:text-sys-accent transition-colors"
                                                 >
                                                     {showAddDep ? "Cerrar" : "+ Agregar"}
                                                 </button>
                                             </div>
 
                                             {showAddDep && (
-                                                <div className="mb-3 bg-white/[0.03] border border-white/[0.06] rounded-lg p-3">
+                                                <div className="mb-3 bg-sys-column border border-sys-line rounded-lg p-3">
                                                     <input
                                                         type="text"
                                                         placeholder="Buscar tarea..."
                                                         value={depSearchQuery}
                                                         onChange={(e) => setDepSearchQuery(e.target.value)}
-                                                        className="w-full px-2 py-1.5 text-sm bg-transparent border-b border-white/10 text-white placeholder:text-white/30 outline-none focus:border-quepia-cyan mb-2"
+                                                        className="w-full px-2 py-1.5 text-sm bg-transparent border-b border-sys-line text-sys-strong placeholder:text-sys-dim outline-none focus:border-sys-accent mb-2"
                                                     />
                                                     <div className="max-h-32 overflow-y-auto space-y-0.5">
                                                         {task?.project_id && (
@@ -1688,7 +1678,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
 
                                             {dependencies.length > 0 ? (
                                                 <div className="space-y-1">
-                                                    <p className="text-[10px] text-white/25 uppercase tracking-wider mb-1">Depende de:</p>
+                                                    <p className="text-[11px] text-sys-dimr mb-1">Depende de:</p>
                                                     {dependencies.map(dep => (
                                                         <DepItem
                                                             key={dep.id}
@@ -1703,14 +1693,14 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                     ))}
                                                 </div>
                                             ) : !loaded ? (
-                                                <p className="text-xs text-white/25">Cargando…</p>
+                                                <p className="text-xs text-sys-dim">Cargando…</p>
                                             ) : !showAddDep ? (
-                                                <p className="text-xs text-white/35">Esta tarea puede comenzar sin esperar a otra.</p>
+                                                <p className="text-xs text-sys-dim">Esta tarea puede comenzar sin esperar a otra.</p>
                                             ) : null}
 
                                             {dependents.length > 0 && (
                                                 <div className="space-y-1 mt-3">
-                                                    <p className="text-[10px] text-white/25 uppercase tracking-wider mb-1">Bloquea a:</p>
+                                                    <p className="text-[11px] text-sys-dimr mb-1">Bloquea a:</p>
                                                     {dependents.map(dep => (
                                                         <DepItem key={dep.id} title={dep.task?.titulo} completed={dep.task?.completed} onOpen={() => goToTask(dep.task_id)} />
                                                     ))}
@@ -1718,14 +1708,13 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                             )}
                                         </div>
                                         {/* Comments Section */}
-                                        <div className="mb-1 rounded-2xl border border-[#242a32] bg-[#12161b] p-4 sm:p-5">
+                                        <div className="border-t border-sys-line py-5">
                                             <div className="mb-4 flex items-center justify-between gap-3">
-                                                <h3 className="flex items-center gap-2 text-sm font-semibold text-white/90">
-                                                    <Send className="h-4 w-4 text-white/45" />
+                                                <h3 className="text-[13px] font-semibold text-sys-strong">
                                                     Comentarios
                                                 </h3>
                                                 {comments.length > 0 && (
-                                                    <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] text-white/45">{comments.length}</span>
+                                                    <span className="text-[12px] tabular-nums text-sys-dim">{comments.length}</span>
                                                 )}
                                             </div>
 
@@ -1741,37 +1730,37 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                                 fallbackLabel={getCommentInitials(c)}
                                                                 fallbackClassName={
                                                                     c.is_client
-                                                                        ? "bg-gradient-to-br from-amber-400/80 to-orange-500/80"
+                                                                        ? "bg-sys-line"
                                                                         : undefined
                                                                 }
                                                             />
                                                             <div className="flex-1 min-w-0">
                                                                 <div className="flex items-center gap-2">
-                                                                    <span className="text-sm font-medium text-white/80">{getCommentAuthorName(c)}</span>
+                                                                    <span className="text-sm font-medium text-sys-strong">{getCommentAuthorName(c)}</span>
                                                                     {c.is_client && (
-                                                                        <span className="rounded-full border border-amber-400/25 bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-200">
+                                                                        <span className="rounded-full border border-sys-warn/25 bg-sys-warn/10 px-2 py-0.5 text-[11px] font-medium text-sys-warn">
                                                                             Cliente
                                                                         </span>
                                                                     )}
                                                                     {getCommentSourceLabel(c.source) && (
-                                                                        <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-white/45">
+                                                                        <span className="rounded-full border border-sys-line bg-sys-column px-2 py-0.5 text-[11px] font-medium text-sys-dim">
                                                                             {getCommentSourceLabel(c.source)}
                                                                         </span>
                                                                     )}
                                                                     {getCommentAssetLabel(c) && (
-                                                                        <span className="rounded-full border border-cyan-400/20 bg-cyan-400/10 px-2 py-0.5 text-[10px] font-medium text-cyan-100/85">
+                                                                        <span className="rounded-full border border-sys-line bg-sys-line px-2 py-0.5 text-[11px] font-medium text-sys-soft">
                                                                             {getCommentAssetLabel(c)}
                                                                         </span>
                                                                     )}
-                                                                    <span className="text-xs text-white/25">
+                                                                    <span className="text-xs text-sys-dim">
                                                                         {new Date(c.created_at).toLocaleDateString("es-AR", { timeZone: "America/Argentina/Cordoba" })}
                                                                     </span>
                                                                 </div>
-                                                                <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-white/65">{c.contenido}</p>
+                                                                <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-sys-soft">{c.contenido}</p>
                                                             </div>
                                                             {c.user_id && c.user_id === userId && (
-                                                                <button onClick={() => { void handleDeleteComment(c.id) }} aria-label="Eliminar comentario" className="p-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 hover:bg-white/[0.06] rounded transition-all">
-                                                                    <Trash2 className="h-3 w-3 text-white/30" />
+                                                                <button onClick={() => { void handleDeleteComment(c.id) }} aria-label="Eliminar comentario" className="p-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 hover:bg-sys-line/60 rounded transition-all">
+                                                                    <Trash2 className="h-3 w-3 text-sys-dim" />
                                                                 </button>
                                                             )}
                                                         </div>
@@ -1797,22 +1786,22 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                         onKeyDown={(e) => {
                                                             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void handleAddComment() }
                                                         }}
-                                                        className="w-full rounded-xl border border-white/[0.09] bg-black/10 px-3 py-2.5 pr-12 text-sm text-white outline-none transition-colors placeholder:text-white/35 focus:border-quepia-cyan/50"
+                                                        className="w-full rounded-lg border border-sys-line bg-sys-column px-3 py-2.5 pr-12 text-sm text-sys-strong outline-none transition-colors placeholder:text-sys-dim focus:border-sys-accent/50"
                                                     />
                                                     <button
                                                         onClick={() => { void handleAddComment() }}
                                                         disabled={!comment.trim() || sending.has("comment")}
                                                         aria-label="Enviar comentario"
-                                                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-white/[0.06] rounded transition-colors disabled:opacity-30"
+                                                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-sys-line/60 rounded transition-colors disabled:opacity-30"
                                                     >
                                                         {sending.has("comment")
-                                                            ? <Loader2 className="h-4 w-4 animate-spin text-white/50" />
-                                                            : <Send className="h-4 w-4 text-quepia-cyan" />}
+                                                            ? <Loader2 className="h-4 w-4 animate-spin text-sys-dim" />
+                                                            : <Send className="h-4 w-4 text-sys-accent" />}
                                                     </button>
                                                 </div>
                                             </div>
                                             {commentError && (
-                                                <p className="mt-2 pl-10 text-xs text-red-300">
+                                                <p className="mt-2 pl-10 text-xs text-sys-danger">
                                                     No se envió. {commentError}{" "}
                                                     <button type="button" onClick={() => { void handleAddComment() }} className="font-medium underline">Reintentar</button>
                                                 </p>
@@ -1823,10 +1812,10 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                             </div>
 
                             {/* Sidebar */}
-                            <div className="w-full border-t border-[#252b33] bg-[#101318] p-4 md:sticky md:top-0 md:w-72 md:self-start md:border-l md:border-t-0 sm:p-5">
+                            <div className="w-full shrink-0 border-t border-sys-line md:w-72 md:border-l md:border-t-0">
+                            <div className="p-4 md:sticky md:top-0 sm:p-5">
                                 <div className="mb-4 flex items-center justify-between">
-                                    <h2 className="text-xs font-semibold uppercase tracking-[0.12em] text-white/45">Propiedades</h2>
-                                    <span className="text-[11px] text-white/25">Clic para editar</span>
+                                    <h2 className="text-[13px] font-semibold text-sys-strong">Propiedades</h2>
                                 </div>
                                 <div className="space-y-1.5">
                                     {/* Parent Task - Only shown if this task was converted from a subtask */}
@@ -1834,7 +1823,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                         <SidebarField label="Convertida desde">
                                             <button
                                                 onClick={() => goToTask(task.parent_task_id)}
-                                                className="flex items-center gap-2 text-sm text-quepia-cyan hover:text-quepia-cyan/80 hover:bg-quepia-cyan/10 rounded px-1 -mx-1 py-0.5 transition-colors w-full text-left group"
+                                                className="flex items-center gap-2 text-sm text-sys-accent hover:text-sys-accent/80 hover:bg-sys-accent/10 rounded px-1 -mx-1 py-0.5 transition-colors w-full text-left group"
                                                 title="Ver tarea padre"
                                             >
                                                 <GitBranch className="h-4 w-4" />
@@ -1848,8 +1837,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
 
                                     {/* Project */}
                                     <SidebarField label="Proyecto">
-                                        <div className="flex items-center gap-2 text-sm text-white/70">
-                                            <Hash className="h-4 w-4 text-quepia-cyan" />
+                                        <div className="flex items-center gap-2 text-sm text-sys-soft">
                                             <span>{task.project?.nombre || "—"}</span>
                                         </div>
                                     </SidebarField>
@@ -1859,7 +1847,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                         <div className="relative">
                                             <button
                                                 onClick={() => setShowAssigneeMenu(!showAssigneeMenu)}
-                                                className="flex items-center gap-2 hover:bg-white/[0.04] rounded px-1 -mx-1 py-0.5 transition-colors w-full"
+                                                className="flex items-center gap-2 hover:bg-sys-line/60 rounded px-1 -mx-1 py-0.5 transition-colors w-full"
                                             >
                                                 {task.assignee ? (
                                                     <>
@@ -1869,10 +1857,10 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                             size={24}
                                                             fontSize={10}
                                                         />
-                                                        <span className="text-sm text-white/70">{task.assignee.nombre}</span>
+                                                        <span className="text-sm text-sys-soft">{task.assignee.nombre}</span>
                                                     </>
                                                 ) : (
-                                                    <span className="text-sm text-white/30 flex items-center gap-1">
+                                                    <span className="text-sm text-sys-dim flex items-center gap-1">
                                                         <Plus className="h-3 w-3" /> Asignar
                                                     </span>
                                                 )}
@@ -1881,7 +1869,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                 <DropdownMenu onClose={() => setShowAssigneeMenu(false)}>
                                                     <button
                                                         onClick={() => handleAssignee(null)}
-                                                        className="w-full text-left px-3 py-2 text-sm text-white/50 hover:bg-white/[0.06] transition-colors"
+                                                        className="w-full text-left px-3 py-2 text-sm text-sys-dim hover:bg-sys-line/60 transition-colors"
                                                     >
                                                         Sin asignar
                                                     </button>
@@ -1890,8 +1878,8 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                             key={u.id}
                                                             onClick={() => handleAssignee(u)}
                                                             className={cn(
-                                                                "w-full text-left px-3 py-2 text-sm hover:bg-white/[0.06] transition-colors flex items-center gap-2",
-                                                                task.assignee_id === u.id ? "text-quepia-cyan" : "text-white/70"
+                                                                "w-full text-left px-3 py-2 text-sm hover:bg-sys-line/60 transition-colors flex items-center gap-2",
+                                                                task.assignee_id === u.id ? "text-sys-accent" : "text-sys-soft"
                                                             )}
                                                         >
                                                             <UserAvatar
@@ -1899,7 +1887,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                                 avatarUrl={u.avatar_url}
                                                                 size={20}
                                                                 fontSize={9}
-                                                                fallbackClassName="bg-gradient-to-br from-quepia-cyan/60 to-quepia-magenta/60"
+                                                                fallbackClassName="bg-sys-line"
                                                             />
                                                             {u.nombre}
                                                         </button>
@@ -1923,7 +1911,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                         if (e.key === "Escape") { e.preventDefault(); setDeadlineValue(deadlineKey || ""); setEditingDeadline(false) }
                                                     }}
                                                     autoFocus
-                                                    className="text-sm bg-white/[0.03] border border-white/10 rounded px-2 py-1 text-white outline-none focus:border-quepia-cyan w-full [color-scheme:dark]"
+                                                    className="text-sm bg-sys-column border border-sys-line rounded px-2 py-1 text-sys-strong outline-none focus:border-sys-accent w-full [color-scheme:dark]"
                                                 />
                                                 <div className="flex flex-wrap gap-2 mt-2">
                                                     {[
@@ -1942,7 +1930,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                                 setDeadlineValue(value)
                                                                 handleDeadline(value)
                                                             }}
-                                                            className="text-[11px] px-2 py-1 rounded-full bg-white/[0.04] text-white/70 hover:bg-white/[0.08] transition-colors"
+                                                            className="text-[11px] px-2 py-1 rounded-full bg-sys-column text-sys-soft hover:bg-sys-line/60 transition-colors"
                                                         >
                                                             {option.label}
                                                         </button>
@@ -1952,7 +1940,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                             type="button"
                                                             onMouseDown={(e) => e.preventDefault()}
                                                             onClick={() => { setDeadlineValue(""); handleDeadline(null) }}
-                                                            className="px-1 py-1 text-[11px] text-white/45 transition-colors hover:text-white/75"
+                                                            className="px-1 py-1 text-[11px] text-sys-dim transition-colors hover:text-sys-soft"
                                                         >
                                                             Quitar
                                                         </button>
@@ -1965,23 +1953,23 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                     setDeadlineValue(deadlineKey || "")
                                                     setEditingDeadline(true)
                                                 }}
-                                                className="flex items-center gap-2 text-sm hover:bg-white/[0.04] rounded px-1 -mx-1 py-0.5 transition-colors"
+                                                className="flex items-center gap-2 text-sm hover:bg-sys-line/60 rounded px-1 -mx-1 py-0.5 transition-colors"
                                             >
                                                 {isOverdue ? (
-                                                    <AlertCircle className="h-4 w-4 text-red-400" />
+                                                    <AlertCircle className="h-4 w-4 text-sys-danger" />
                                                 ) : (
-                                                    <Calendar className="h-4 w-4 text-white/30" />
+                                                    <Calendar className="h-4 w-4 text-sys-dim" />
                                                 )}
                                                 {deadlineKey ? (
                                                     <span className={cn(
                                                         isOverdue
-                                                            ? "text-red-400"
-                                                            : "text-white/70"
+                                                            ? "text-sys-danger"
+                                                            : "text-sys-soft"
                                                     )}>
                                                         {formatCivilDate(deadlineKey)}
                                                     </span>
                                                 ) : (
-                                                    <span className="text-white/30">Agregar vencimiento</span>
+                                                    <span className="text-sys-dim">Agregar vencimiento</span>
                                                 )}
                                             </button>
                                         )}
@@ -1992,10 +1980,10 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                         <div className="relative">
                                             <button
                                                 onClick={() => setShowPriorityMenu(!showPriorityMenu)}
-                                                className="flex items-center gap-2 text-sm hover:bg-white/[0.04] rounded px-1 -mx-1 py-0.5 transition-colors"
+                                                className="flex items-center gap-2 text-sm hover:bg-sys-line/60 rounded px-1 -mx-1 py-0.5 transition-colors"
                                             >
-                                                <Flag className="h-4 w-4" style={{ color: PRIORITY_COLORS[task.priority as Priority] }} />
-                                                <span className="text-white/70">{PRIORITY_LABELS[task.priority as Priority]}</span>
+                                                <Flag className={cn("h-4 w-4", PRIORITY_TONE[task.priority as Priority])} />
+                                                <span className="text-sys-soft">{PRIORITY_LABELS[task.priority as Priority]}</span>
                                             </button>
                                             {showPriorityMenu && (
                                                 <DropdownMenu onClose={() => setShowPriorityMenu(false)}>
@@ -2004,13 +1992,13 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                             key={p}
                                                             onClick={() => { void updateTaskField("priority", p); setShowPriorityMenu(false) }}
                                                             className={cn(
-                                                                "w-full text-left px-3 py-2 text-sm hover:bg-white/[0.06] transition-colors flex items-center gap-2",
-                                                                task.priority === p ? "text-white" : "text-white/60"
+                                                                "w-full text-left px-3 py-2 text-sm hover:bg-sys-line/60 transition-colors flex items-center gap-2",
+                                                                task.priority === p ? "text-sys-strong" : "text-sys-soft"
                                                             )}
                                                         >
-                                                            <Flag className="h-4 w-4" style={{ color: PRIORITY_COLORS[p] }} />
+                                                            <Flag className={cn("h-4 w-4", PRIORITY_TONE[p])} />
                                                             {PRIORITY_LABELS[p]}
-                                                            {task.priority === p && <Check className="h-3 w-3 ml-auto text-quepia-cyan" />}
+                                                            {task.priority === p && <Check className="h-3 w-3 ml-auto text-sys-accent" />}
                                                         </button>
                                                     ))}
                                                 </DropdownMenu>
@@ -2023,22 +2011,21 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                         <div className="relative">
                                             <button
                                                 onClick={() => setShowTaskTypeMenu(!showTaskTypeMenu)}
-                                                className="flex items-center gap-2 text-sm hover:bg-white/[0.04] rounded px-1 -mx-1 py-0.5 transition-colors"
+                                                className="flex items-center gap-2 text-sm hover:bg-sys-line/60 rounded px-1 -mx-1 py-0.5 transition-colors"
                                             >
                                                 {task.task_type ? (
                                                     <>
-                                                        <div className="w-3 h-3 rounded-full" style={{ backgroundColor: TASK_TYPE_COLORS[task.task_type as TaskType] }} />
-                                                        <span className="text-white/70">{TASK_TYPE_LABELS[task.task_type as TaskType]}</span>
+                                                        <span className="text-sys-soft">{TASK_TYPE_LABELS[task.task_type as TaskType]}</span>
                                                     </>
                                                 ) : (
-                                                    <span className="text-white/30">Sin tipo</span>
+                                                    <span className="text-sys-dim">Sin tipo</span>
                                                 )}
                                             </button>
                                             {showTaskTypeMenu && (
                                                 <DropdownMenu onClose={() => setShowTaskTypeMenu(false)}>
                                                     <button
                                                         onClick={() => { void updateTaskField("task_type", null); setShowTaskTypeMenu(false) }}
-                                                        className="w-full text-left px-3 py-2 text-sm text-white/40 hover:bg-white/[0.06] transition-colors"
+                                                        className="w-full text-left px-3 py-2 text-sm text-sys-dim hover:bg-sys-line/60 transition-colors"
                                                     >
                                                         Sin tipo
                                                     </button>
@@ -2047,13 +2034,12 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                             key={t}
                                                             onClick={() => { void updateTaskField("task_type", t); setShowTaskTypeMenu(false) }}
                                                             className={cn(
-                                                                "w-full text-left px-3 py-2 text-sm hover:bg-white/[0.06] transition-colors flex items-center gap-2",
-                                                                task.task_type === t ? "text-white" : "text-white/60"
+                                                                "w-full text-left px-3 py-2 text-sm hover:bg-sys-line/60 transition-colors flex items-center gap-2",
+                                                                task.task_type === t ? "text-sys-strong" : "text-sys-soft"
                                                             )}
                                                         >
-                                                            <div className="w-3 h-3 rounded-full" style={{ backgroundColor: TASK_TYPE_COLORS[t] }} />
                                                             {TASK_TYPE_LABELS[t]}
-                                                            {task.task_type === t && <Check className="h-3 w-3 ml-auto text-quepia-cyan" />}
+                                                            {task.task_type === t && <Check className="h-3 w-3 ml-auto text-sys-accent" />}
                                                         </button>
                                                     ))}
                                                 </DropdownMenu>
@@ -2062,7 +2048,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                     </SidebarField>
 
                                     {/* Estimated Hours */}
-                                    <SidebarField label="Horas estimadas">
+                                    <SidebarField label="Horas">
                                         {editingHours ? (
                                             <input
                                                 type="number"
@@ -2076,7 +2062,7 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                     if (e.key === "Escape") { e.preventDefault(); setHoursValue(task.estimated_hours?.toString() || ""); setEditingHours(false) }
                                                 }}
                                                 autoFocus
-                                                className="text-sm bg-white/[0.03] border border-white/10 rounded px-2 py-1 text-white outline-none focus:border-quepia-cyan w-20 [color-scheme:dark]"
+                                                className="text-sm bg-sys-column border border-sys-line rounded px-2 py-1 text-sys-strong outline-none focus:border-sys-accent w-20 [color-scheme:dark]"
                                             />
                                         ) : (
                                             <button
@@ -2084,35 +2070,35 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                                     setHoursValue(task.estimated_hours?.toString() || "")
                                                     setEditingHours(true)
                                                 }}
-                                                className="flex items-center gap-2 text-sm hover:bg-white/[0.04] rounded px-1 -mx-1 py-0.5 transition-colors"
+                                                className="flex items-center gap-2 text-sm hover:bg-sys-line/60 rounded px-1 -mx-1 py-0.5 transition-colors"
                                             >
                                                 {task.estimated_hours ? (
-                                                    <span className="text-white/70">{task.estimated_hours}h</span>
+                                                    <span className="text-sys-soft">{task.estimated_hours}h</span>
                                                 ) : (
-                                                    <span className="text-white/30">Agregar</span>
+                                                    <span className="text-sys-dim">Agregar</span>
                                                 )}
                                             </button>
                                         )}
                                     </SidebarField>
 
                                     {/* Blocking Subtasks */}
-                                    <SidebarField label="Subtareas bloqueantes">
+                                    <SidebarField label="Bloquea">
                                         <button
                                             onClick={() => { void updateTaskField("blocking_subtasks", !task.blocking_subtasks) }}
                                             className={cn(
                                                 "flex items-center gap-2 text-sm px-2 py-1 rounded transition-colors",
                                                 task.blocking_subtasks
-                                                    ? "bg-amber-500/10 text-amber-400"
-                                                    : "text-white/30 hover:bg-white/[0.04]"
+                                                    ? "bg-sys-warn/10 text-sys-warn"
+                                                    : "text-sys-dim hover:bg-sys-line/60"
                                             )}
                                         >
                                             <div className={cn(
                                                 "w-8 h-4 rounded-full relative transition-colors",
-                                                task.blocking_subtasks ? "bg-amber-500/40" : "bg-white/10"
+                                                task.blocking_subtasks ? "bg-sys-warn/40" : "bg-sys-line"
                                             )}>
                                                 <div className={cn(
                                                     "w-3 h-3 rounded-full absolute top-0.5 transition-all",
-                                                    task.blocking_subtasks ? "right-0.5 bg-amber-400" : "left-0.5 bg-white/30"
+                                                    task.blocking_subtasks ? "right-0.5 bg-sys-warn" : "left-0.5 bg-sys-dim"
                                                 )} />
                                             </div>
                                             <span>{task.blocking_subtasks ? "Activado" : "Desactivado"}</span>
@@ -2126,32 +2112,33 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
                                 </div>
 
                                 {/* Publishing CTA: the last step of the task, kept out of the reading flow. */}
-                                <div className="mt-4 border-t border-white/[0.06] pt-4">
+                                <div className="mt-4 border-t border-sys-line pt-4">
                                     <button
                                         type="button"
                                         onClick={() => setZernioOpen(true)}
                                         className={cn(
-                                            "flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-[13px] font-semibold transition-colors",
+                                            "flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-[13px] font-semibold transition-colors",
                                             readyToPublish
-                                                ? "bg-quepia-cyan text-black hover:opacity-90"
-                                                : "border border-white/10 bg-white/[0.03] text-white/60 hover:border-quepia-cyan/30 hover:text-quepia-cyan"
+                                                ? "bg-sys-accent text-sys-on hover:opacity-90"
+                                                : "border border-sys-line bg-sys-column text-sys-soft hover:border-sys-accent/30 hover:text-sys-accent"
                                         )}
                                     >
                                         <Radio className="h-4 w-4" />
                                         Publicar con Zernio
                                     </button>
-                                    <p className="mt-1.5 text-center text-[11px] text-white/30">
-                                        {readyToPublish ? "Copy cargado — listo para revisar y publicar" : "Cargá el copy y los assets antes de publicar"}
+                                    <p className="mt-1.5 text-center text-[11px] text-sys-dim">
+                                        {readyToPublish ? "Copy cargado, listo para revisar y publicar" : "Cargá el copy y los archivos antes de publicar"}
                                     </p>
                                 </div>
+                            </div>
                             </div>
                         </div>
                     </div>
                 ) : (
                     <div className="flex-1 flex items-center justify-center py-12">
                         <div className="text-center">
-                            <p className="text-sm text-white/45">{error ? `No se pudo cargar la tarea. ${error}` : "Esta tarea se eliminó o no tenés acceso."}</p>
-                            {error && <button onClick={() => { void refresh() }} className="mt-3 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-white/70 hover:bg-white/[0.06]">Reintentar</button>}
+                            <p className="text-sm text-sys-dim">{error ? `No se pudo cargar la tarea. ${error}` : "Esta tarea se eliminó o no tenés acceso."}</p>
+                            {error && <button onClick={() => { void refresh() }} className="mt-3 rounded-lg border border-sys-line px-3 py-1.5 text-xs text-sys-soft hover:bg-sys-line/60">Reintentar</button>}
                         </div>
                     </div>
                 )
@@ -2159,15 +2146,15 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
 
                 {/* Publishing overlay: the full Zernio panel, opened from the sidebar CTA. */}
                 {zernioOpen && task && (
-                    <div className="absolute inset-0 z-30 flex flex-col bg-[#0d1014]">
-                        <div className="flex min-h-14 items-center justify-between gap-4 border-b border-[#252b33] bg-[#101318] px-4 sm:px-6">
+                    <div className="absolute inset-0 z-30 flex flex-col bg-sys-panel">
+                        <div className="flex min-h-14 items-center justify-between gap-4 border-b border-sys-line bg-sys-panel px-4 sm:px-6">
                             <div className="min-w-0">
-                                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/35">Publicación</p>
-                                <p className="truncate text-sm font-medium text-white/80">{task.titulo?.replace(/\*/g, "")}</p>
+                                <p className="text-[11px] font-semibold text-sys-dim">Publicación</p>
+                                <p className="truncate text-sm font-medium text-sys-strong">{task.titulo?.replace(/\*/g, "")}</p>
                             </div>
                             <button
                                 onClick={() => setZernioOpen(false)}
-                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white"
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-strong"
                                 title="Cerrar"
                                 aria-label="Cerrar publicación"
                             >
@@ -2193,15 +2180,15 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
 
                 {/* Reading view: the full brief at a comfortable measure. */}
                 {descReaderOpen && descriptionText && (
-                    <div className="absolute inset-0 z-30 flex flex-col bg-[#0d1014]">
-                        <div className="flex min-h-14 items-center justify-between gap-4 border-b border-[#252b33] bg-[#101318] px-4 sm:px-6">
+                    <div className="absolute inset-0 z-30 flex flex-col bg-sys-panel">
+                        <div className="flex min-h-14 items-center justify-between gap-4 border-b border-sys-line bg-sys-panel px-4 sm:px-6">
                             <div className="min-w-0">
-                                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/35">Descripción</p>
-                                <p className="truncate text-sm font-medium text-white/80">{task?.titulo?.replace(/\*/g, "")}</p>
+                                <p className="text-[11px] font-semibold text-sys-dim">Descripción</p>
+                                <p className="truncate text-sm font-medium text-sys-strong">{task?.titulo?.replace(/\*/g, "")}</p>
                             </div>
                             <button
                                 onClick={() => setDescReaderOpen(false)}
-                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white"
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-strong"
                                 title="Cerrar lectura"
                                 aria-label="Cerrar lectura"
                             >
@@ -2218,11 +2205,13 @@ function TaskDetail({ taskId, onClose, onUpdate, userId, taskIds, onNavigate }: 
     )
 }
 
+const PRIORITY_TONE: Record<Priority, string> = { P1: "text-sys-danger", P2: "text-sys-warn", P3: "text-sys-dim", P4: "text-sys-dim" }
+
 function SidebarField({ label, children }: { label: string; children: React.ReactNode }) {
     return (
-        <div className="group rounded-xl border border-transparent px-3 py-2.5 transition-colors hover:border-white/[0.07] hover:bg-white/[0.025]">
-            <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.09em] text-white/35 transition-colors group-hover:text-white/45">{label}</p>
-            {children}
+        <div className="grid grid-cols-[92px_minmax(0,1fr)] items-start gap-2 py-1.5">
+            <p className="pt-0.5 text-[12px] leading-5 text-sys-dim">{label}</p>
+            <div className="min-w-0">{children}</div>
         </div>
     )
 }
@@ -2242,7 +2231,7 @@ function DropdownMenu({ children, onClose }: { children: React.ReactNode; onClos
     }, [onClose])
 
     return (
-        <div ref={ref} className="absolute left-0 top-full mt-1 bg-[#1a1a1a] border border-white/[0.08] rounded-lg shadow-xl py-1 z-20 min-w-[160px] max-h-[200px] overflow-y-auto">
+        <div ref={ref} className="absolute left-0 top-full mt-1 bg-sys-panel border border-sys-line rounded-lg shadow-lg py-1 z-20 min-w-[160px] max-h-[200px] overflow-y-auto">
             {children}
         </div>
     )
@@ -2255,7 +2244,7 @@ function SaveStatus({ state, onRetry }: { state: TaskSaveState; onRetry: () => v
         <span
             role="status"
             title={state.failed.map((item) => `${item.label}: ${item.error}`).join("\n") || undefined}
-            className={cn("mr-1 flex items-center gap-1.5 whitespace-nowrap text-[11px]", state.status === "error" ? "text-red-300" : "text-white/40")}
+            className={cn("mr-1 flex items-center gap-1.5 whitespace-nowrap text-[11px]", state.status === "error" ? "text-sys-danger" : "text-sys-dim")}
         >
             {state.status === "saving" && <><Loader2 className="h-3 w-3 animate-spin" /> Guardando…</>}
             {state.status === "saved" && <><Check className="h-3 w-3" /> Guardado</>}
@@ -2285,13 +2274,13 @@ function LabelsField({ labels, onChange }: { labels: string[]; onChange: (labels
     return (
         <div className="flex flex-wrap items-center gap-1">
             {labels.map((label) => (
-                <span key={label} className="inline-flex items-center gap-1 rounded-md border border-white/10 py-0.5 pl-2 pr-1 text-xs text-white/60">
+                <span key={label} className="inline-flex items-center gap-1 rounded-md border border-sys-line py-0.5 pl-2 pr-1 text-xs text-sys-soft">
                     {label}
                     <button
                         type="button"
                         onClick={() => onChange(labels.filter((item) => item !== label))}
                         aria-label={`Quitar etiqueta ${label}`}
-                        className="rounded p-0.5 text-white/30 hover:bg-white/10 hover:text-white/80"
+                        className="rounded p-0.5 text-sys-dim hover:bg-sys-line/60 hover:text-sys-strong"
                     >
                         <X className="h-3 w-3" />
                     </button>
@@ -2311,10 +2300,10 @@ function LabelsField({ labels, onChange }: { labels: string[]; onChange: (labels
                         if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); add(true) }
                         if (e.key === "Escape") { e.preventDefault(); setValue(""); setAdding(false) }
                     }}
-                    className="w-28 rounded border border-white/10 bg-white/[0.03] px-2 py-0.5 text-xs text-white outline-none focus:border-quepia-cyan"
+                    className="w-28 rounded border border-sys-line bg-sys-column px-2 py-0.5 text-xs text-sys-strong outline-none focus:border-sys-accent"
                 />
             ) : (
-                <button type="button" onClick={() => setAdding(true)} className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-sm text-white/30 hover:bg-white/[0.04] hover:text-white/60">
+                <button type="button" onClick={() => setAdding(true)} className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-sm text-sys-dim hover:bg-sys-line/60 hover:text-sys-soft">
                     {labels.length === 0 ? <><Tag className="h-4 w-4" /> Agregar</> : <Plus className="h-3.5 w-3.5" aria-label="Agregar etiqueta" />}
                 </button>
             )}
@@ -2358,7 +2347,7 @@ function DepSearchResults({ projectId, query, currentTaskId, existingDepIds, onA
     const available = (tasks || []).filter((task) => !existingDepIds.includes(task.id))
     if (available.length === 0) {
         return (
-            <p className="py-2 text-center text-xs text-white/25">
+            <p className="py-2 text-center text-xs text-sys-dim">
                 {tasks === null ? "Buscando…" : failed ? "No se pudo buscar. Probá de nuevo." : "Sin resultados"}
             </p>
         )
@@ -2370,9 +2359,9 @@ function DepSearchResults({ projectId, query, currentTaskId, existingDepIds, onA
                 <button
                     key={t.id}
                     onClick={() => onAdd(t)}
-                    className="w-full text-left flex items-center gap-2 px-2 py-1.5 text-sm text-white/60 hover:bg-white/[0.04] rounded transition-colors"
+                    className="w-full text-left flex items-center gap-2 px-2 py-1.5 text-sm text-sys-soft hover:bg-sys-line/60 rounded transition-colors"
                 >
-                    <Circle className="h-3 w-3 text-white/20 shrink-0" />
+                    <Circle className="h-3 w-3 text-sys-dim shrink-0" />
                     <span className="truncate">{t.titulo}</span>
                 </button>
             ))}
@@ -2382,14 +2371,14 @@ function DepSearchResults({ projectId, query, currentTaskId, existingDepIds, onA
 
 function DepItem({ title, completed, onOpen, onRemove }: { title?: string; completed?: boolean; onOpen: () => void; onRemove?: () => void }) {
     return (
-        <div className="flex items-center gap-2 px-2 py-1 rounded hover:bg-white/[0.03] group">
-            <div className={cn("h-1.5 w-1.5 shrink-0 rounded-full", completed ? "bg-white/20" : "bg-amber-400/60")} />
-            <button type="button" onClick={onOpen} className={cn("flex-1 truncate text-left text-xs text-white/60 hover:text-white", completed && "text-white/35 line-through")}>
+        <div className="flex items-center gap-2 px-2 py-1 rounded hover:bg-sys-line/60 group">
+            <div className={cn("h-1.5 w-1.5 shrink-0 rounded-full", completed ? "bg-sys-line" : "bg-sys-warn/60")} />
+            <button type="button" onClick={onOpen} className={cn("flex-1 truncate text-left text-xs text-sys-soft hover:text-sys-strong", completed && "text-sys-dim line-through")}>
                 {title || "Tarea sin acceso"}
             </button>
             {onRemove && (
-                <button onClick={onRemove} aria-label="Quitar dependencia" className="p-0.5 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 hover:bg-white/[0.06] rounded transition-all">
-                    <X className="h-3 w-3 text-white/30" />
+                <button onClick={onRemove} aria-label="Quitar dependencia" className="p-0.5 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 hover:bg-sys-line/60 rounded transition-all">
+                    <X className="h-3 w-3 text-sys-dim" />
                 </button>
             )}
         </div>
@@ -2411,17 +2400,17 @@ function SubtaskItem({ subtask, onToggle, onDelete, onAssign, onConvert, users, 
 
     return (
         <div className={cn(
-            "group flex items-center gap-2 rounded-md px-1 py-[3px] transition-colors hover:bg-white/[0.03]",
+            "group flex items-center gap-2 rounded-md px-1 py-[3px] transition-colors hover:bg-sys-line/60",
             completed && "opacity-50"
         )}>
             <button onClick={onToggle} className="shrink-0">
                 {completed ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400/80" />
+                    <CheckCircle2 className="h-3.5 w-3.5 text-sys-ok" />
                 ) : (
-                    <Circle className="h-3.5 w-3.5 text-white/25 transition-colors hover:text-quepia-cyan" />
+                    <Circle className="h-3.5 w-3.5 text-sys-dim transition-colors hover:text-sys-accent" />
                 )}
             </button>
-            <span className={cn("min-w-0 flex-1 truncate text-[12.5px]", completed ? "text-white/35 line-through" : "text-white/70")}>
+            <span className={cn("min-w-0 flex-1 truncate text-[12.5px]", completed ? "text-sys-dim line-through" : "text-sys-soft")}>
                 {subtask.titulo}
             </span>
             <div className="relative">
@@ -2435,18 +2424,18 @@ function SubtaskItem({ subtask, onToggle, onDelete, onAssign, onConvert, users, 
                             avatarUrl={assignee.avatar_url}
                             size={20}
                             fontSize={8}
-                            fallbackClassName="bg-gradient-to-br from-quepia-cyan/60 to-quepia-magenta/60"
-                            className="transition-all hover:ring-1 hover:ring-quepia-cyan/50"
+                            fallbackClassName="bg-sys-line"
+                            className="transition-all hover:ring-1 hover:ring-sys-accent/50"
                         />
                     ) : (
-                        <UserPlus className="h-3.5 w-3.5 text-white/20 opacity-0 group-hover:opacity-100 hover:text-quepia-cyan transition-all" />
+                        <UserPlus className="h-3.5 w-3.5 text-sys-dim opacity-0 group-hover:opacity-100 hover:text-sys-accent transition-all" />
                     )}
                 </button>
                 {showAssigneeMenu && (
                     <DropdownMenu onClose={() => setShowAssigneeMenu(false)}>
                         <button
                             onClick={() => { onAssign(null); setShowAssigneeMenu(false) }}
-                            className="w-full text-left px-3 py-2 text-sm text-white/50 hover:bg-white/[0.06] transition-colors"
+                            className="w-full text-left px-3 py-2 text-sm text-sys-dim hover:bg-sys-line/60 transition-colors"
                         >
                             Sin asignar
                         </button>
@@ -2455,8 +2444,8 @@ function SubtaskItem({ subtask, onToggle, onDelete, onAssign, onConvert, users, 
                                 key={u.id}
                                 onClick={() => { onAssign(u.id); setShowAssigneeMenu(false) }}
                                 className={cn(
-                                    "w-full text-left px-3 py-2 text-sm hover:bg-white/[0.06] transition-colors flex items-center gap-2",
-                                    subtask.assignee_id === u.id ? "text-quepia-cyan" : "text-white/70"
+                                    "w-full text-left px-3 py-2 text-sm hover:bg-sys-line/60 transition-colors flex items-center gap-2",
+                                    subtask.assignee_id === u.id ? "text-sys-accent" : "text-sys-soft"
                                 )}
                             >
                                 <UserAvatar
@@ -2464,7 +2453,7 @@ function SubtaskItem({ subtask, onToggle, onDelete, onAssign, onConvert, users, 
                                     avatarUrl={u.avatar_url}
                                     size={20}
                                     fontSize={9}
-                                    fallbackClassName="bg-gradient-to-br from-quepia-cyan/60 to-quepia-magenta/60"
+                                    fallbackClassName="bg-sys-line"
                                 />
                                 {u.nombre}
                             </button>
@@ -2475,12 +2464,12 @@ function SubtaskItem({ subtask, onToggle, onDelete, onAssign, onConvert, users, 
             <button 
                 onClick={onConvert} 
                 title="Convertir a tarea"
-                className="p-1 opacity-0 group-hover:opacity-100 hover:bg-quepia-cyan/10 hover:text-quepia-cyan rounded transition-all"
+                className="p-1 opacity-0 group-hover:opacity-100 hover:bg-sys-accent/10 hover:text-sys-accent rounded transition-all"
             >
-                <ArrowUpRight className="h-3 w-3 text-white/30 hover:text-quepia-cyan" />
+                <ArrowUpRight className="h-3 w-3 text-sys-dim hover:text-sys-accent" />
             </button>
-            <button onClick={onDelete} className="p-1 opacity-0 group-hover:opacity-100 hover:bg-white/[0.06] rounded transition-all">
-                <Trash2 className="h-3 w-3 text-white/30" />
+            <button onClick={onDelete} className="p-1 opacity-0 group-hover:opacity-100 hover:bg-sys-line/60 rounded transition-all">
+                <Trash2 className="h-3 w-3 text-sys-dim" />
             </button>
         </div>
     )

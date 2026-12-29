@@ -367,7 +367,8 @@ export default function DashboardPage({
     const breadcrumb = useMemo(() => {
         if (activeView === "project") {
             const projectName = activeProject?.nombre || "Proyecto"
-            return projectWorkspaceSection === "intelligence" ? [projectName, "Inteligencia"] : [projectName]
+            if (projectWorkspaceSection === "production") return [projectName]
+            return [projectName, projectWorkspaceSection === "stories" ? "Historias" : "Inteligencia"]
         }
         return [VIEW_LABELS[activeView]]
     }, [activeProject, activeView, projectWorkspaceSection])
@@ -583,11 +584,8 @@ export default function DashboardPage({
             params.set("project", activeProjectId)
             params.delete("view")
             params.delete("docs")
-            if (section === "intelligence") {
-                params.set("section", "intelligence")
-            } else {
-                params.delete("section")
-            }
+            if (section === "production") params.delete("section")
+            else params.set("section", section)
         })
     }, [activeProjectId, updateDashboardUrl])
 

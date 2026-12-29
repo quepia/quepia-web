@@ -1141,6 +1141,21 @@ body[data-sistema-theme="dark"] {
   --s-bg-161616: 22 22 22;
   --s-bg-1a1a1a: 26 26 26;
   --s-border-strong: 255 255 255;
+
+  /* Tablero: Tinta y Noche azul, acento en cian (Manual V2) */
+  --sys-column: 15 19 25;
+  --sys-card: 24 31 40;
+  --sys-hover: 30 39 50;
+  --sys-panel: 21 27 35;
+  --sys-line: 43 54 67;
+  --sys-strong: 240 244 247;
+  --sys-soft: 190 199 209;
+  --sys-dim: 144 156 169;
+  --sys-danger: 255 122 115;
+  --sys-warn: 240 180 73;
+  --sys-ok: 98 201 142;
+  --sys-accent: 42 231 228;
+  --sys-on: 10 10 10;
 }
 
 body[data-sistema-theme="light"] {
@@ -1168,6 +1183,21 @@ body[data-sistema-theme="light"] {
   --s-bg-1a1a1a: 241 245 249;
   /* #f1f5f9 - Slate 100 for elevated cards */
   --s-border-strong: 15 23 42;
+
+  /* Tablero: Perla, blanco, Tinta y Gris, acento en magenta (Manual V2) */
+  --sys-column: 237 245 250;
+  --sys-card: 255 255 255;
+  --sys-hover: 247 251 253;
+  --sys-panel: 255 255 255;
+  --sys-line: 211 224 233;
+  --sys-strong: 10 10 10;
+  --sys-soft: 74 77 94;
+  --sys-dim: 92 96 115;
+  --sys-danger: 194 36 32;
+  --sys-warn: 150 84 4;
+  --sys-ok: 21 122 65;
+  --sys-accent: 136 16 120;
+  --sys-on: 255 255 255;
   /* #0f172a - Strong borders */
 }
 
@@ -1524,8 +1554,8 @@ body[data-sistema-theme="light"] [class~="[color-scheme:dark]"] {
 /* Darker accent colors for better contrast on white backgrounds */
 body[data-sistema-theme="light"] {
   /* Override accent colors with darker variants for light mode */
-  --quepia-cyan: #0d9488;
-  /* Teal 600 - darker cyan */
+  --quepia-cyan: #881078;
+  /* Magenta Quepia: el cian no se usa sobre blanco (Manual V2) */
   --quepia-magenta: #a21caf;
   /* Fuchsia 700 - darker magenta */
   --quepia-purple: #86198f;
@@ -1549,7 +1579,8 @@ body[data-sistema-theme="light"] svg.text-quepia-purple {
 
 /* Darker backgrounds for accent elements */
 body[data-sistema-theme="light"] .bg-quepia-cyan {
-  background-color: #0d9488;
+  background-color: #881078;
+  color: #fff;
   box-shadow: none;
 }
 
@@ -1564,8 +1595,9 @@ body[data-sistema-theme="light"] .bg-quepia-purple {
 }
 
 /* Override translucent accent backgrounds for better contrast */
-body[data-sistema-theme="light"] [class*="bg-quepia-cyan/"] {
-  background-color: rgba(13, 148, 136, 0.15) !important;
+body[data-sistema-theme="light"] [class^="bg-quepia-cyan/"],
+body[data-sistema-theme="light"] [class*=" bg-quepia-cyan/"] {
+  background-color: rgba(136, 16, 120, 0.08) !important;
 }
 
 body[data-sistema-theme="light"] [class*="bg-quepia-magenta/"] {
@@ -1577,8 +1609,11 @@ body[data-sistema-theme="light"] [class*="bg-quepia-purple/"] {
 }
 
 /* Darker borders for accent elements */
-body[data-sistema-theme="light"] [class*="border-quepia-cyan"] {
-  border-color: rgba(13, 148, 136, 0.5) !important;
+body[data-sistema-theme="light"] [class^="border-quepia-cyan"],
+body[data-sistema-theme="light"] [class*=" border-quepia-cyan"],
+body[data-sistema-theme="light"] [class*="focus:border-quepia-cyan"]:focus,
+body[data-sistema-theme="light"] [class*=" hover:border-quepia-cyan"]:hover {
+  border-color: rgba(136, 16, 120, 0.5) !important;
 }
 
 body[data-sistema-theme="light"] [class*="border-quepia-magenta"] {
@@ -1590,9 +1625,10 @@ body[data-sistema-theme="light"] [class*="border-quepia-purple"] {
 }
 
 /* Darker text for accent colors */
-body[data-sistema-theme="light"] [class*="text-quepia-cyan"] {
-  color: #0f766e !important;
-  /* Teal 700 */
+body[data-sistema-theme="light"] [class^="text-quepia-cyan"],
+body[data-sistema-theme="light"] [class*=" text-quepia-cyan"],
+body[data-sistema-theme="light"] [class*=" hover:text-quepia-cyan"]:hover {
+  color: #881078 !important;
 }
 
 body[data-sistema-theme="light"] [class*="text-quepia-magenta"] {
@@ -1615,7 +1651,7 @@ body[data-sistema-theme="light"] .bg-quepia-purple.text-white {
 /* Gradients - use darker stops */
 body[data-sistema-theme="light"] [class*="from-quepia-cyan"],
 body[data-sistema-theme="light"] [class*="to-quepia-cyan"] {
-  --quepia-cyan: #0d9488;
+  --quepia-cyan: #881078;
 }
 
 body[data-sistema-theme="light"] [class*="from-quepia-magenta"],
@@ -1641,12 +1677,12 @@ body[data-sistema-theme="light"] [class*="to-quepia-purple"] {
 /* Form elements - checkboxes, radios */
 body[data-sistema-theme="light"] [class*="text-quepia-cyan"][type="checkbox"],
 body[data-sistema-theme="light"] [class*="text-quepia-cyan"][type="radio"] {
-  accent-color: #0d9488;
+  accent-color: #881078;
 }
 
 /* Focus rings */
 body[data-sistema-theme="light"] [class*="focus:ring-quepia-cyan"] {
-  --tw-ring-color: rgba(13, 148, 136, 0.5);
+  --tw-ring-color: rgba(136, 16, 120, 0.5);
 }
 
 body[data-sistema-theme="light"] [class*="focus:ring-quepia-magenta"] {
@@ -1660,7 +1696,7 @@ body[data-sistema-theme="light"] [class*="focus:ring-quepia-purple"] {
 /* Links and interactive elements */
 body[data-sistema-theme="light"] a:has(.text-quepia-cyan),
 body[data-sistema-theme="light"] button:has(.text-quepia-cyan) {
-  color: #0f766e;
+  color: #881078;
 }
 
 body[data-sistema-theme="light"] a:has(.text-quepia-magenta),

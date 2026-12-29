@@ -44,10 +44,10 @@ export function ClientNotificationScheduler(props: ClientNotificationSchedulerPr
   const [open, setOpen] = useState(false)
   const Icon = open ? ChevronDown : ChevronRight
   return (
-    <div className="rounded-lg border border-white/[0.06]">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center justify-between px-3 py-2 text-left text-xs text-white/60 hover:text-white">
+    <div className="rounded-lg border border-sys-line">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center justify-between px-3 py-2 text-left text-xs text-sys-soft hover:text-sys-strong">
         Avisos programados por Telegram
-        <Icon className="h-4 w-4 text-white/40" />
+        <Icon className="h-4 w-4 text-sys-dim" />
       </button>
       {open && <Schedules key={props.taskId} {...props} />}
     </div>
@@ -109,22 +109,22 @@ function Schedules({ taskId, projectId, userId, assets }: ClientNotificationSche
   }
 
   return (
-    <div className="space-y-3 border-t border-white/[0.06] p-3">
+    <div className="space-y-3 border-t border-sys-line p-3">
       {loadError && (
-        <p role="alert" className="text-xs text-red-300">
+        <p role="alert" className="text-xs text-sys-danger">
           No se pudieron cargar los avisos.{" "}
           <button type="button" onClick={() => void load()} className="underline">Reintentar</button>
         </p>
       )}
-      {!schedules && !loadError && <Loader2 className="h-4 w-4 animate-spin text-white/40" />}
-      {schedules?.length === 0 && <p className="text-xs text-white/45">No hay avisos programados.</p>}
+      {!schedules && !loadError && <Loader2 className="h-4 w-4 animate-spin text-sys-dim" />}
+      {schedules?.length === 0 && <p className="text-xs text-sys-dim">No hay avisos programados.</p>}
       {schedules && schedules.length > 0 && (
         <ul className="space-y-1.5">
           {schedules.map((schedule) => (
             <li key={schedule.id} className="flex items-center justify-between gap-2 text-xs">
               <div className="min-w-0">
-                <p className="text-white/70">{formatDay(schedule.scheduled_at)} · {countFiles(schedule.asset_ids.length)}</p>
-                <p className={schedule.status === "failed" ? "text-[11px] text-red-300" : "text-[11px] text-white/40"}>
+                <p className="text-sys-soft">{formatDay(schedule.scheduled_at)} · {countFiles(schedule.asset_ids.length)}</p>
+                <p className={schedule.status === "failed" ? "text-[11px] text-sys-danger" : "text-[11px] text-sys-dim"}>
                   {STATUS_LABELS[schedule.status]}{schedule.error_message ? `: ${schedule.error_message}` : ""}
                 </p>
               </div>
@@ -134,7 +134,7 @@ function Schedules({ taskId, projectId, userId, assets }: ClientNotificationSche
                   onClick={() => void handleCancel(schedule)}
                   disabled={cancellingId === schedule.id}
                   aria-label={`Cancelar el aviso del ${formatDay(schedule.scheduled_at)}`}
-                  className="rounded-md p-1.5 text-white/35 hover:text-red-300 disabled:opacity-50"
+                  className="rounded-md p-1.5 text-sys-dim hover:text-sys-danger disabled:opacity-50"
                 >
                   {cancellingId === schedule.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}
                 </button>
@@ -145,24 +145,24 @@ function Schedules({ taskId, projectId, userId, assets }: ClientNotificationSche
       )}
 
       {assetIds.length === 0 ? (
-        <p className="text-xs text-white/45">Para programar un aviso, subí al menos una entrega para el cliente.</p>
+        <p className="text-xs text-sys-dim">Para programar un aviso, subí al menos una entrega para el cliente.</p>
       ) : (
         <div className="flex flex-wrap items-end gap-2">
           <label className="min-w-0 flex-1">
-            <span className="mb-1 block text-[11px] text-white/40">Día (sale a las 12, con {countFiles(assetIds.length)})</span>
+            <span className="mb-1 block text-[11px] text-sys-dim">Día (sale a las 12, con {countFiles(assetIds.length)})</span>
             <input
               type="date"
               value={day}
               min={firstAvailableDay()}
               onChange={(event) => setDay(event.target.value)}
-              className="w-full rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs text-white outline-none [color-scheme:dark] focus:border-quepia-cyan"
+              className="w-full rounded-md border border-sys-line bg-sys-column px-2.5 py-1.5 text-xs text-sys-strong outline-none [color-scheme:dark] focus:border-sys-accent"
             />
           </label>
           <button
             type="button"
             onClick={() => void handleSchedule()}
             disabled={saving || !day}
-            className="rounded-md bg-quepia-cyan px-3 py-1.5 text-xs font-medium text-black disabled:opacity-50"
+            className="rounded-md bg-sys-accent px-3 py-1.5 text-xs font-medium text-sys-on disabled:opacity-50"
           >
             {saving ? "Programando…" : "Programar"}
           </button>

@@ -124,7 +124,6 @@ function SingleAssetCard({
             onClick={onClick}
             className={cn(
                 "bg-[#111721] border border-white/[0.08] rounded-xl overflow-hidden hover:border-quepia-cyan/35 transition-all cursor-pointer group flex flex-col",
-                isReel && "border-l-2 border-l-pink-400/40"
             )}
         >
             <div className="aspect-video bg-black/40 relative flex items-center justify-center overflow-hidden">

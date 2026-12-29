@@ -15,6 +15,11 @@ module.exports = {
                 'quepia-dark': 'var(--quepia-dark)',
                 'quepia-gray': 'var(--quepia-gray)',
                 'quepia-magenta': 'var(--quepia-magenta)',
+                // Tablero de /sistema: cambian solos con el tema (ver globals.css).
+                sys: Object.fromEntries(
+                    ['column', 'card', 'hover', 'panel', 'line', 'strong', 'soft', 'dim', 'danger', 'warn', 'ok', 'accent', 'on']
+                        .map((name) => [name, `rgb(var(--sys-${name}) / <alpha-value>)`])
+                ),
             },
             fontFamily: {
                 sans: ['var(--font-sans)', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],

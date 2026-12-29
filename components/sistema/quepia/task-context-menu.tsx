@@ -20,6 +20,7 @@ import {
 import type { Column, Priority, Task } from "@/types/sistema"
 import { PRIORITY_COLORS, PRIORITY_LABELS } from "@/types/sistema"
 import { cn } from "@/lib/sistema/utils"
+import { columnLabel } from "@/lib/sistema/board-view"
 import { useToast } from "@/components/ui/toast-provider"
 
 export interface TaskMenuAnchor {
@@ -47,8 +48,8 @@ interface TaskContextMenuProps {
 
 const EDGE = 8
 const ITEM =
-    "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-white/85 outline-none transition-colors hover:bg-white/10 focus-visible:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35 [@media(pointer:coarse)]:py-2.5"
-const ICON = "h-4 w-4 shrink-0 text-white/50"
+    "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[13px] text-sys-soft outline-none transition-colors hover:bg-sys-line/60 hover:text-sys-strong focus-visible:bg-sys-line/60 disabled:cursor-not-allowed disabled:opacity-35 [@media(pointer:coarse)]:py-2.5"
+const ICON = "h-3.5 w-3.5 shrink-0 text-sys-dim"
 
 export function TaskContextMenu({
     task,
@@ -153,16 +154,16 @@ export function TaskContextMenu({
             aria-label={`Acciones de ${task.titulo}`}
             onKeyDown={handleKeyDown}
             onContextMenu={(event) => event.preventDefault()}
-            className="fixed z-50 max-h-[calc(100dvh-16px)] w-60 overflow-y-auto rounded-lg border border-white/10 bg-[#1a1a1a] p-1 text-white"
+            className="fixed z-50 max-h-[calc(100dvh-16px)] w-60 overflow-y-auto rounded-lg border border-sys-line bg-sys-panel p-1 text-sys-strong shadow-[0_8px_24px_rgb(0_0_0/0.28)]"
             style={position ?? { left: 0, top: 0, visibility: "hidden" }}
         >
             {page === "columns" ? (
                 <>
-                    <button type="button" role="menuitem" className={cn(ITEM, "text-white/60")} onClick={() => setPage("main")}>
+                    <button type="button" role="menuitem" className={cn(ITEM, "text-sys-dim")} onClick={() => setPage("main")}>
                         <ChevronLeft className={ICON} />
                         Mover a columna
                     </button>
-                    <div className="my-1 h-px bg-white/10" />
+                    <div className="my-1 h-px bg-sys-line" />
                     {columns.map((column) => {
                         const isCurrent = column.id === task.column_id
                         return (
@@ -174,7 +175,7 @@ export function TaskContextMenu({
                                 className={ITEM}
                                 onClick={run(() => onMoveToColumn(task, column.id))}
                             >
-                                <span className="min-w-0 flex-1 truncate">{column.nombre}</span>
+                                <span className="min-w-0 flex-1 truncate">{columnLabel(column.nombre)}</span>
                                 {isCurrent && <Check className="h-4 w-4 shrink-0" aria-label="Columna actual" />}
                             </button>
                         )
@@ -200,7 +201,7 @@ export function TaskContextMenu({
                         Edición rápida
                     </button>
 
-                    <div className="my-1 h-px bg-white/10" />
+                    <div className="my-1 h-px bg-sys-line" />
 
                     <button type="button" role="menuitem" aria-haspopup="menu" className={ITEM} onClick={() => setPage("columns")}>
                         <Columns3 className={ICON} />
@@ -221,7 +222,7 @@ export function TaskContextMenu({
                     )}
 
                     <div className="px-2 py-1.5">
-                        <div className="mb-1 text-xs font-medium text-white/40">Prioridad</div>
+                        <div className="mb-1 text-[11px] font-medium text-sys-dim">Prioridad</div>
                         <div className="flex gap-1">
                             {(["P1", "P2", "P3", "P4"] as Priority[]).map((priority) => (
                                 <button
@@ -233,8 +234,8 @@ export function TaskContextMenu({
                                     title={PRIORITY_LABELS[priority]}
                                     onClick={run(() => onPriorityChange(task, priority))}
                                     className={cn(
-                                        "flex h-7 w-7 items-center justify-center rounded outline-none hover:bg-white/10 focus-visible:bg-white/10 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10",
-                                        task.priority === priority && "bg-white/10 ring-1 ring-white/20"
+                                        "flex h-7 w-7 items-center justify-center rounded outline-none hover:bg-sys-line/60 focus-visible:bg-sys-line/60 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10",
+                                        task.priority === priority && "bg-sys-line ring-1 ring-sys-dim/40"
                                     )}
                                 >
                                     <Flag className="h-3.5 w-3.5" style={{ color: PRIORITY_COLORS[priority] }} />
@@ -243,7 +244,7 @@ export function TaskContextMenu({
                         </div>
                     </div>
 
-                    <div className="my-1 h-px bg-white/10" />
+                    <div className="my-1 h-px bg-sys-line" />
 
                     <button type="button" role="menuitem" className={ITEM} onClick={run(() => onDuplicate(task))}>
                         <Copy className={ICON} />
@@ -260,12 +261,12 @@ export function TaskContextMenu({
                         </button>
                     )}
 
-                    <div className="my-1 h-px bg-white/10" />
+                    <div className="my-1 h-px bg-sys-line" />
 
                     <button
                         type="button"
                         role="menuitem"
-                        className={cn(ITEM, "text-red-400 hover:bg-red-500/10 focus-visible:bg-red-500/10")}
+                        className={cn(ITEM, "text-sys-danger hover:text-sys-danger")}
                         onClick={run(() => onDelete(task))}
                     >
                         <Trash2 className="h-4 w-4 shrink-0" />

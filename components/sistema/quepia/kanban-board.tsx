@@ -2,28 +2,17 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
-import {
-    Archive,
-    ArrowLeft,
-    ArrowRight,
-    Check,
-    Flag,
-    GripVertical,
-    LayoutGrid,
-    Loader2,
-    MoreHorizontal,
-    Pencil,
-    Plus,
-    Trash2,
-    X,
-} from "lucide-react"
+import { Loader2, Plus } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { EMPTY_FILTER, columnLabel, isFiltering, matchesFilter, type BoardFilter } from "@/lib/sistema/board-view"
 import { getLocalDateKey } from "@/lib/sistema/task-deadlines"
 import { useBoard } from "@/lib/sistema/hooks"
 import { describeError } from "@/lib/sistema/board-store"
 import { findMoveBlocker, openTasks, orderWithTaskAt, sortTasks, type TaskSortOrder } from "@/lib/sistema/board-rules"
 import type { ColumnWithTasks, Task } from "@/types/sistema"
-import { QuickEditCard, SubtaskPreviewCard, TaskCard, type QuickEditDraft } from "@/components/sistema/quepia/board-task-card"
+import { BoardColumn } from "@/components/sistema/quepia/board-column"
+import { BoardToolbar, SORT_LABELS } from "@/components/sistema/quepia/board-toolbar"
+import type { QuickEditDraft } from "@/components/sistema/quepia/board-task-card"
 import { TaskContextMenu, type TaskMenuAnchor } from "@/components/sistema/quepia/task-context-menu"
 import { SendReviewModal } from "@/components/sistema/quepia/send-review-modal"
 import { ProjectResources } from "@/components/sistema/quepia/project-resources"
@@ -39,14 +28,21 @@ const ArchivedTasksDialog = dynamic(() => import("./archived-tasks-dialog").then
 // Re-export types for backward compatibility
 export type { Task, ColumnWithTasks as ColumnType }
 
-const SORT_LABELS: Record<TaskSortOrder, string> = {
-    deadline: "Fecha de vencimiento",
-    priority: "Prioridad",
-    manual: "Manual",
+/** Preferencias de quien mira. Sin almacenamiento, el tablero funciona igual. */
+function readStored<T>(key: string, fallback: T): T {
+    try {
+        return JSON.parse(window.localStorage.getItem(key) || "null") ?? fallback
+    } catch {
+        return fallback
+    }
 }
-
-const HEADER_BUTTON =
-    "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 px-3 text-xs text-white/70 transition-colors hover:bg-white/5 disabled:cursor-not-allowed disabled:text-white/40"
+function writeStored(key: string, value: unknown) {
+    try {
+        window.localStorage.setItem(key, JSON.stringify(value))
+    } catch {
+        // Queda solo para esta visita.
+    }
+}
 
 /** Funciones con identidad fija que siempre usan los datos del último render. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -57,6 +53,12 @@ function useStableHandlers<T extends Record<string, (...args: any[]) => any>>(ha
         Object.keys(handlers).map((name) => [name, (...args: unknown[]) => latest.current[name](...args)])
     ) as T)
     return stable
+}
+
+const focusInView = (input: HTMLInputElement | null) => {
+    if (!input || document.activeElement === input) return
+    input.focus()
+    input.scrollIntoView({ block: "nearest", inline: "end" })
 }
 
 interface KanbanBoardProps {
@@ -81,7 +83,19 @@ export function KanbanBoard({
     const { toast } = useToast()
     const { confirm } = useConfirm()
     const [showCompletedTasks, setShowCompletedTasks] = useState(false)
-    const [boardView, setBoardView] = useState<"tasks" | "stories">("tasks")
+    const isStories = activeWorkspaceSection === "stories"
+    const [showDescriptions, setShowDescriptions] = useState(false)
+    const [filter, setFilter] = useState<BoardFilter>(EMPTY_FILTER)
+    /** Lo que la persona plegó o abrió a mano; el resto se pliega solo si está vacío. */
+    const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+    const [composingId, setComposingId] = useState<string | null>(null)
+    const collapsedKey = `quepia:kanban:collapsed:${projectId || ""}`
+    const descriptionsKey = "quepia:kanban:descriptions"
+
+    useEffect(() => {
+        setCollapsed(readStored(collapsedKey, {}))
+        setShowDescriptions(readStored(descriptionsKey, false))
+    }, [collapsedKey])
     const [taskSortOrder, setTaskSortOrder] = useState<TaskSortOrder>("deadline")
     const sortStorageKey = `quepia:kanban:task-sort:${userId || "anonymous"}`
 
@@ -106,7 +120,7 @@ export function KanbanBoard({
     const { columns, loaded, completedLoaded, loadError, actions, refresh } = useBoard(projectId, {
         userId,
         // Historias necesita saber qué tareas ya se completaron.
-        includeCompleted: showCompletedTasks || boardView === "stories",
+        includeCompleted: showCompletedTasks || isStories,
     })
 
     // Expose refresh to parent via ref
@@ -214,6 +228,17 @@ export function KanbanBoard({
                 })
             }
         },
+        setComposing: (columnId: string | null) => {
+            setComposingId(columnId)
+            // Una tarea nueva no pasaría el filtro: se agregaría sin verse.
+            if (columnId) setFilter(EMPTY_FILTER)
+        },
+        setCollapsed: (columnId: string, value: boolean) => {
+            const next = { ...collapsed, [columnId]: value }
+            setCollapsed(next)
+            writeStored(collapsedKey, next)
+            if (value && composingId === columnId) setComposingId(null)
+        },
         createTask: async (columnId: string, title: string) => {
             const result = await actions.createTask(columnId, title)
             if (!result.ok) showError("No se pudo crear la tarea", result.error)
@@ -303,13 +328,13 @@ export function KanbanBoard({
             const openCount = openTasks(column).length
             const warnOpen = (count: number) => toast({
                 title: "La columna tiene tareas",
-                description: `Mové o completá ${count === 1 ? "la tarea abierta" : `las ${count} tareas abiertas`} de «${column.nombre}» antes de eliminarla.`,
+                description: `Mové o completá ${count === 1 ? "la tarea abierta" : `las ${count} tareas abiertas`} de «${columnLabel(column.nombre)}» antes de eliminarla.`,
                 variant: "warning",
                 duration: 6000,
             })
             if (openCount > 0) return warnOpen(openCount)
             const accepted = await confirm({
-                title: `Eliminar la columna «${column.nombre}»`,
+                title: `Eliminar la columna «${columnLabel(column.nombre)}»`,
                 description: "No se elimina ninguna tarea.",
                 confirmText: "Eliminar columna",
                 tone: "danger",
@@ -326,8 +351,8 @@ export function KanbanBoard({
                     return
                 }
                 const move = await confirm({
-                    title: `«${column.nombre}» guarda ${label}`,
-                    description: `Pasan a «${target.nombre}», con sus archivos y comentarios, y la columna se elimina.`,
+                    title: `«${columnLabel(column.nombre)}» guarda ${label}`,
+                    description: `Pasan a «${columnLabel(target.nombre)}», con sus archivos y comentarios, y la columna se elimina.`,
                     confirmText: "Pasar y eliminar",
                     tone: "danger",
                 })
@@ -340,6 +365,11 @@ export function KanbanBoard({
         },
     })
 
+    const closeColumnForm = () => {
+        setIsAddingColumn(false)
+        setNewColumnName("")
+    }
+
     const addColumn = async () => {
         const name = newColumnName.trim()
         if (!name || isSavingColumn) return
@@ -350,8 +380,7 @@ export function KanbanBoard({
             showError("No se pudo agregar la columna", result.error)
             return
         }
-        setNewColumnName("")
-        setIsAddingColumn(false)
+        closeColumnForm()
     }
 
     const deleteTask = async (task: Task) => {
@@ -422,17 +451,21 @@ export function KanbanBoard({
     const closeArchived = useCallback(() => setShowArchived(false), [])
     const menuTask = menu ? findTask(menu.taskId) : undefined
     const todayKey = getLocalDateKey()
+    const boardTasks = useMemo(() => columns.flatMap(openTasks), [columns])
+    const filtering = isFiltering(filter)
+    const matches = (column: ColumnWithTasks) => column.tasks.some((task) => (showCompletedTasks || !task.completed) && matchesFilter(task, filter, todayKey))
+    const hasMatches = !filtering || columns.some(matches)
+    const isCollapsed = (column: ColumnWithTasks) => {
+        if (composingId === column.id) return false
+        if (filtering) return hasMatches && !matches(column)
+        // Un tablero recién creado se muestra entero, aunque no tenga tareas.
+        return collapsed[column.id] ?? (boardTasks.length > 0 && !(showCompletedTasks ? column.tasks : openTasks(column)).length)
+    }
 
     if (!projectId) {
         return (
-            <div className="flex-1 flex items-center justify-center bg-[#0a0a0a]">
-                <div className="text-center max-w-sm">
-                    <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-center">
-                        <LayoutGrid className="h-7 w-7 text-white/20" />
-                    </div>
-                    <p className="text-white/50 mb-1 font-medium">Sin proyecto seleccionado</p>
-                    <p className="text-sm text-white/25">Seleccioná un proyecto desde la barra lateral para ver y gestionar sus tareas</p>
-                </div>
+            <div className="flex flex-1 items-center justify-center bg-[#0a0a0a] px-6 text-center">
+                <p className="max-w-sm text-sm text-sys-dim">Elegí un proyecto en la barra lateral para ver sus tareas.</p>
             </div>
         )
     }
@@ -445,43 +478,35 @@ export function KanbanBoard({
                 onSectionChange={onWorkspaceSectionChange}
                 actions={(
                     <>
-                    <div role="group" aria-label="Vista del Kanban" className="flex rounded-lg border border-white/10 p-0.5">
-                        {(["tasks", "stories"] as const).map(view => <button key={view} aria-pressed={boardView === view} onClick={() => setBoardView(view)} className={cn("rounded-md px-3 py-1.5 text-xs", boardView === view ? "bg-quepia-cyan/10 text-quepia-cyan" : "text-white/50 hover:text-white")}>{view === "tasks" ? "Tareas" : "Historias"}</button>)}
-                    </div>
-                    {boardView === "tasks" && (
-                        <label className="flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-white/10 px-3 text-xs text-white/70">
-                            Ordenar por
-                            <select
-                                value={taskSortOrder}
-                                onChange={(event) => changeSortOrder(event.target.value as TaskSortOrder)}
-                                className="min-w-0 rounded bg-[#0a0a0a] text-white outline-none focus-visible:ring-1 focus-visible:ring-quepia-cyan"
-                            >
-                                {Object.entries(SORT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                            </select>
-                        </label>
-                    )}
-                    <button
-                        type="button"
-                        aria-pressed={showCompletedTasks}
-                        onClick={() => setShowCompletedTasks((prev) => !prev)}
-                        className={cn(HEADER_BUTTON, showCompletedTasks && "border-[rgba(42,231,228,0.38)] bg-[rgba(42,231,228,0.1)] text-[#41efec]")}
-                    >
-                        {showCompletedTasks && !completedLoaded && !loadError && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                        {showCompletedTasks ? "Ocultar completadas" : "Mostrar completadas"}
-                    </button>
-                    <button type="button" onClick={() => { void archiveCompleted() }} disabled={isArchiving} className={HEADER_BUTTON}>
-                        {isArchiving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                        Archivar completadas
-                    </button>
-                    <button type="button" onClick={() => setShowArchived(true)} className={HEADER_BUTTON}>
-                        <Archive className="h-3.5 w-3.5" />
-                        Archivadas
-                    </button>
                     <ZernioProjectControl projectId={projectId} />
                     <ProjectResources projectId={projectId} />
                     </>
                 )}
             />
+
+            {!isStories && loaded && (
+                <BoardToolbar
+                    tasks={boardTasks}
+                    todayKey={todayKey}
+                    filter={filter}
+                    onFilterChange={setFilter}
+                    sortOrder={taskSortOrder}
+                    onSortChange={changeSortOrder}
+                    showCompleted={showCompletedTasks}
+                    loadingCompleted={showCompletedTasks && !completedLoaded && !loadError}
+                    onToggleCompleted={() => setShowCompletedTasks((value) => !value)}
+                    showDescriptions={showDescriptions}
+                    onToggleDescriptions={() => {
+                        setShowDescriptions(!showDescriptions)
+                        writeStored(descriptionsKey, !showDescriptions)
+                    }}
+                    archiving={isArchiving}
+                    onArchiveCompleted={() => { void archiveCompleted() }}
+                    onOpenArchived={() => setShowArchived(true)}
+                    onAddColumn={() => setIsAddingColumn(true)}
+                    onNewTask={columns[0] && (() => handlers.setComposing(columns[0].id))}
+                />
+            )}
 
             {loaded && loadError && (
                 <div role="alert" className="flex items-center gap-3 border-b border-white/[0.06] px-4 py-2 text-xs text-white/60 sm:px-6">
@@ -511,15 +536,22 @@ export function KanbanBoard({
                 )
             ) : (
                 <>
-                    {boardView === "stories" ? <StoriesBoard key={projectId} projectId={projectId} columns={columns} onTaskClick={onTaskClick} onChanged={() => { void refresh() }} /> : null}
-                    {/* Keep the task board mounted while changing views. */}
-                    <div className={cn("flex-1 snap-x snap-mandatory overflow-x-auto p-3 scroll-px-3 sm:snap-none sm:p-6", boardView === "stories" && "hidden")}>
-                        <div className="flex gap-4 h-full min-w-max">
+                    {isStories ? <StoriesBoard key={projectId} projectId={projectId} columns={columns} onTaskClick={onTaskClick} onChanged={() => { void refresh() }} /> : null}
+                    {!isStories && !hasMatches && (
+                        <p role="status" className="px-3 pb-2 text-[13px] text-sys-dim sm:px-5">Ninguna tarea coincide con el filtro.</p>
+                    )}
+                    {/* El tablero sigue montado al pasar a Historias. */}
+                    <div className={cn("min-h-0 flex-1 snap-x snap-proximity overflow-x-auto px-3 pb-3 scroll-px-3 sm:snap-none sm:px-5 sm:pb-4", isStories && "hidden")}>
+                        <div className="flex h-full min-w-max gap-2">
                             {columns.map((column, columnIndex) => (
-                                <KanbanColumn
+                                <BoardColumn
                                     key={column.id}
                                     column={column}
                                     actions={handlers}
+                                    filter={filter}
+                                    showDescriptions={showDescriptions}
+                                    isComposing={composingId === column.id}
+                                    isCollapsed={isCollapsed(column)}
                                     taskSortOrder={taskSortOrder}
                                     showCompletedTasks={showCompletedTasks}
                                     todayKey={todayKey}
@@ -533,48 +565,35 @@ export function KanbanBoard({
                                 />
                             ))}
 
-                            {/* Add Column */}
                             {isAddingColumn ? (
                                 <form
-                                    className="h-fit w-[280px] sm:w-[320px] shrink-0 bg-white/5 border border-white/10 rounded-lg p-3 snap-start"
+                                    className="h-fit w-[304px] shrink-0 snap-start rounded-xl bg-sys-column p-3"
                                     onSubmit={(event) => {
                                         event.preventDefault()
                                         void addColumn()
                                     }}
                                 >
                                     <input
-                                        type="text"
                                         placeholder="Nombre de la columna"
                                         aria-label="Nombre de la columna"
                                         value={newColumnName}
-                                        onChange={(e) => setNewColumnName(e.target.value)}
-                                        onKeyDown={(e) => {
-                                            if (e.key === "Escape") {
-                                                setIsAddingColumn(false)
-                                                setNewColumnName("")
-                                            }
-                                        }}
-                                        autoFocus
-                                        className="w-full bg-transparent text-sm text-white placeholder:text-white/40 outline-none mb-2"
+                                        onChange={(event) => setNewColumnName(event.target.value)}
+                                        onKeyDown={(event) => { if (event.key === "Escape") closeColumnForm() }}
+                                        // El formulario está al final: hay que llevar la vista hasta ahí.
+                                        ref={focusInView}
+                                        className="w-full bg-transparent text-[13px] font-medium text-sys-strong placeholder:text-sys-dim focus:!outline-none"
                                     />
-                                    <div className="flex items-center gap-2">
+                                    <div className="mt-2 flex items-center justify-end gap-1">
+                                        <button type="button" onClick={closeColumnForm} className="rounded-md px-2.5 py-1.5 text-[12px] text-sys-dim hover:text-sys-strong">
+                                            Cancelar
+                                        </button>
                                         <button
                                             type="submit"
                                             disabled={!newColumnName.trim() || isSavingColumn}
-                                            className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded bg-quepia-cyan text-black disabled:opacity-50"
+                                            className="inline-flex items-center gap-1.5 rounded-md bg-sys-accent px-3 py-1.5 text-[12px] font-medium text-sys-on disabled:opacity-40"
                                         >
                                             {isSavingColumn && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                                            {isSavingColumn ? "Agregando…" : "Agregar"}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setIsAddingColumn(false)
-                                                setNewColumnName("")
-                                            }}
-                                            className="px-3 py-1 text-xs font-medium rounded text-white/60 hover:text-white"
-                                        >
-                                            Cancelar
+                                            Agregar
                                         </button>
                                     </div>
                                 </form>
@@ -582,10 +601,11 @@ export function KanbanBoard({
                                 <button
                                     type="button"
                                     onClick={() => setIsAddingColumn(true)}
-                                    className="flex h-12 w-[280px] shrink-0 snap-start items-center justify-center gap-2 rounded-lg border border-dashed border-white/10 text-sm text-white/40 transition-colors hover:border-white/20 hover:text-white/60 sm:w-[320px]"
+                                    aria-label="Agregar columna"
+                                    title="Agregar columna"
+                                    className="flex h-11 w-10 shrink-0 items-center justify-center rounded-xl text-sys-dim transition-colors hover:bg-sys-column hover:text-sys-strong"
                                 >
                                     <Plus className="h-4 w-4" />
-                                    <span>Agregar columna</span>
                                 </button>
                             )}
                         </div>
@@ -626,439 +646,3 @@ export function KanbanBoard({
         </div>
     )
 }
-
-interface ColumnActions {
-    openTask: (task: Task) => void
-    openMenu: (task: Task, anchor: TaskMenuAnchor) => void
-    toggleComplete: (task: Task) => void
-    createTask: (columnId: string, title: string) => Promise<boolean>
-    saveQuickEdit: (task: Task, draft: QuickEditDraft) => void
-    cancelQuickEdit: () => void
-    assetsUploaded: () => void
-    startTaskDrag: (task: Task) => void
-    endTaskDrag: () => void
-    dragInfo: (columnId: string) => { taskId: string; exact: boolean } | null
-    dropTask: (columnId: string, beforeId: string | null) => void
-    startColumnDrag: (event: React.DragEvent, columnId: string) => void
-    overColumn: (columnId: string) => void
-    dropColumn: (columnId: string) => void
-    endColumnDrag: () => void
-    moveColumnBy: (columnId: string, offset: -1 | 1) => void
-    renameColumn: (columnId: string, name: string) => void
-    setColumnLimit: (columnId: string, limit: number | null) => void
-    deleteColumn: (columnId: string) => void
-}
-
-interface KanbanColumnProps {
-    column: ColumnWithTasks
-    actions: ColumnActions
-    taskSortOrder: TaskSortOrder
-    showCompletedTasks: boolean
-    todayKey: string
-    userId?: string
-    quickEdit: { taskId: string; draft?: QuickEditDraft } | null
-    isColumnReordering: boolean
-    isColumnDragging: boolean
-    isColumnDragTarget: boolean
-    canMoveColumnLeft: boolean
-    canMoveColumnRight: boolean
-}
-
-const DropLine = () => <div aria-hidden className="h-0.5 rounded-full bg-quepia-cyan" />
-
-const KanbanColumn = React.memo(function KanbanColumn({
-    column,
-    actions,
-    taskSortOrder,
-    showCompletedTasks,
-    todayKey,
-    userId,
-    quickEdit,
-    isColumnReordering,
-    isColumnDragging,
-    isColumnDragTarget,
-    canMoveColumnLeft,
-    canMoveColumnRight,
-}: KanbanColumnProps) {
-    const [showMenu, setShowMenu] = useState(false)
-    const [editingName, setEditingName] = useState<string | null>(null)
-    const [editingWip, setEditingWip] = useState(false)
-    const [wipValue, setWipValue] = useState("")
-    const [newTaskTitle, setNewTaskTitle] = useState<string | null>(null)
-    /** Destino del arrastre: `beforeId` null es el final; undefined, sin lugar exacto. */
-    const [drop, setDrop] = useState<{ beforeId: string | null | undefined } | null>(null)
-    const listRef = useRef<HTMLDivElement>(null)
-    const menuRef = useRef<HTMLDivElement>(null)
-
-    useEffect(() => {
-        if (!showMenu) return
-        const closeOutside = (event: PointerEvent) => {
-            if (!menuRef.current?.contains(event.target as Node)) setShowMenu(false)
-        }
-        document.addEventListener("pointerdown", closeOutside, true)
-        return () => document.removeEventListener("pointerdown", closeOutside, true)
-    }, [showMenu])
-
-    const openCount = openTasks(column).length
-    const limit = column.wip_limit
-    const isAtWipLimit = limit != null && openCount >= limit
-    const isNearWipLimit = limit != null && openCount >= limit - 1
-
-    // Cada tarea, seguida de sus hijas si están en la misma columna.
-    const organizedTasks = useMemo(() => {
-        const tasks = sortTasks(showCompletedTasks ? column.tasks : openTasks(column), taskSortOrder)
-        const byId = new Map(tasks.map((task) => [task.id, task]))
-        const children = new Map<string, Task[]>()
-        const roots: Task[] = []
-        for (const task of tasks) {
-            const parent = task.parent_task_id ? byId.get(task.parent_task_id) : undefined
-            // Una hija de otra hija se muestra suelta: el árbol tiene un solo nivel.
-            if (!parent || (parent.parent_task_id && byId.has(parent.parent_task_id))) roots.push(task)
-            else children.set(parent.id, [...(children.get(parent.id) || []), task])
-        }
-        return roots.flatMap((task) => [
-            { task, parentTitle: undefined as string | undefined },
-            ...(children.get(task.id) || []).map((child) => ({ task: child, parentTitle: task.titulo as string | undefined })),
-        ])
-    }, [column, showCompletedTasks, taskSortOrder])
-
-    const startEditing = () => setEditingName(column.nombre)
-    const saveName = () => {
-        const name = editingName?.trim()
-        if (!name) return
-        setEditingName(null)
-        if (name !== column.nombre) actions.renameColumn(column.id, name)
-    }
-    const saveWip = () => {
-        const value = parseInt(wipValue, 10)
-        setEditingWip(false)
-        actions.setColumnLimit(column.id, value > 0 ? value : null)
-    }
-    const submitNewTask = async () => {
-        const title = newTaskTitle?.trim()
-        if (!title) return
-        setNewTaskTitle(null)
-        // Si falla, el texto vuelve al formulario.
-        if (!await actions.createTask(column.id, title)) setNewTaskTitle((current) => current ?? title)
-    }
-
-    const beforeIdAt = (clientY: number, draggedId: string): string | null => {
-        for (const item of listRef.current?.querySelectorAll<HTMLElement>("[data-task-id]") || []) {
-            if (item.dataset.taskId === draggedId) continue
-            const rect = item.getBoundingClientRect()
-            if (clientY < rect.top + rect.height / 2) return item.dataset.taskId || null
-        }
-        return null
-    }
-
-    const handleDragOver = (event: React.DragEvent) => {
-        if (isColumnReordering) {
-            event.preventDefault()
-            actions.overColumn(column.id)
-            return
-        }
-        const info = actions.dragInfo(column.id)
-        if (!info) return
-        event.preventDefault()
-        event.dataTransfer.dropEffect = "move"
-        const beforeId = info.exact ? beforeIdAt(event.clientY, info.taskId) : undefined
-        setDrop((current) => (current && current.beforeId === beforeId ? current : { beforeId }))
-    }
-
-    const handleDrop = (event: React.DragEvent) => {
-        if (isColumnReordering) {
-            event.preventDefault()
-            actions.dropColumn(column.id)
-            return
-        }
-        const info = actions.dragInfo(column.id)
-        setDrop(null)
-        if (!info) return
-        event.preventDefault()
-        actions.dropTask(column.id, beforeIdAt(event.clientY, info.taskId))
-    }
-
-    return (
-        <section
-            aria-label={column.nombre}
-            className={cn(
-                "w-[280px] sm:w-[320px] flex flex-col shrink-0 rounded-lg border border-white/[0.06] bg-white/[0.012] p-3 transition-colors snap-start",
-                drop && "border-[rgba(42,231,228,0.35)]",
-                isColumnDragging && "opacity-45",
-                isColumnDragTarget && "border-[#2ae7e4]"
-            )}
-            onDragOver={handleDragOver}
-            onDragLeave={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDrop(null)
-            }}
-            onDrop={handleDrop}
-        >
-            {/* Column Header */}
-            <div className="flex items-center justify-between mb-3 group">
-                {editingName !== null ? (
-                    <div className="flex items-center gap-2 flex-1">
-                        <input
-                            type="text"
-                            value={editingName}
-                            onChange={(e) => setEditingName(e.target.value)}
-                            onKeyDown={(e) => {
-                                if (e.key === "Enter") saveName()
-                                if (e.key === "Escape") setEditingName(null)
-                            }}
-                            autoFocus
-                            className="flex-1 bg-white/10 text-sm font-semibold text-white/80 uppercase tracking-wide px-2 py-1 rounded outline-none focus:ring-1 focus:ring-quepia-cyan"
-                        />
-                        <button
-                            type="button"
-                            aria-label="Guardar nombre"
-                            onClick={saveName}
-                            className="p-1 hover:bg-white/10 rounded transition-colors"
-                        >
-                            <Check className="h-4 w-4 text-green-500" />
-                        </button>
-                        <button
-                            type="button"
-                            aria-label="Cancelar"
-                            onClick={() => setEditingName(null)}
-                            className="p-1 hover:bg-white/10 rounded transition-colors"
-                        >
-                            <X className="h-4 w-4 text-red-400" />
-                        </button>
-                    </div>
-                ) : (
-                    <>
-                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                            <button
-                                type="button"
-                                draggable
-                                onDragStart={(e) => actions.startColumnDrag(e, column.id)}
-                                onDragEnd={actions.endColumnDrag}
-                                aria-label={`Mover columna ${column.nombre}`}
-                                title="Arrastrar para mover la columna"
-                                className="-ml-1 flex h-7 w-6 shrink-0 cursor-grab items-center justify-center rounded-md text-white/25 transition-colors hover:bg-white/[0.06] hover:text-white/60 active:cursor-grabbing"
-                            >
-                                <GripVertical className="h-4 w-4" />
-                            </button>
-                            <h2 className="min-w-0 text-sm font-semibold text-white/60 uppercase tracking-wide">
-                                <button
-                                    type="button"
-                                    onDoubleClick={startEditing}
-                                    title="Doble clic para cambiar el nombre"
-                                    className="max-w-[150px] cursor-text truncate rounded px-0.5 text-left outline-none transition-colors hover:text-white/80 focus-visible:ring-1 focus-visible:ring-quepia-cyan"
-                                >
-                                    {column.nombre}
-                                </button>
-                            </h2>
-                            <span className={cn(
-                                "text-sm",
-                                isAtWipLimit ? "text-red-400 font-semibold" :
-                                    isNearWipLimit ? "text-amber-400" : "text-white/40"
-                            )}>
-                                {openCount}
-                                {column.wip_limit != null && (
-                                    <span className="text-white/25">/{column.wip_limit}</span>
-                                )}
-                            </span>
-                        </div>
-                        <div className="relative" ref={menuRef} onKeyDown={(event) => { if (event.key === "Escape" && showMenu) { event.stopPropagation(); setShowMenu(false) } }}>
-                            <button
-                                type="button"
-                                onClick={() => setShowMenu(!showMenu)}
-                                aria-haspopup="menu"
-                                aria-expanded={showMenu}
-                                aria-label={`Opciones de la columna ${column.nombre}`}
-                                className="p-1 hover:bg-white/10 rounded transition-colors opacity-60 hover:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:p-2"
-                            >
-                                <MoreHorizontal className="h-4 w-4 text-white/40" />
-                            </button>
-                            {showMenu && (
-                                <div className="absolute right-0 top-full mt-1 bg-[#1a1a1a] border border-white/10 rounded-lg py-1 z-20 min-w-[190px]">
-                                    <button
-                                        onClick={() => {
-                                            setShowMenu(false)
-                                            startEditing()
-                                        }}
-                                        className="w-full flex items-center gap-2 px-3 py-2 text-sm text-white/80 hover:bg-white/5 transition-colors"
-                                    >
-                                        <Pencil className="h-4 w-4" />
-                                        Editar nombre
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={!canMoveColumnLeft}
-                                        onClick={() => {
-                                            setShowMenu(false)
-                                            actions.moveColumnBy(column.id, -1)
-                                        }}
-                                        className="w-full flex items-center gap-2 px-3 py-2 text-sm text-white/80 hover:bg-white/5 transition-colors disabled:cursor-not-allowed disabled:opacity-30"
-                                    >
-                                        <ArrowLeft className="h-4 w-4" />
-                                        Mover a la izquierda
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={!canMoveColumnRight}
-                                        onClick={() => {
-                                            setShowMenu(false)
-                                            actions.moveColumnBy(column.id, 1)
-                                        }}
-                                        className="w-full flex items-center gap-2 px-3 py-2 text-sm text-white/80 hover:bg-white/5 transition-colors disabled:cursor-not-allowed disabled:opacity-30"
-                                    >
-                                        <ArrowRight className="h-4 w-4" />
-                                        Mover a la derecha
-                                    </button>
-                                    <button
-                                        onClick={() => {
-                                            setShowMenu(false)
-                                            setEditingWip(true)
-                                            setWipValue(column.wip_limit?.toString() || "")
-                                        }}
-                                        className="w-full flex items-center gap-2 px-3 py-2 text-sm text-white/80 hover:bg-white/5 transition-colors"
-                                    >
-                                        <Flag className="h-4 w-4" />
-                                        Límite de tareas {column.wip_limit != null && `(${column.wip_limit})`}
-                                    </button>
-                                    <div className="border-t border-white/[0.06] my-1" />
-                                    <button
-                                        onClick={() => {
-                                            setShowMenu(false)
-                                            actions.deleteColumn(column.id)
-                                        }}
-                                        className="w-full flex items-center gap-2 px-3 py-2 text-sm text-red-400 hover:bg-white/5 transition-colors"
-                                    >
-                                        <Trash2 className="h-4 w-4" />
-                                        Eliminar
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-                    </>
-                )}
-            </div>
-
-            {/* WIP Limit Editor */}
-            {editingWip && (
-                <div className="mb-3 bg-white/[0.05] border border-white/10 rounded-lg p-3">
-                    <p className="text-xs text-white/50 mb-2">Límite de tareas abiertas</p>
-                    <div className="flex items-center gap-2">
-                        <input
-                            type="number"
-                            min="0"
-                            value={wipValue}
-                            onChange={(e) => setWipValue(e.target.value)}
-                            placeholder="Sin límite"
-                            autoFocus
-                            className="flex-1 bg-white/10 text-sm text-white px-2 py-1.5 rounded outline-none focus:ring-1 focus:ring-quepia-cyan"
-                            onKeyDown={(e) => {
-                                if (e.key === "Enter") saveWip()
-                                if (e.key === "Escape") setEditingWip(false)
-                            }}
-                        />
-                        <button
-                            type="button"
-                            onClick={saveWip}
-                            className="px-2 py-1.5 text-xs rounded bg-quepia-cyan text-black font-medium"
-                        >
-                            OK
-                        </button>
-                        <button
-                            onClick={() => setEditingWip(false)}
-                            className="px-2 py-1.5 text-xs rounded text-white/50 hover:text-white"
-                        >
-                            <X className="h-3.5 w-3.5" />
-                        </button>
-                    </div>
-                </div>
-            )}
-
-            {/* Tasks */}
-            <div ref={listRef} className="flex-1 space-y-2 overflow-y-auto pb-4 pt-1">
-                {organizedTasks.map(({ task, parentTitle }) => {
-                    const isChild = parentTitle !== undefined
-                    const subtasks = isChild ? [] : (task.subtasks || []).filter((subtask) => showCompletedTasks || !subtask.completed)
-                    return (
-                        // content-visibility: lo que está fuera de la vista no se dibuja.
-                        <div key={task.id} data-task-id={task.id} className="space-y-2 [contain-intrinsic-size:auto_88px] [content-visibility:auto]">
-                            {drop?.beforeId === task.id && <DropLine />}
-                            {quickEdit?.taskId === task.id ? (
-                                <QuickEditCard
-                                    task={task}
-                                    draft={quickEdit.draft}
-                                    onSave={actions.saveQuickEdit}
-                                    onCancel={actions.cancelQuickEdit}
-                                />
-                            ) : (
-                                <TaskCard
-                                    task={task}
-                                    isChild={isChild}
-                                    parentTitle={parentTitle}
-                                    todayKey={todayKey}
-                                    userId={userId}
-                                    onOpen={actions.openTask}
-                                    onOpenMenu={actions.openMenu}
-                                    onToggleComplete={actions.toggleComplete}
-                                    onDragStart={actions.startTaskDrag}
-                                    onDragEnd={actions.endTaskDrag}
-                                    onAssetsUploaded={actions.assetsUploaded}
-                                />
-                            )}
-                            {subtasks.map((subtask) => (
-                                <SubtaskPreviewCard key={subtask.id} subtask={subtask} parent={task} onOpen={actions.openTask} />
-                            ))}
-                        </div>
-                    )
-                })}
-                {drop?.beforeId === null && <DropLine />}
-
-                {/* Add Task Form */}
-                {newTaskTitle !== null ? (
-                    <form
-                        className="bg-white/5 border border-white/10 rounded-lg p-3"
-                        onSubmit={(event) => {
-                            event.preventDefault()
-                            void submitNewTask()
-                        }}
-                    >
-                        <input
-                            type="text"
-                            placeholder="Nombre de la tarea"
-                            aria-label="Nombre de la tarea"
-                            value={newTaskTitle}
-                            onChange={(e) => setNewTaskTitle(e.target.value)}
-                            onKeyDown={(e) => {
-                                if (e.key === "Escape") setNewTaskTitle(null)
-                            }}
-                            autoFocus
-                            className="w-full bg-transparent text-sm text-white placeholder:text-white/40 outline-none"
-                        />
-                        <div className="flex items-center gap-2 mt-2">
-                            <button
-                                type="submit"
-                                disabled={!newTaskTitle.trim()}
-                                className="px-3 py-1 text-xs font-medium rounded bg-quepia-cyan text-black disabled:opacity-50 disabled:cursor-not-allowed"
-                            >
-                                Agregar
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setNewTaskTitle(null)}
-                                className="px-3 py-1 text-xs font-medium rounded text-white/60 hover:text-white"
-                            >
-                                Cancelar
-                            </button>
-                        </div>
-                    </form>
-                ) : (
-                    <button
-                        type="button"
-                        onClick={() => setNewTaskTitle("")}
-                        className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm text-white/45 transition-colors hover:bg-white/[0.04] hover:text-white/80"
-                    >
-                        <Plus className="h-4 w-4" />
-                        <span>Agregar tarea</span>
-                    </button>
-                )}
-            </div>
-        </section>
-    )
-})

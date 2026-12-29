@@ -882,7 +882,7 @@ export function AppSidebar({
                         <Bell className="h-4 w-4" />
                     </button>
                     {unreadNotifications > 0 && (
-                        <span className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-quepia-cyan px-1 text-[10px] font-semibold text-[#042423]">
+                        <span className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-sys-accent px-1 text-[10px] font-semibold text-sys-on">
                             {unreadNotifications > 99 ? "99+" : unreadNotifications}
                         </span>
                     )}

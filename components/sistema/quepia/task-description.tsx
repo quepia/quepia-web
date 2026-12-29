@@ -1,6 +1,7 @@
 "use client"
 
 import React, { useMemo } from "react"
+import { columnLabel } from "@/lib/sistema/board-view"
 import { cn } from "@/lib/sistema/utils"
 
 /**
@@ -119,7 +120,7 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={(e) => e.stopPropagation()}
-                    className="break-words text-quepia-cyan/85 underline decoration-quepia-cyan/30 underline-offset-2 transition-colors hover:decoration-quepia-cyan"
+                    className="break-words text-sys-accent underline decoration-sys-accent/40 underline-offset-2 transition-colors hover:decoration-sys-accent"
                     title={part}
                 >
                     {shortenUrl(part)}
@@ -136,7 +137,7 @@ function renderLine(line: string, keyPrefix: string): React.ReactNode {
     if (keyValue) {
         return (
             <>
-                <span className="font-medium text-white/50">{keyValue[1]}: </span>
+                <span className="font-medium text-sys-strong">{keyValue[1]}: </span>
                 {renderInline(keyValue[2], keyPrefix)}
             </>
         )
@@ -148,22 +149,22 @@ export function RichDescription({ text, className }: { text: string; className?:
     const blocks = useMemo(() => parseDescription(text), [text])
 
     return (
-        <div className={cn("text-[13px] leading-[1.6] text-white/65", className)}>
+        <div className={cn("text-[13px] leading-[1.6] text-sys-soft", className)}>
             {blocks.map((block, i) => {
                 switch (block.kind) {
                     case "heading":
                         return (
                             <h4
                                 key={i}
-                                className="mt-5 border-b border-white/[0.07] pb-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-white/45 first:mt-0"
+                                className="mt-5 text-[13px] font-medium text-sys-strong first:mt-0"
                             >
-                                {block.text}
+                                {columnLabel(block.text)}
                             </h4>
                         )
                     case "timecode":
                         return (
                             <div key={i} className="mt-4 first:mt-0">
-                                <span className="inline-flex rounded bg-[rgba(42,231,228,0.1)] px-1.5 py-0.5 font-mono text-[11px] tracking-tight text-quepia-cyan/90">
+                                <span className="text-[12px] font-medium tabular-nums text-sys-dim">
                                     {block.text}
                                 </span>
                             </div>
@@ -174,7 +175,7 @@ export function RichDescription({ text, className }: { text: string; className?:
                                 {block.items.map((item, j) => (
                                     <li
                                         key={j}
-                                        className="relative pl-4 before:absolute before:left-[3px] before:top-[0.6em] before:h-[3px] before:w-[3px] before:rounded-full before:bg-white/30"
+                                        className="relative pl-4 before:absolute before:left-[3px] before:top-[0.6em] before:h-[3px] before:w-[3px] before:rounded-full before:bg-sys-dim"
                                     >
                                         {renderLine(item, `${i}-${j}`)}
                                     </li>

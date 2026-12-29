@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import { cn } from "@/lib/sistema/utils"
 
-const DEFAULT_FALLBACK_CLASS = "bg-gradient-to-br from-quepia-cyan/70 to-quepia-magenta/70"
+const DEFAULT_FALLBACK_CLASS = "bg-sys-line"
 
 export function getUserInitials(name?: string | null, fallback = "?") {
     const parts = (name || "").trim().split(/\s+/).filter(Boolean)
@@ -18,7 +18,7 @@ interface UserAvatarProps {
     size?: number
     /** Tamaño de las iniciales; por defecto se deriva de `size`. */
     fontSize?: number
-    /** Degradado de respaldo cuando no hay foto (ej.: otro color para clientes). */
+    /** Fondo de respaldo cuando no hay foto (ej.: otro color para clientes). */
     fallbackClassName?: string
     /** Texto de respaldo si no se quiere derivar de `name`. */
     fallbackLabel?: string

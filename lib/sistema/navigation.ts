@@ -47,7 +47,7 @@ const VIEW_ALIASES: Record<string, SistemaView> = { filters: "search" }
 export interface DashboardRoute {
   view: SistemaView | "project"
   projectId: string | null
-  section: "production" | "intelligence"
+  section: "production" | "stories" | "intelligence"
   taskId: string | null
   /** Pidió una sección de administración sin tener permiso. */
   denied: boolean
@@ -63,10 +63,11 @@ export function resolveDashboardRoute(params: URLSearchParams, isAdmin: boolean)
   // Los avisos de comentarios de clientes guardan el proyecto como `projectId`.
   const projectId = params.get("project") || (taskId ? null : params.get("projectId"))
   if (projectId) {
+    const section = params.get("section")
     return {
       view: "project",
       projectId,
-      section: params.get("section") === "intelligence" ? "intelligence" : "production",
+      section: section === "intelligence" || section === "stories" ? section : "production",
       taskId,
       denied: false,
     }

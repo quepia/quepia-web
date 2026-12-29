@@ -1,19 +1,23 @@
 import type { ColumnWithTasks, Task } from '@/types/sistema';
+import { nextDateKey } from './board-view.ts';
 
 export type TaskSortOrder = 'deadline' | 'priority' | 'manual';
 
 const PRIORITY_RANK: Record<string, number> = { P1: 0, P2: 1, P3: 2, P4: 3 };
-const dateKey = (task: Task) => (task.deadline || task.due_date || '').split('T')[0];
+const publishTime = (task: Task) => (task.planned_publish_at ? Date.parse(task.planned_publish_at) || 0 : 0);
 const rank = (task: Task) => PRIORITY_RANK[task.priority] ?? 3;
 
 export function sortTasks(tasks: Task[], order: TaskSortOrder): Task[] {
   return [...tasks].sort((a, b) => {
     if (order === 'deadline') {
-      const aDate = dateKey(a);
-      const bDate = dateKey(b);
+      const aDate = nextDateKey(a);
+      const bDate = nextDateKey(b);
       if (!aDate && bDate) return 1;
       if (aDate && !bDate) return -1;
-      if (aDate !== bDate) return aDate.localeCompare(bDate);
+      if (aDate && bDate && aDate !== bDate) return aDate.localeCompare(bDate);
+      // El mismo día, primero lo que sale antes.
+      const [aTime, bTime] = [publishTime(a), publishTime(b)];
+      if (aTime && bTime && aTime !== bTime) return aTime - bTime;
     }
     if (order !== 'manual' && rank(a) !== rank(b)) return rank(a) - rank(b);
     return a.orden - b.orden || a.created_at.localeCompare(b.created_at);
