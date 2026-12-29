@@ -21,6 +21,7 @@ import type { McpActivityEntry, McpActivityKind } from "@/lib/mcp/activity"
 
 interface VoidApiResponse {
   ok: boolean
+  code?: string
   data?: { operation_id: string; status: string; voided_at: string | null }
   error?: { code: string; message: string }
 }
@@ -149,6 +150,12 @@ function ActivityRow({ entry }: { entry: McpActivityEntry }) {
       if (response.status === 401) {
         const redirectTo = encodeURIComponent(window.location.pathname)
         window.location.assign(`/auth/login?redirectTo=${redirectTo}`)
+        return
+      }
+
+      if (result.code === "mfa_required") {
+        const redirectTo = encodeURIComponent(window.location.pathname)
+        window.location.assign(`/auth/mfa?redirectTo=${redirectTo}`)
         return
       }
 

@@ -14,7 +14,11 @@ import {
     type SistemaAccessProfile,
 } from '@/lib/sistema/auth/authorization';
 import { readVerifiedSession } from '@/lib/sistema/auth/verified-session';
-import { requiresAdminMfa } from '@/lib/sistema/auth/mfa-policy';
+import {
+    adminMfaReturnPath,
+    isAdminFormEndpoint,
+    requiresAdminMfa,
+} from '@/lib/sistema/auth/mfa-policy';
 import { isSameOriginMutation } from '@/lib/social/policy';
 
 export async function updateSession(request: NextRequest) {
@@ -141,8 +145,12 @@ export async function updateSession(request: NextRequest) {
 
         if (accessProfile?.role === 'admin' && requiresAdminMfa(pathname)
             && !isVerifiedAdminSession(claims)) {
-            const redirectTo = pathname.startsWith('/api/') ? '/sistema' : pathname + request.nextUrl.search;
+            const redirectTo = adminMfaReturnPath(pathname, request.nextUrl.searchParams);
             const mfaUrl = `/auth/mfa?redirectTo=${encodeURIComponent(redirectTo)}`;
+            if (isAdminFormEndpoint(pathname)) {
+                // 303: el POST se descarta y se vuelve a revisar tras verificar.
+                return withSessionCookies(NextResponse.redirect(new URL(mfaUrl, request.url), 303));
+            }
             if (pathname.startsWith('/api/')) {
                 return withSessionCookies(NextResponse.json({
                     error: 'Verificá el doble factor para continuar', code: 'mfa_required', redirectTo: mfaUrl,

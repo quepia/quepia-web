@@ -227,6 +227,7 @@ const webSource = combinedSource([
 ]);
 const webMiddlewareSource = readRequired("lib/supabase/middleware.ts");
 const sessionBoundarySource = readRequired("lib/mcp/session-boundary.ts");
+const verifiedSessionSource = readRequired("lib/sistema/auth/verified-session.ts");
 for (const file of webSource) {
   if (
     /SUPABASE_SERVICE_ROLE_KEY|createAdminClient|supabase\/admin/i.test(
@@ -245,7 +246,9 @@ for (const file of webSource) {
   }
 }
 if (
-  !webMiddlewareSource.includes("isDirectFirstPartySessionClaims") ||
+  !webMiddlewareSource.includes("readVerifiedSession") ||
+  !/isProtectedPath &&\s*!isDirect\b/.test(webMiddlewareSource) ||
+  !verifiedSessionSource.includes("isDirectFirstPartySessionClaims(claims)") ||
   !sessionBoundarySource.includes("value.client_id") ||
   !sessionBoundarySource.includes('value.role === "authenticated"')
 ) {

@@ -4,6 +4,7 @@ import {
   parseMcpOAuthRevokeRequest,
 } from "@/lib/mcp/oauth"
 import {
+  requireAal2,
   requireMcpOAuthAdmin,
   revokeMcpOAuthClient,
 } from "@/lib/mcp/oauth-server"
@@ -135,6 +136,7 @@ export async function POST(request: Request) {
   try {
     const session = await getMcpWebSession()
     await requireMcpOAuthAdmin(session)
+    requireAal2(session)
     const result = await revokeMcpOAuthClient(session, clientId)
     const status = classifyMcpOAuthRevocation({
       authSucceeded: result.auth.succeeded,
@@ -158,6 +160,16 @@ export async function POST(request: Request) {
             status: 303,
             headers: NO_STORE_HEADERS,
           },
+        )
+      }
+
+      if (error.code === "AAL2_REQUIRED") {
+        return NextResponse.redirect(
+          new URL(
+            `/auth/mfa?redirectTo=${encodeURIComponent(CONTROL_PAGE)}`,
+            request.url,
+          ),
+          { status: 303, headers: NO_STORE_HEADERS },
         )
       }
 

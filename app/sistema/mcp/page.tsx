@@ -4,9 +4,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   History,
-  Link2,
-  LockKeyhole,
-  UserRoundCheck,
 } from "lucide-react"
 import { McpShell } from "@/components/sistema/mcp/mcp-shell"
 import { OAuthLifecycleList } from "@/components/sistema/mcp/oauth-lifecycle-list"
@@ -49,7 +46,7 @@ export default async function McpControlPage({
         return (
           <LifecycleError
             title="Acceso denegado"
-            message="El RPC no reconoce esta sesión web como administradora global habilitada."
+            message="Solo los administradores pueden ver las conexiones."
           />
         )
       }
@@ -60,16 +57,16 @@ export default async function McpControlPage({
       ) {
         return (
           <LifecycleError
-            title="Lifecycle no disponible"
-            message="No fue posible obtener el estado mediante mcp_list_oauth_clients. No se consultaron tablas privadas ni se mostró información simulada."
+            title="No se pudieron cargar las conexiones"
+            message="La base no respondió. No se cambió nada. Probá de nuevo en unos minutos."
           />
         )
       }
 
       return (
         <LifecycleError
-          title="Lifecycle no disponible"
-          message="El control plane no pudo validar esta sesión ni devolver un estado confiable."
+          title="No se pudieron cargar las conexiones"
+          message="No se pudo validar tu sesión. No se cambió nada."
         />
       )
     }
@@ -81,9 +78,9 @@ export default async function McpControlPage({
 
   return (
     <McpShell
-      eyebrow="Seguridad y conexiones"
-      title="Control del acceso MCP"
-      description="Este panel separa la sesión web humana del cliente MCP. No utiliza service_role y no concede permisos implícitos."
+      eyebrow="Seguridad"
+      title="Conexiones MCP"
+      description="Aplicaciones que trabajan en Quepia en tu nombre. Cada persona ve y corta las suyas."
     >
       {notice ? (
         <StatusCard
@@ -95,52 +92,19 @@ export default async function McpControlPage({
         </StatusCard>
       ) : null}
 
-      <div className={`grid gap-4 md:grid-cols-2 ${notice ? "mt-4" : ""}`}>
-        <StatusCard
-          icon={UserRoundCheck}
-          title="Sesión web verificada"
-          tone="success"
-        >
-          <p className="break-all">{session.user.email ?? session.user.id}</p>
-          <p className="mt-1">
-            Administrador global validado por RPC.
-          </p>
-        </StatusCard>
-
-        <StatusCard icon={Link2} title="Recurso protegido" tone="info">
-          <p className="break-all font-mono text-xs">
-            {lifecycle.resourceUri}
-          </p>
-          <p className="mt-1">
-            Clientes y grants se obtienen por RPC con tu sesión web directa.
-          </p>
-        </StatusCard>
-      </div>
-
-      <StatusCard icon={History} title="Actividad contable" tone="neutral">
-        <p>
-          Los movimientos que registra el MCP se escriben al instante, sin
-          aprobación previa.
-        </p>
+      <p className={`text-sm text-white/55 ${notice ? "mt-4" : ""}`}>
+        Entraste como {session.user.email ?? session.user.id}. Lo que cargan las
+        aplicaciones se aplica al instante:{" "}
         <Link
           href="/sistema/mcp/actividad"
-          className="mt-2 inline-flex text-quepia-cyan underline underline-offset-4 hover:text-[#63efed]"
+          className="inline-flex items-center gap-1 text-quepia-cyan underline underline-offset-4 hover:text-[#63efed]"
         >
-          Revisar y anular lo registrado
+          <History className="h-3.5 w-3.5" aria-hidden="true" />
+          revisar y anular lo registrado
         </Link>
-      </StatusCard>
+      </p>
 
       <OAuthLifecycleList lifecycle={lifecycle} />
-
-      <StatusCard
-        icon={LockKeyhole}
-        title="Límite de visibilidad"
-        tone="neutral"
-      >
-        El RPC expone clientes y el grant propio, pero no enumera sesiones de
-        conexión individuales. Al revocar, la base sí marca las conexiones
-        activas del mismo usuario y cliente como revocadas.
-      </StatusCard>
     </McpShell>
   )
 }
@@ -154,9 +118,9 @@ function LifecycleError({
 }) {
   return (
     <McpShell
-      eyebrow="Seguridad y conexiones"
-      title="Control del acceso MCP"
-      description="El panel permanece cerrado si no puede obtener estado autorizado desde el control plane."
+      eyebrow="Seguridad"
+      title="Conexiones MCP"
+      description="No se muestran conexiones hasta poder verificar tu acceso."
     >
       <StatusCard icon={AlertTriangle} title={title} tone="warning">
         {message}
@@ -183,21 +147,21 @@ function lifecycleNotice(
   if (error === "forbidden") {
     return {
       title: "Revocación rechazada",
-      message: "Tu sesión no tiene permiso para administrar este grant.",
+      message: "Tu cuenta no tiene permiso para cortar esta conexión.",
       tone: "danger",
     }
   }
   if (error === "control_plane_unavailable") {
     return {
-      title: "Control plane no disponible",
-      message: "No se modificó ningún grant.",
+      title: "La base no respondió",
+      message: "No se modificó ninguna conexión.",
       tone: "warning",
     }
   }
   if (error) {
     return {
       title: "No se pudo revocar",
-      message: "El acceso conserva el estado mostrado por el RPC.",
+      message: "La conexión sigue como se ve en la lista.",
       tone: "danger",
     }
   }
@@ -207,31 +171,31 @@ function lifecycleNotice(
     return {
       title: "Acceso revocado",
       message:
-        "Se revocó el grant MCP, se cortaron sus conexiones activas y Supabase Auth invalidó el grant OAuth.",
+        "La aplicación ya no puede usar Quepia. Para volver a usarla hay que conectarla y aprobarla de nuevo.",
       tone: "success",
     }
   }
   if (status === "already_revoked") {
     return {
-      title: "Acceso ya revocado",
+      title: "Conexión descartada",
       message:
-        "No había un grant MCP activo y se invalidó cualquier grant OAuth restante.",
+        "No tenía acceso vigente y se limpió lo que quedaba. Ya podés conectarla de nuevo desde la aplicación.",
       tone: "success",
     }
   }
   if (status === "revoked_db_only") {
     return {
-      title: "Kill switch MCP aplicado",
+      title: "Acceso cortado; falta limpiar la aprobación",
       message:
-        "El grant y las conexiones MCP quedaron revocados, pero Supabase Auth no confirmó la invalidación de sus tokens OAuth. El hook ya no emitirá la audiencia MCP, por lo que esos tokens no obtienen acceso; reintentá la revocación para eliminar también consentimiento, sesiones y refresh tokens.",
+        "La aplicación ya no puede usar Quepia, pero Supabase no confirmó que borró su aprobación. Revocala de nuevo para completar la limpieza.",
       tone: "warning",
     }
   }
   if (status === "revoked_auth_only") {
     return {
-      title: "OAuth revocado; falta confirmar MCP",
+      title: "Falta completar la revocación",
       message:
-        "Supabase Auth revocó consentimiento, sesiones y refresh tokens, pero el RPC no confirmó el grant MCP. Las sesiones OAuth revocadas no pueden usar el servicio; reintentá para completar el kill switch y su auditoría DB.",
+        "Las sesiones de la aplicación se cerraron, pero la base no confirmó el corte. Revocala de nuevo para completarlo.",
       tone: "warning",
     }
   }
@@ -239,7 +203,7 @@ function lifecycleNotice(
     return {
       title: "Revocación no confirmada",
       message:
-        "Ni Supabase Auth ni el control plane confirmaron la revocación. El estado no se da por modificado: reintentá desde el mismo cliente.",
+        "No se pudo confirmar el corte. Tomá la conexión como activa y volvé a intentarlo.",
       tone: "danger",
     }
   }

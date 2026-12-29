@@ -5,8 +5,11 @@ import {
   parseOAuthDecisionRequest,
 } from "@/lib/mcp/oauth"
 import {
+  discardOAuthConsent,
+  getMcpOAuthRequest,
   getOAuthAuthorization,
   provisionMcpOAuthClient,
+  requireAal2,
   requireMcpOAuthAdmin,
   resolveOAuthDecisionRedirect,
 } from "@/lib/mcp/oauth-server"
@@ -183,6 +186,7 @@ export async function POST(request: NextRequest) {
 
     stage = "admin_validation"
     await requireMcpOAuthAdmin(session)
+    requireAal2(session)
 
     stage = "authorization_details"
     const authorization = await getOAuthAuthorization(
@@ -190,7 +194,26 @@ export async function POST(request: NextRequest) {
       decisionRequest.authorizationId,
     )
 
+    const oauthRequest = await getMcpOAuthRequest(
+      session,
+      decisionRequest.authorizationId,
+    )
+
     if (authorization.kind === "redirect") {
+      // Supabase ya emitió el código por un consentimiento anterior. Solo se
+      // entrega si la persona aprobó y ese mismo client_id conserva su permiso.
+      if (
+        decisionRequest.decision !== "approve" ||
+        oauthRequest.connectionState !== "active"
+      ) {
+        return internalRedirect(
+          request.url,
+          buildOAuthConsentPath(
+            decisionRequest.authorizationId,
+            "connection_incomplete",
+          ),
+        )
+      }
       // Salida temprana: la autorización ya venía resuelta, así que no se
       // provisiona ni se registra decisión alguna. Produce la misma pantalla de
       // retorno que el camino normal, y sin este registro las dos rutas eran
@@ -217,10 +240,33 @@ export async function POST(request: NextRequest) {
 
     if (decisionRequest.decision === "approve") {
       stage = "client_provisioning"
-      await provisionMcpOAuthClient(
-        session,
-        authorization.details.client.id,
-      )
+      const clientId = authorization.details.client.id
+      try {
+        await provisionMcpOAuthClient(session, clientId)
+      } catch (error) {
+        // Sin este paso quedaba consentida en Supabase y sin permiso MCP: las
+        // reconexiones se resolvían solas y el servicio las rechazaba siempre.
+        // Si ya tenía un permiso vigente no se toca: revocar cortaría sesiones.
+        const discarded =
+          oauthRequest.connectionState === "active"
+            ? null
+            : await discardOAuthConsent(session, clientId)
+        console.error(
+          "[OAuth decision] Provisioning failed after consent",
+          JSON.stringify({
+            clientId,
+            code: error instanceof McpWebError ? error.code : null,
+            consentDiscarded: discarded,
+          }),
+        )
+        return internalRedirect(
+          request.url,
+          buildOAuthConsentPath(
+            decisionRequest.authorizationId,
+            "connection_incomplete",
+          ),
+        )
+      }
     }
 
     // El destino final decide si el cliente OAuth recibe un código o un error,
@@ -258,6 +304,13 @@ export async function POST(request: NextRequest) {
         return internalRedirect(
           request.url,
           `/auth/login?redirectTo=${encodeURIComponent(consentPath)}`,
+        )
+      }
+
+      if (error.code === "AAL2_REQUIRED") {
+        return internalRedirect(
+          request.url,
+          `/auth/mfa?redirectTo=${encodeURIComponent(consentPath)}`,
         )
       }
 

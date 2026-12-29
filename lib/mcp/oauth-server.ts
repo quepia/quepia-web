@@ -5,10 +5,12 @@ import {
   isOAuthGrantAbsentError,
   mergeMcpOAuthServerGrants,
   parseMcpOAuthLifecycle,
+  parseMcpOAuthRequest,
   parseMcpOAuthRevokeResult,
   parseOAuthAuthorizationResult,
   runIndependentOAuthRevocations,
   type McpOAuthLifecycleSnapshot,
+  type McpOAuthRequest,
   type McpOAuthRevokeResult,
   type OAuthAuthorizationResult,
 } from "@/lib/mcp/oauth"
@@ -85,6 +87,66 @@ export async function getOAuthAuthorization(
   }
 }
 
+// Supabase no informa el cliente cuando resuelve sola una solicitud ya
+// consentida. Este dato sale de la base, igual que los permisos reales.
+export async function getMcpOAuthRequest(
+  session: McpWebSession,
+  authorizationId: string,
+): Promise<McpOAuthRequest> {
+  const { data, error } = await session.supabase.rpc(
+    "mcp_get_oauth_request",
+    { p_request: { authorization_id: authorizationId } },
+  )
+  if (error) {
+    throw mapSupabaseMcpError(error)
+  }
+
+  try {
+    const envelope = parseMcpRpcEnvelope(data)
+    if (!envelope.ok) {
+      throw mapSupabaseMcpError(envelope.error)
+    }
+    return parseMcpOAuthRequest(envelope.data)
+  } catch (error) {
+    if (error instanceof McpWebError) {
+      throw error
+    }
+    throw new McpWebError(
+      "INVALID_RESPONSE",
+      "El control plane devolvió una solicitud OAuth inválida.",
+      502,
+    )
+  }
+}
+
+export function requireAal2(session: McpWebSession): void {
+  if (session.aal !== "aal2") {
+    throw new McpWebError(
+      "AAL2_REQUIRED",
+      "Esta acción requiere el doble factor.",
+      403,
+    )
+  }
+}
+
+/**
+ * Deshace el consentimiento de Supabase Auth cuando el alta propia falló. Si
+ * tampoco se puede, la conexión queda visible como "sin terminar" en el panel.
+ */
+export async function discardOAuthConsent(
+  session: McpWebSession,
+  clientId: string,
+): Promise<boolean> {
+  try {
+    const { error } = await session.supabase.auth.oauth.revokeGrant({
+      clientId,
+    })
+    return !error || isOAuthGrantAbsentError(error)
+  } catch {
+    return false
+  }
+}
+
 export async function provisionMcpOAuthClient(
   session: McpWebSession,
   clientId: string,
@@ -153,12 +215,10 @@ async function getMcpOAuthDatabaseLifecycle(
   return lifecycle
 }
 
-// Devuelve el lifecycle del control plane: además de exigir administrador,
-// permite saber qué clientes MCP ya aprobó esta persona.
 export async function requireMcpOAuthAdmin(
   session: McpWebSession,
-): Promise<Omit<McpOAuthLifecycleSnapshot, "oauthGrantStateAvailable">> {
-  return getMcpOAuthDatabaseLifecycle(session)
+): Promise<void> {
+  await getMcpOAuthDatabaseLifecycle(session)
 }
 
 export async function getMcpOAuthLifecycle(

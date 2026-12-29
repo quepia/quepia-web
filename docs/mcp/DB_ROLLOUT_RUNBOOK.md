@@ -197,7 +197,7 @@ Before onboarding a client:
    in the staging project.
 4. Configure the authorization/consent endpoint.
 5. Confirm the administrator has an active direct first-party browser login;
-   AAL1 is sufficient for connect/list/revoke.
+   listing works at AAL1, while connect, revoke and void require AAL2.
 6. Exercise DCR with the intended MCP client and validate its registered
    redirect URI and metadata during the consent flow.
 7. Do not ask an administrator to pre-register a client, copy a client ID, or
@@ -303,23 +303,27 @@ tokens, inactive/non-admin users, deleted clients and extra input fields.
 On success it idempotently:
 
 - sets the policy audience to the validated per-environment resource URI;
-- records the existing login AAL (AAL1 is valid) and enables the OAuth policy
+- requires an AAL2 direct web session, records it and enables the OAuth policy
   with `min_aal = 'aal1'`;
-- attaches `accounting.read` and `accounting.expense.write`;
+- attaches every `granted_by_default` capability minus the redirect denials
+  (the consent screen shows this same set through `mcp_get_oauth_request`);
 - creates or reuses a revocable grant whose lifetime is the OAuth grant; and
 - appends a security audit event.
 
 Supabase authorization-code access tokens can represent the exchanged OAuth
-session as AAL1. The database records the real login assurance (commonly
-`proof_at_grant_aal = 'aal1'`), permits the resulting OAuth token at
+session as AAL1. The database records the real login assurance in
+`proof_at_grant_aal`, permits the resulting OAuth token at
 `min_aal = 'aal1'`, and never upgrades or fabricates the claim. AAL2 remains
-mandatory for `mcp_accounting_approve_expense`, not for OAuth lifecycle RPCs.
+mandatory for `mcp_accounting_approve_expense` and, on the web, for
+provision, revoke and void (`private.mcp_authorize_web`).
 
 The database grant has `expires_at = NULL` and does not expire independently.
 This is required because a previously approved Supabase authorization can
 redirect without rendering consent again. Access remains bounded by the
 canonical OAuth grant, active Auth session, capabilities, policy, and manual
-revocation. Never infer `client_id` from a callback query; provision only the ID
+revocation. The web only follows that redirect when `mcp_get_oauth_request`
+reports an active grant for the same `client_id`; otherwise the stale consent
+must be discarded and the client approved again. Never infer `client_id` from a callback query; provision only the ID
 returned by verified Supabase authorization details.
 
 Use `public.mcp_list_oauth_clients('{}'::jsonb)` from the same direct admin web
@@ -354,7 +358,8 @@ Verify all cases with real staging tokens:
 | Case | Expected result |
 |---|---|
 | Correct `sub`, `client_id`, `session_id`, `role`, `aud`, active grant | Allowed |
-| Existing direct web AAL1 active-admin login provisions a client | OAuth-lifetime grant created |
+| Direct web AAL2 active admin provisions a client | OAuth-lifetime grant created |
+| Direct web AAL1 provisions, revokes or voids | `aal2_required` |
 | Repeated provisioning for the same user/client | Same live grant, idempotent response |
 | Inactive or non-admin direct web login provisions a client | `forbidden` |
 | OAuth role calls provision/list/revoke/approve | Database/PostgREST denial |

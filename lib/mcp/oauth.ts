@@ -1,26 +1,73 @@
-export const MCP_REQUESTED_CAPABILITIES = [
-  {
-    id: "accounting.read",
-    label: "Consultar contabilidad",
-    description:
-      "Leer cuentas, categorías, movimientos y resúmenes autorizados.",
-  },
-  {
-    id: "accounting.expense.write",
-    label: "Registrar gastos",
-    description:
-      "Registrar y anular gastos mediante las herramientas autorizadas de contabilidad.",
-  },
-  {
-    id: "social.analytics.read",
-    label: "Consultar métricas de redes sociales",
-    description:
-      "Analizar métricas, evolución, rankings y cobertura de redes sociales. Acceso de solo lectura para administradores globales, sin habilitaciones adicionales por conexión. No incluye mensajes privados ni notas internas.",
-  },
-] as const
+export type McpCapabilityImpact = "critical" | "write" | "read"
 
-export type McpRequestedCapability =
-  (typeof MCP_REQUESTED_CAPABILITIES)[number]["id"]
+export interface McpCapabilityView {
+  id: string
+  label: string
+  description: string | null
+  impact: McpCapabilityImpact
+}
+
+// Nombres para personas. Qué capacidades se conceden lo decide la base
+// (mcp_get_oauth_request); acá solo se traducen.
+const MCP_CAPABILITY_LABELS: Record<
+  string,
+  { label: string; description?: string; critical?: true }
+> = {
+  "accounting.invoice.write": {
+    label: "Emitir facturas y notas de crédito en ARCA",
+    description:
+      "Son comprobantes fiscales reales. Una factura emitida no se borra: se corrige con una nota de crédito.",
+    critical: true,
+  },
+  "social.publish.write": {
+    label: "Publicar en las redes de los clientes",
+    description:
+      "Subir piezas y publicar, programar, cancelar o reintentar posteos en sus cuentas.",
+    critical: true,
+  },
+  "accounting.expense.write": { label: "Cargar y anular gastos" },
+  "accounting.income.write": { label: "Cargar y anular cobros" },
+  "accounting.transfer.write": {
+    label: "Cargar y anular transferencias entre cuentas",
+  },
+  "tasks.write": { label: "Crear, modificar y mover tareas" },
+  "tasks.structure.write": { label: "Crear proyectos y columnas" },
+  "tasks.notify": { label: "Comentar tareas y avisar al equipo" },
+  "accounting.read": { label: "Ver la contabilidad" },
+  "tasks.read": { label: "Ver proyectos, tareas y equipo" },
+  "intelligence.read": { label: "Ver briefs y estrategia de los clientes" },
+  "social.analytics.read": { label: "Ver métricas y publicaciones de redes" },
+}
+
+export function describeMcpCapability(
+  id: string,
+  databaseDescription: string | null = null,
+): McpCapabilityView {
+  const known = Object.hasOwn(MCP_CAPABILITY_LABELS, id)
+    ? MCP_CAPABILITY_LABELS[id]
+    : null
+  return {
+    id,
+    // Una capacidad nueva sin traducir se muestra igual, con lo que diga la base.
+    label: known?.label ?? databaseDescription ?? id,
+    description: known?.description ?? null,
+    impact: known?.critical
+      ? "critical"
+      : id.endsWith(".read")
+        ? "read"
+        : "write",
+  }
+}
+
+export type McpOAuthConnectionState = "active" | "revoked" | "none"
+
+export interface McpOAuthRequest {
+  clientId: string
+  clientName: string | null
+  connectionState: McpOAuthConnectionState
+  capabilities: McpCapabilityView[]
+  deniedCapabilities: McpCapabilityView[]
+}
 
 export type OAuthConsentDecision = "approve" | "deny"
 
@@ -76,6 +123,9 @@ export interface McpOAuthClientLifecycle {
   registrationType: string | null
   enabled: boolean
   minAal: "aal1" | "aal2"
+  consented: boolean
+  registeredAt: string | null
+  lastUsedAt: string | null
   grant: McpOAuthAccessGrant | null
   oauthGrant: McpOAuthServerGrant | null
 }
@@ -141,6 +191,14 @@ function readBoundedString(
   }
 
   return value
+}
+
+function readTimestamp(
+  record: Record<string, unknown>,
+  key: string,
+): string | null {
+  const value = readBoundedString(record, key, 128)
+  return value && Number.isFinite(Date.parse(value)) ? value : null
 }
 
 export function isOAuthAuthorizationId(value: unknown): value is string {
@@ -531,6 +589,9 @@ export function parseMcpOAuthLifecycle(
           : null,
       enabled,
       minAal,
+      consented: candidate.consented === true,
+      registeredAt: readTimestamp(candidate, "registered_at"),
+      lastUsedAt: readTimestamp(candidate, "last_used_at"),
       grant,
       oauthGrant: null,
     } satisfies McpOAuthClientLifecycle
@@ -596,45 +657,81 @@ export function shouldShowMcpSetupPrompt(
   )
 }
 
-// Destinos de retorno de clientes de IA conocidos: Claude (web y escritorio)
-// y loopback (Claude Code y clientes locales). Un tercero no puede recibir el
-// código de autorización en estos destinos.
-const TRUSTED_OAUTH_REDIRECT_HOSTS = ["claude.ai", "claude.com"]
+export function parseMcpOAuthRequest(value: unknown): McpOAuthRequest {
+  if (!isRecord(value)) {
+    throw new Error("INVALID_MCP_OAUTH_REQUEST")
+  }
 
-export function isTrustedOAuthRedirect(value: string): boolean {
-  if (!isAllowedOAuthRedirect(value)) return false
-  try {
-    const url = new URL(value)
-    if (url.protocol === "http:") return true // isAllowedOAuthRedirect ya limitó http a loopback
-    const host = url.hostname.toLowerCase()
-    return TRUSTED_OAUTH_REDIRECT_HOSTS.some(
-      (trusted) => host === trusted || host.endsWith(`.${trusted}`),
+  const clientId = value.client_id
+  const connectionState = value.connection_state
+  if (
+    !isOAuthClientId(clientId) ||
+    (connectionState !== "active" &&
+      connectionState !== "revoked" &&
+      connectionState !== "none") ||
+    !Array.isArray(value.capabilities) ||
+    // Sin permisos para mostrar no hay nada que se pueda aprobar a conciencia.
+    value.capabilities.length === 0 ||
+    !Array.isArray(value.denied_capabilities)
+  ) {
+    throw new Error("INVALID_MCP_OAUTH_REQUEST")
+  }
+
+  const capabilities = value.capabilities.map((candidate) => {
+    const id = isRecord(candidate)
+      ? readBoundedString(candidate, "id", 96)
+      : null
+    if (!id || !isRecord(candidate)) {
+      throw new Error("INVALID_MCP_OAUTH_REQUEST")
+    }
+    return describeMcpCapability(
+      id,
+      typeof candidate.description === "string"
+        ? candidate.description
+        : null,
     )
-  } catch {
-    return false
+  })
+  const deniedCapabilities = value.denied_capabilities.map((id) => {
+    if (typeof id !== "string") {
+      throw new Error("INVALID_MCP_OAUTH_REQUEST")
+    }
+    return describeMcpCapability(id)
+  })
+
+  return {
+    clientId,
+    clientName:
+      typeof value.client_name === "string" && value.client_name.length > 0
+        ? value.client_name
+        : null,
+    connectionState,
+    capabilities,
+    deniedCapabilities,
   }
 }
 
+export type McpOAuthClientState =
+  | "active"
+  | "incomplete"
+  | "revocation_incomplete"
+  | "no_access"
+
 /**
- * La pantalla "Revisá antes de conectar" se saltea solo cuando el retorno va a
- * un cliente de IA conocido Y esta misma persona ya aprobó antes un cliente con
- * el mismo nombre que sigue habilitado y con acceso activo. La primera conexión
- * de cada cliente, cualquier destino desconocido o un acceso revocado siguen
- * pidiendo confirmación explícita.
+ * "incomplete": Supabase Auth guarda el consentimiento, pero no hay permiso
+ * MCP vigente. La aplicación cree estar conectada y recibe siempre un rechazo.
  */
-export function canSkipOAuthConsent(
-  details: OAuthAuthorizationDetails,
-  lifecycle: Pick<McpOAuthLifecycleSnapshot, "clients">,
-): boolean {
-  if (!isTrustedOAuthRedirect(details.redirectUri)) return false
-  const name = details.client.name.trim().toLowerCase()
-  if (!name) return false
-  return lifecycle.clients.some(
-    (client) =>
-      client.enabled &&
-      client.grant?.active === true &&
-      (client.name ?? "").trim().toLowerCase() === name,
-  )
+export function mcpOAuthClientState(
+  client: McpOAuthClientLifecycle,
+  oauthGrantStateAvailable: boolean,
+): McpOAuthClientState {
+  const consented = client.consented || client.oauthGrant !== null
+  const hasGrant = client.enabled && client.grant?.active === true
+  if (hasGrant) {
+    return consented || !oauthGrantStateAvailable
+      ? "active"
+      : "revocation_incomplete"
+  }
+  return consented ? "incomplete" : "no_access"
 }
 
 export function parseMcpOAuthRevokeResult(
@@ -770,6 +867,8 @@ export function oauthConsentErrorMessage(
       return "La solicitud de autorización venció o ya fue utilizada."
     case "oauth_unavailable":
       return "El servidor de autorización no está disponible en este entorno."
+    case "connection_incomplete":
+      return "Tu aprobación no terminó de registrarse, así que la aplicación no recibió acceso. Volvé a iniciar la conexión desde ella. Si sigue fallando, descartá la conexión sin terminar en Conexiones MCP."
     case "request_failed":
       return "No se pudo completar la decisión. No se concedió acceso."
     default:

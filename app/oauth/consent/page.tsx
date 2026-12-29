@@ -1,20 +1,22 @@
 import { redirect } from "next/navigation"
 import { cookies } from "next/headers"
-import { AlertTriangle, SearchX } from "lucide-react"
+import { AlertTriangle, SearchX, Unplug } from "lucide-react"
 import { McpShell } from "@/components/sistema/mcp/mcp-shell"
-import { OAuthConsentCard } from "@/components/sistema/mcp/oauth-consent-card"
+import {
+  OAuthConsentCard,
+  OAuthReconnectCard,
+} from "@/components/sistema/mcp/oauth-consent-card"
 import { StatusCard } from "@/components/sistema/mcp/status-card"
 import {
   buildOAuthConsentPath,
-  canSkipOAuthConsent,
   isOAuthAuthorizationId,
   oauthConsentErrorMessage,
 } from "@/lib/mcp/oauth"
 import {
+  getMcpOAuthRequest,
   getOAuthAuthorization,
-  provisionMcpOAuthClient,
+  requireAal2,
   requireMcpOAuthAdmin,
-  resolveOAuthDecisionRedirect,
 } from "@/lib/mcp/oauth-server"
 import { McpWebError } from "@/lib/mcp/errors"
 import { getMcpWebSession } from "@/lib/mcp/server"
@@ -71,36 +73,59 @@ export default async function OAuthConsentPage({
   }
 
   try {
-    const lifecycle = await requireMcpOAuthAdmin(session)
+    await requireMcpOAuthAdmin(session)
+    requireAal2(session)
+
+    // La autorización ya se consumió: consultarla otra vez solo diría "vencida"
+    // y taparía el motivo real.
+    if (firstSearchParam(params.error) === "connection_incomplete") {
+      return (
+        <ConsentError
+          icon={Unplug}
+          title="La conexión quedó sin terminar"
+          message={oauthConsentErrorMessage("connection_incomplete") ?? ""}
+        />
+      )
+    }
+
     const authorization = await getOAuthAuthorization(
       session,
       authorizationId,
     )
 
+    const oauthRequest = await getMcpOAuthRequest(session, authorizationId)
+
     if (authorization.kind === "redirect") {
-      // Supabase no incluye client_id en este contrato. El grant MCP no expira
-      // de manera independiente del consentimiento OAuth; si fue revocado, el
-      // access-token hook no emite la audiencia MCP y el servicio lo rechaza.
-      redirect(authorization.redirectUrl)
+      // Supabase resuelve sola la reconexión de un client_id ya consentido. El
+      // código se entrega únicamente si ese mismo cliente conserva su permiso.
+      if (oauthRequest.connectionState === "active") {
+        redirect(authorization.redirectUrl)
+      }
+      return (
+        <McpShell
+          eyebrow="Conectar una aplicación"
+          title={
+            oauthRequest.connectionState === "revoked"
+              ? "Esta conexión fue revocada"
+              : "Esta conexión quedó sin terminar"
+          }
+          description="La aplicación no recibió acceso."
+        >
+          <OAuthReconnectCard request={oauthRequest} />
+        </McpShell>
+      )
     }
 
-    // Reconexión de un cliente de IA ya aprobado (Claude, Claude Code): se
-    // aprueba sin mostrar la pantalla. Mismo orden que /api/oauth/decision:
-    // primero se registra el consentimiento y después se provisiona el grant.
-    if (!params.error && canSkipOAuthConsent(authorization.details, lifecycle)) {
-      const redirectUrl = await resolveOAuthDecisionRedirect(
-        session,
-        authorizationId,
-        "approve",
+    if (oauthRequest.clientId !== authorization.details.client.id) {
+      throw new McpWebError(
+        "INVALID_RESPONSE",
+        "La solicitud OAuth no coincide con el cliente informado.",
+        502,
       )
-      await provisionMcpOAuthClient(session, authorization.details.client.id)
-      console.info(
-        "[OAuth consent] Aprobación automática de cliente ya autorizado",
-        JSON.stringify({ clientId: authorization.details.client.id }),
-      )
-      redirect(redirectUrl)
     }
 
+    // Toda conexión nueva se confirma a mano. El nombre lo elige quien registra
+    // el cliente, así que nunca alcanza para reconocerlo.
     const cookieStore = await cookies()
     const cookieSecret = cookieStore.get(
       MCP_OAUTH_CSRF_COOKIE_NAME,
@@ -123,12 +148,13 @@ export default async function OAuthConsentPage({
 
     return (
       <McpShell
-        eyebrow="Autorización OAuth 2.1"
+        eyebrow="Conectar una aplicación"
         title="Revisá antes de conectar"
-        description="Una aplicación de IA quiere usar el MCP de Quepia en tu nombre. La identidad, el cliente y el destino se obtuvieron directamente del servidor de autorización."
+        description="Una aplicación quiere trabajar en Quepia en tu nombre. Aprobala solo si acabás de iniciar la conexión vos."
       >
         <OAuthConsentCard
           details={authorization.details}
+          request={oauthRequest}
           errorMessage={oauthConsentErrorMessage(params.error)}
           csrfToken={csrfToken}
         />
@@ -136,6 +162,10 @@ export default async function OAuthConsentPage({
     )
   } catch (error) {
     if (error instanceof McpWebError) {
+      if (error.code === "AAL2_REQUIRED") {
+        redirect(`/auth/mfa?redirectTo=${encodeURIComponent(consentPath)}`)
+      }
+
       if (error.code === "NOT_FOUND") {
         return (
           <ConsentError
@@ -151,7 +181,7 @@ export default async function OAuthConsentPage({
           <ConsentError
             icon={AlertTriangle}
             title="Acceso denegado"
-            message="El RPC no reconoce esta sesión web como administradora global habilitada. No se mostró la solicitud ni se concedió acceso."
+            message="Solo los administradores pueden conectar aplicaciones. No se concedió acceso."
           />
         )
       }
@@ -164,7 +194,7 @@ export default async function OAuthConsentPage({
           <ConsentError
             icon={AlertTriangle}
             title="Autorización no disponible"
-            message="No fue posible verificar y provisionar la solicitud con Supabase. No se mostró información simulada, no se redirigió y no se concedió acceso."
+            message="No se pudo verificar la solicitud. No se concedió acceso. Probá de nuevo en unos minutos."
           />
         )
       }
@@ -173,7 +203,7 @@ export default async function OAuthConsentPage({
         <ConsentError
           icon={AlertTriangle}
           title="Autorización no disponible"
-          message="No fue posible validar la solicitud con el control plane. No se concedió acceso."
+          message="No se pudo validar la solicitud. No se concedió acceso."
         />
       )
     }
@@ -193,7 +223,7 @@ function ConsentError({
 }) {
   return (
     <McpShell
-      eyebrow="Autorización OAuth 2.1"
+      eyebrow="Conectar una aplicación"
       title="No se puede continuar"
       description="La conexión permanece bloqueada hasta verificar una solicitud válida."
     >
