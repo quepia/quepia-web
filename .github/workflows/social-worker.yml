@@ -1,13 +1,14 @@
 name: Social worker (Zernio)
 
-# Disparador frecuente del procesamiento social. El plan Hobby de Vercel solo
-# admite crons diarios; este workflow llama al endpoint interno autenticado.
+# Respaldo del procesamiento social. El disparador principal es pg_cron, en la
+# base, cada 10 minutos (migración social_scheduler): GitHub no garantiza sus
+# horarios y corría cada 4 a 11 horas.
 # Requiere los secretos SOCIAL_PROCESS_URL (https://<dominio>/api/internal/social/process)
 # y CRON_SECRET. Si faltan, el job termina sin hacer nada.
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "23 */6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -20,7 +21,7 @@ concurrency:
 jobs:
   process:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 6
     steps:
       - name: Invocar procesamiento
         env:
@@ -31,7 +32,7 @@ jobs:
             echo "Secretos no configurados; no se ejecuta."
             exit 0
           fi
-          status=$(curl -sS -o response.json -w "%{http_code}" --max-time 70 \
+          status=$(curl -sS -o response.json -w "%{http_code}" --max-time 290 \
             -X POST -H "Authorization: Bearer $CRON_SECRET" "$SOCIAL_PROCESS_URL")
           echo "HTTP $status"
           head -c 2000 response.json; echo

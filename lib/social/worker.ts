@@ -1,6 +1,6 @@
 // Worker del módulo social. Procesa la cola durable (sistema_social_jobs) en
 // lotes acotados por tiempo. No depende de abrir ninguna pantalla: lo invocan
-// el cron diario de Vercel, el workflow programado de GitHub y el receptor de
+// el programador de la base (pg_cron), el workflow de respaldo de GitHub y el receptor de
 // webhooks (after()). Dependencias inyectadas para poder probarlo con PGlite y
 // un Zernio simulado.
 import { ZernioAdapterError, type RateInfo, type ZernioAdapter } from "./zernio-adapter"
@@ -20,6 +20,7 @@ import {
 } from "./normalize"
 import { toZernioAutomationBody } from "./automation-simulator"
 import { SocialError } from "./errors"
+import { getLocalDateKey } from "../sistema/task-deadlines"
 
 export type SocialRpc = <T = unknown>(fn: string, args?: Record<string, unknown>) => Promise<T>
 
@@ -87,7 +88,8 @@ export const JOB_PRIORITY: Record<string, number> = {
 
 const LOCAL_OR_PRIORITY_JOBS = new Set(["outbox.dispatch", "webhook.process", "internal.automations", "retention.apply"])
 
-const dateOnly = (date: Date) => date.toISOString().slice(0, 10)
+// Los días son los de Córdoba: en UTC, desde las 21 h ya sería «mañana».
+const dateOnly = (date: Date) => getLocalDateKey(date)
 const addDays = (date: Date, days: number) => new Date(date.getTime() + days * 86_400_000)
 
 export class QuotaReserveReached extends Error {}
@@ -607,7 +609,7 @@ export function createSocialWorker(deps: WorkerDeps) {
   function recurringSpecs(at: Date) {
     const day = dateOnly(at)
     const hour = at.toISOString().slice(0, 13)
-    const quarter = `${day}-${Math.floor(at.getUTCHours() / 6)}`
+    const quarter = `${at.toISOString().slice(0, 10)}-${Math.floor(at.getUTCHours() / 6)}`
     const tenMinutes = `${at.toISOString().slice(0, 15)}`
     return [
       { kind: "outbox.dispatch", dedupe_key: `outbox:${tenMinutes}`, window_hours: 1 },

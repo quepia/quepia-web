@@ -96,11 +96,12 @@ test('Service endpoints reject missing/invalid secrets before any work', async (
   let work = 0
   try {
     const socialServer = projectModule('lib/social/server.ts', {
-      'server-only': {}, './auth': {}, './errors': {}, './policy': {}, './rpc': {},
+      'server-only': {}, './auth': {}, './errors': {}, './policy': {},
+      './rpc': { socialRpc: async (_fn, { p_token }) => p_token === 'a'.repeat(64) },
       './zernio-adapter': {}, './worker': {},
     })
     const social = projectModule('app/api/internal/social/process/route.ts', {
-      '@/lib/zernio/publication-telegram': { processPublicationTelegramNotifications: () => { work++; return {} } },
+      '@/lib/zernio/publication-telegram': { dispatchPublicationTelegramNotices: () => { work++; return {} } },
       '@/lib/social/server': { ...socialServer, createServerWorker: () => { work++; throw new Error('Must not execute') } },
       '@/lib/social/errors': {},
     })
@@ -112,6 +113,10 @@ test('Service endpoints reject missing/invalid secrets before any work', async (
       assert.equal((await social.POST(request)).status, 401)
       assert.equal((await monthly.GET(request)).status, 401)
     }
+    // El secreto del programador de la base se verifica allá: uno falso no entra.
+    const tick = token => socialServer.isScheduledTrigger(new Request('https://quepia.com/api/internal/social/process', { headers: { authorization: `Bearer ${token}` } }))
+    assert.equal(await tick('b'.repeat(64)), false)
+    assert.equal(await tick('a'.repeat(64)), true)
     assert.equal(work, 0)
     const valid = new Request('https://quepia.com/api/internal/monthly-backups', { headers: { authorization: 'Bearer cpu-test-secret' } })
     assert.equal((await monthly.GET(valid)).status, 200)

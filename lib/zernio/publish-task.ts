@@ -36,7 +36,6 @@ import {
   ZernioRouteError,
 } from "@/lib/zernio/server"
 
-export const ACTIVE_PUBLICATION_STATUSES = new Set(["preparing", "scheduled", "publishing"])
 // Estados que «esta es la pieza final» puede convertir en aprobada.
 export const APPROVABLE_ASSET_STATUSES = ["pending_review", "approved_internal"]
 const MAX_ZERNIO_MEDIA_BYTES = ZERNIO_REEL_MAX_SOURCE_BYTES
@@ -65,12 +64,6 @@ export type AssetRow = {
   group_order: number
   access_revoked?: boolean | null
   versions: AssetVersionRow[] | null
-}
-
-export type PublicationRow = {
-  id: string
-  zernio_post_id: string | null
-  status: string
 }
 
 export function currentVersion(asset: AssetRow) {
@@ -373,32 +366,6 @@ export async function loadAssets(taskId: string): Promise<AssetRow[]> {
 
   if (error) throw new ZernioRouteError(500, error.message)
   return ((data || []) as AssetRow[]).filter((asset) => !asset.access_revoked && Boolean(currentVersion(asset)))
-}
-
-export async function syncPublicationStatuses(publications: PublicationRow[]) {
-  const admin = createAdminClient()
-  await Promise.all(publications.map(async (publication) => {
-    if (!publication.zernio_post_id || !ACTIVE_PUBLICATION_STATUSES.has(publication.status)) return
-    try {
-      const response = await zernioRequest<{ post: Record<string, unknown> }>(
-        `/posts/${encodeURIComponent(publication.zernio_post_id)}`,
-      )
-      const post = response.post || {}
-      const status = typeof post.status === "string" ? post.status : publication.status
-      await admin
-        .from("sistema_zernio_publications")
-        .update({
-          status,
-          platform_results: Array.isArray(post.platforms) ? post.platforms : [],
-          error_message: null,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", publication.id)
-    } catch (error) {
-      if (error instanceof ZernioApiError && error.status === 404) return
-      console.warn("[Zernio] No se pudo sincronizar la publicación", publication.id, error)
-    }
-  }))
 }
 
 export type PublishingMode = "draft" | "schedule" | "now"
@@ -788,8 +755,12 @@ export async function publishTaskToZernio(params: {
         .maybeSingle()
       if (existingError) throw new ZernioRouteError(500, existingError.message)
       if (!existing) throw new ZernioRouteError(404, "Publicación no encontrada")
-      if (!["draft", "scheduled", "cancelled"].includes(existing.status) || !existing.zernio_post_id) {
-        throw new ZernioRouteError(409, "Solo se pueden editar borradores, publicaciones programadas o canceladas")
+      // Cancelar borra el post en Zernio: ya no queda nada que editar allá.
+      if (existing.status === "cancelled") {
+        throw new ZernioRouteError(409, "Esa publicación está cancelada y ya no existe en Zernio. Creala de nuevo como una publicación nueva.")
+      }
+      if (!["draft", "scheduled"].includes(existing.status) || !existing.zernio_post_id) {
+        throw new ZernioRouteError(409, "Solo se pueden editar borradores o publicaciones programadas")
       }
       localPublicationId = existing.id
       zernioPostIdForUpdate = existing.zernio_post_id

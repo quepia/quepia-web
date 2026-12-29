@@ -1,8 +1,9 @@
 import "server-only"
 
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
-import { zernioRequest } from "@/lib/zernio/client"
+import { ZernioApiError, zernioRequest } from "@/lib/zernio/client"
 import {
+  isDefiniteRejection,
   isUnconfirmed,
   resolveUnconfirmedPublication,
   type UnconfirmedPublication,
@@ -105,7 +106,12 @@ export async function cancelPublication(record: PublicationRecord) {
   if (!publication.zernio_post_id) {
     throw new ZernioRouteError(409, "La publicación todavía no tiene un identificador de Zernio")
   }
-  await zernioRequest(`/posts/${encodeURIComponent(publication.zernio_post_id)}`, { method: "DELETE" })
+  try {
+    await zernioRequest(`/posts/${encodeURIComponent(publication.zernio_post_id)}`, { method: "DELETE" })
+  } catch (error) {
+    // Ya no está en Zernio: no va a salir, que es lo que se pidió.
+    if (!(error instanceof ZernioApiError && error.status === 404)) throw error
+  }
   await markCancelled(publication)
   return { ...publication, status: "cancelled", error_message: null }
 }
@@ -122,12 +128,33 @@ export async function retryPublication(record: PublicationRecord) {
   if (!publication.zernio_post_id) {
     throw new ZernioRouteError(409, "La publicación nunca llegó a Zernio: creala de nuevo con otra clave")
   }
-  const response = await zernioRequest<{ post?: Record<string, unknown> }>(
-    `/posts/${encodeURIComponent(publication.zernio_post_id)}/retry`,
-    { method: "POST" },
-  )
-  const state = postState(response.post || {}, publication.status)
   const admin = createAdminClient()
+  // Reserva: dos clics (o dos personas) no pueden reintentar a la vez y publicar doble.
+  const { data: reserved, error: reserveError } = await admin
+    .from("sistema_zernio_publications")
+    .update({ status: "publishing", updated_at: new Date().toISOString() })
+    .eq("id", publication.id)
+    .in("status", ["failed", "partial"])
+    .select("id")
+  if (reserveError) throw new ZernioRouteError(500, reserveError.message)
+  if (!reserved?.length) throw new ZernioRouteError(409, "Esta publicación ya se está reintentando. Esperá el resultado.")
+  let response: { post?: Record<string, unknown> }
+  try {
+    response = await zernioRequest<{ post?: Record<string, unknown> }>(
+      `/posts/${encodeURIComponent(publication.zernio_post_id)}/retry`,
+      { method: "POST" },
+    )
+  } catch (error) {
+    // Rechazo seguro: vuelve a como estaba. Ante la duda queda «Publicando» y la
+    // verificación automática le pregunta a Zernio qué pasó.
+    if (isDefiniteRejection(error)) {
+      await admin.from("sistema_zernio_publications")
+        .update({ status: publication.status, updated_at: new Date().toISOString() })
+        .eq("id", publication.id).eq("status", "publishing")
+    }
+    throw error
+  }
+  const state = postState(response.post || {}, "publishing")
   const { error } = await admin
     .from("sistema_zernio_publications")
     .update({

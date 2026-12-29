@@ -68,6 +68,17 @@ export function workerId(prefix: string) {
   return `${prefix}:${process.env.VERCEL_REGION ?? "local"}:${crypto.randomUUID().slice(0, 8)}`
 }
 
+/**
+ * Disparo programado: CRON_SECRET (GitHub) o el secreto propio del programador
+ * de la base, que solo ella conoce y por eso se verifica allá.
+ */
+export async function isScheduledTrigger(request: Request) {
+  if (hasValidServiceSecret(request, process.env.CRON_SECRET)) return true
+  const token = request.headers.get("authorization")?.match(/^Bearer ([0-9a-f]{64})$/)?.[1]
+  if (!token) return false
+  return await socialRpc<boolean>("social_verify_tick_token", { p_token: token }) === true
+}
+
 /** Comparación en tiempo constante de un secreto de servicio. */
 export function hasValidServiceSecret(request: Request, secret: string | undefined) {
   if (!secret) return false

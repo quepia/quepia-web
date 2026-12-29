@@ -1,7 +1,6 @@
 import { dispatchTelegramFiles } from "./telegram-files"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
 import { sendTelegramTextNotice } from "@/lib/sistema/telegram-service"
-import { syncPendingPublications } from "./sync-publications"
 
 type Notice = { id: string; lease_token: string; attempts: number; platform: string; payload: { task?: string; project?: string; account?: string; published_at?: string; url?: string } }
 
@@ -44,11 +43,4 @@ export async function dispatchPublicationTelegramNotices(deadline = Date.now() +
   try { await dispatchTelegramFiles(admin, deadline) }
   catch { console.error("[Telegram] No se pudo procesar la cola de adjuntos") }
   return counts
-}
-
-export async function processPublicationTelegramNotifications() {
-  const deadline = Date.now() + 50000
-  const sync = await syncPendingPublications()
-  const delivery = await dispatchPublicationTelegramNotices(deadline)
-  return { checked: sync.checked, unverified: sync.failed, ...delivery }
 }

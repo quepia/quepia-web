@@ -332,3 +332,10 @@ test("worker editorial: webhook.process y publications.reconcile propagan observ
   assert.equal(reconcileResult.alerts_created, 1)
   assert.ok(rpcCalls.some((c) => c.fn === "social_record_publication_sync_failure"))
 })
+
+test("las tareas diarias cambian de día a la medianoche de Córdoba, no a las 21", () => {
+  const { recurringSpecs } = createSocialWorker({ rpc: async () => ({}), zernio: {} })
+  const daily = (iso) => recurringSpecs(new Date(iso)).find((spec) => spec.kind === "followers.daily").dedupe_key
+  assert.equal(daily("2026-12-30T01:00:00Z"), "followers:2026-12-29")
+  assert.equal(daily("2026-12-30T03:00:00Z"), "followers:2026-12-30")
+})

@@ -24,9 +24,14 @@ async function loadPublication(publicationId: string, options?: { requireZernioP
 export async function GET(_request: Request, context: RouteContext) {
   try {
     const { publicationId } = await context.params
-    const { publication } = await loadPublication(publicationId)
+    const { publication } = await loadPublication(publicationId, { requireZernioPost: false })
+    // Una cancelada ya no existe en Zernio: alcanza con la copia local.
+    if (publication.status === "cancelled") return NextResponse.json({ publication, post: {} })
+    if (!publication.zernio_post_id) {
+      return NextResponse.json({ error: "Zernio todavía no confirmó esta publicación. Esperá unos minutos." }, { status: 409 })
+    }
     const response = await zernioRequest<{ post?: Record<string, unknown> }>(
-      `/posts/${encodeURIComponent(publication.zernio_post_id!)}`,
+      `/posts/${encodeURIComponent(publication.zernio_post_id)}`,
     )
     return NextResponse.json({ publication, post: response.post || {} })
   } catch (error) {

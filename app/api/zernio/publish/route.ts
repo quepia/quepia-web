@@ -7,9 +7,8 @@ import {
   loadPublishTask,
   parsePublishInput,
   publishTaskToZernio,
-  syncPublicationStatuses,
-  type PublicationRow,
 } from "@/lib/zernio/publish-task"
+import { ACTIVE_STATUSES, verifyPublications, type VerifiablePublication } from "@/lib/zernio/sync-publications"
 import {
   apiErrorResponse,
   assertAdmin,
@@ -24,6 +23,8 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 export const maxDuration = 300
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
 async function loadTaskContext(taskId: string) {
   const session = await getQuepiaSession()
   const task = await loadPublishTask(session.server, taskId)
@@ -34,39 +35,44 @@ async function loadTaskContext(taskId: string) {
 
 export async function GET(request: Request) {
   try {
-    const taskId = new URL(request.url).searchParams.get("taskId")?.trim() || ""
+    const params = new URL(request.url).searchParams
+    const taskId = params.get("taskId")?.trim() || ""
     if (!taskId) return NextResponse.json({ error: "Falta taskId" }, { status: 400 })
 
     const { session, task } = await loadTaskContext(taskId)
     const integration = await getProjectIntegration(task.project_id)
-    const admin = createAdminClient()
-    const { data: pendingPublications } = await admin
-      .from("sistema_zernio_publications")
-      .select("id, zernio_post_id, status")
-      .eq("task_id", taskId)
-      .order("created_at", { ascending: false })
-      .limit(8)
-
-    await syncPublicationStatuses((pendingPublications || []) as PublicationRow[])
-
-    const [{ data: publications }, assets] = await Promise.all([
-      admin
+    const loadPublications = async () => {
+      const { data, error } = await createAdminClient()
         .from("sistema_zernio_publications")
-        .select("id, zernio_post_id, content, scheduled_for, timezone, status, account_ids, asset_ids, platform_results, error_message, created_at")
+        .select("id, zernio_post_id, content, scheduled_for, timezone, status, account_ids, asset_ids, platform_results, error_message, created_at, updated_at, last_verified_at")
         .eq("task_id", taskId)
         .order("created_at", { ascending: false })
-        .limit(8),
-      loadAssets(taskId),
-    ])
+        .limit(8)
+      if (error) throw new ZernioRouteError(500, "No se pudieron cargar los envíos de esta tarea")
+      return data || []
+    }
+    const active = (rows: Awaited<ReturnType<typeof loadPublications>>) =>
+      rows.filter((row) => ACTIVE_STATUSES.includes(row.status)) as VerifiablePublication[]
 
-    let accounts: unknown[] = []
     let syncError: string | null = null
-    if (integration) {
-      try {
-        accounts = await syncProjectAccounts(integration)
-      } catch (error) {
-        syncError = apiErrorResponse(error).message
-      }
+    const [savedPublications, assets, accounts] = await Promise.all([
+      loadPublications(),
+      loadAssets(taskId),
+      integration
+        ? syncProjectAccounts(integration).catch((error): unknown[] => {
+          syncError = apiErrorResponse(error).message
+          return []
+        })
+        : [] as unknown[],
+    ])
+    let publications = savedPublications
+    if (params.get("verify") === "1") {
+      // Botón «Actualizar»: acá sí se espera la respuesta de Zernio.
+      await verifyPublications(active(publications))
+      publications = await loadPublications()
+    } else {
+      const stale = active(publications.filter((row) => !row.last_verified_at || Date.parse(row.last_verified_at) < Date.now() - 2 * 60_000))
+      if (stale.length) after(async () => { await verifyPublications(stale) })
     }
 
     const assetsForPublishing = await Promise.all(assets.map(async (asset) => ({
@@ -91,7 +97,7 @@ export async function GET(request: Request) {
       },
       accounts,
       assets: assetsForPublishing,
-      publications: publications || [],
+      publications,
       syncError,
     })
   } catch (error) {
@@ -103,8 +109,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json()
-    // La clave idempotente es solo para el MCP; el panel siempre genera una nueva.
-    const input = parsePublishInput({ ...(body || {}), requestId: undefined })
+    const requestId = typeof body?.requestId === "string" ? body.requestId : undefined
+    if (requestId && !UUID.test(requestId)) return NextResponse.json({ error: "Pedido inválido" }, { status: 400 })
+    const input = parsePublishInput({ ...(body || {}), requestId })
     if (!input.taskId) return NextResponse.json({ error: "Falta taskId" }, { status: 400 })
 
     const { session, task } = await loadTaskContext(input.taskId)
