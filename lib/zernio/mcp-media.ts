@@ -1,11 +1,10 @@
 import "server-only"
 
 import crypto from "node:crypto"
-import { lookup } from "node:dns/promises"
-import net from "node:net"
 import path from "node:path"
 import { ASSET_BUCKET, sanitizeFilename } from "@/lib/sistema/assets-storage"
 import { createAdminClient } from "@/lib/sistema/supabase/admin"
+import { downloadPublicFile } from "@/lib/zernio/public-download"
 import { ZERNIO_REEL_MAX_SOURCE_BYTES } from "@/lib/zernio/publishing-rules"
 import { ZernioRouteError } from "@/lib/zernio/server"
 import type { PublishTaskRow } from "@/lib/zernio/publish-task"
@@ -89,84 +88,17 @@ export async function createMcpMediaUpload(task: PublishTaskRow, input: {
   }
 }
 
-// --- Importación desde URL pública (con defensa SSRF) ----------------------
-
-const BLOCKED = new net.BlockList()
-for (const [address, prefix] of [
-  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
-  ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16],
-  ["198.18.0.0", 15], ["224.0.0.0", 4], ["240.0.0.0", 4],
-] as const) BLOCKED.addSubnet(address, prefix, "ipv4")
-for (const [address, prefix] of [
-  ["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8], ["::ffff:0:0", 96], ["64:ff9b::", 96],
-] as const) BLOCKED.addSubnet(address, prefix, "ipv6")
-
-async function assertPublicHttpsUrl(raw: string) {
-  let url: URL
-  try {
-    url = new URL(raw)
-  } catch {
-    throw new ZernioRouteError(400, "La URL del archivo no es válida")
-  }
-  if (url.protocol !== "https:") throw new ZernioRouteError(400, "La URL del archivo debe ser https")
-  if (url.username || url.password) throw new ZernioRouteError(400, "La URL no puede incluir credenciales")
-  if (url.port && url.port !== "443") throw new ZernioRouteError(400, "La URL debe usar el puerto 443")
-  const host = url.hostname.replace(/^\[|\]$/g, "")
-  const addresses = net.isIP(host)
-    ? [{ address: host, family: net.isIP(host) }]
-    : await lookup(host, { all: true }).catch(() => [])
-  if (!addresses.length) throw new ZernioRouteError(400, "No se pudo resolver el servidor del archivo")
-  for (const entry of addresses) {
-    if (BLOCKED.check(entry.address, entry.family === 6 ? "ipv6" : "ipv4")) {
-      throw new ZernioRouteError(400, "La URL apunta a una red privada")
-    }
-  }
-  return url
-}
+// --- Importación desde URL pública (la defensa SSRF está en public-download) ---
 
 async function downloadPublicMedia(raw: string) {
-  let url = await assertPublicHttpsUrl(raw)
-  let response: Response | null = null
-  for (let hop = 0; hop < 4; hop += 1) {
-    response = await fetch(url, {
-      redirect: "manual",
-      cache: "no-store",
-      signal: AbortSignal.timeout(120_000),
-    })
-    if (response.status >= 300 && response.status < 400 && response.headers.get("location")) {
-      url = await assertPublicHttpsUrl(new URL(response.headers.get("location")!, url).toString())
-      continue
-    }
-    break
-  }
-  if (!response || !response.ok || !response.body) {
-    throw new ZernioRouteError(502, `No se pudo descargar el archivo (estado ${response?.status ?? "sin respuesta"})`)
-  }
-  const declared = Number(response.headers.get("content-length") || 0)
-  if (declared > MCP_MEDIA_MAX_BYTES) throw new ZernioRouteError(413, "El archivo supera 250 MB")
-
-  let contentType = (response.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase()
-  if (!ALLOWED_TYPES[contentType]) {
+  const { bytes, contentType, url } = await downloadPublicFile(raw, {
+    maxBytes: MCP_MEDIA_MAX_BYTES,
     // Algunos CDNs devuelven application/octet-stream: se acepta la extensión.
-    contentType = EXTENSION_TYPES[path.extname(url.pathname).toLowerCase()] || contentType
-  }
-  contentType = assertAllowedType(contentType)
-
-  const chunks: Uint8Array[] = []
-  let total = 0
-  const reader = response.body.getReader()
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    total += value.byteLength
-    if (total > MCP_MEDIA_MAX_BYTES) {
-      await reader.cancel()
-      throw new ZernioRouteError(413, "El archivo supera 250 MB")
-    }
-    chunks.push(value)
-  }
-  if (!total) throw new ZernioRouteError(400, "El archivo descargado está vacío")
-  return { bytes: Buffer.concat(chunks), contentType, filename: path.basename(url.pathname) || "pieza" }
+    inspect: (declared, finalUrl) => assertAllowedType(
+      ALLOWED_TYPES[declared] ? declared : EXTENSION_TYPES[path.extname(finalUrl.pathname).toLowerCase()] || declared,
+    ),
+  })
+  return { bytes, contentType, filename: path.basename(url.pathname) || "pieza" }
 }
 
 // --- Alta del asset en la tarjeta ------------------------------------------
