@@ -4,6 +4,9 @@ import { createClient } from "@/lib/sistema/supabase/server"
 import { revalidatePath } from "next/cache"
 import type { Annotation, Asset, AssetInsert, AssetVersion, AssetVersionInsert, AssetWithVersions } from "@/types/sistema"
 import { signVersions } from "@/lib/sistema/asset-urls"
+import { describeError } from "@/lib/sistema/describe-error"
+import { requireSistemaUser, SistemaAccessError } from "@/lib/sistema/auth/require-user"
+import { parsePendingApprovals, type PendingApproval } from "@/lib/sistema/pending-approvals"
 
 function extractErrorMessage(error: unknown): string {
     if (error instanceof Error) return error.message
@@ -211,51 +214,84 @@ export async function resolveAnnotation(id: string, resolved: boolean) {
     }
 }
 
+const PENDING_ASSETS_SHOWN = 10
+
 export async function getPendingAssets() {
     const supabase = await createClient()
+    const countByStatus = (status: "pending_review" | "changes_requested") => supabase
+        .from("sistema_assets")
+        .select("id, project:sistema_projects!inner(id)", { count: "exact", head: true })
+        .eq("access_revoked", false)
+        .eq("is_reference", false)
+        .eq("approval_status", status)
+        .is("project.archived_at", null)
 
     try {
-        // Fetch assets that are pending review or have changes requested
-        // This is a simplified query, might need joining with tasks/projects for more context
-        const { data, error } = await supabase
-            .from("sistema_assets")
-            .select(`
-                *,
-                task:task_id ( id, titulo, project:project_id ( id, nombre, color ) ),
-                versions:sistema_asset_versions ( id, file_url, thumbnail_url, storage_path, thumbnail_path, preview_path, file_type, original_filename, created_at )
-            `)
-            .eq("access_revoked", false)
-            .eq("is_reference", false)
-            .in("approval_status", ["pending_review", "changes_requested"])
-            .order("updated_at", { ascending: false })
-            .limit(10)
+        const [assets, pending, changes] = await Promise.all([
+            supabase
+                .from("sistema_assets")
+                .select(`
+                    *,
+                    active_project:sistema_projects!inner ( id ),
+                    task:task_id ( id, titulo, project:project_id ( id, nombre, color ) ),
+                    versions:sistema_asset_versions ( id, file_url, thumbnail_url, storage_path, thumbnail_path, preview_path, file_type, original_filename, created_at )
+                `)
+                .eq("access_revoked", false)
+                .eq("is_reference", false)
+                .in("approval_status", ["pending_review", "changes_requested"])
+                .is("active_project.archived_at", null)
+                .order("updated_at", { ascending: false })
+                .limit(PENDING_ASSETS_SHOWN),
+            countByStatus("pending_review"),
+            countByStatus("changes_requested"),
+        ])
 
+        const error = assets.error || pending.error || changes.error
         if (error) throw error
-        const hydrated = await hydrateAssetUrls((data || []) as AssetWithVersions[])
-        return { success: true, data: hydrated as any[] }
+        const hydrated = await hydrateAssetUrls((assets.data || []) as unknown as AssetWithVersions[])
+        return {
+            success: true,
+            data: hydrated as any[],
+            pendingTotal: pending.count || 0,
+            changesTotal: changes.count || 0,
+        }
     } catch (error) {
         console.error("Error fetching pending assets:", error)
-        return { success: false, error: "Error al cargar reviews pendientes" }
+        return { success: false, error: "No se pudieron cargar las revisiones pendientes" }
     }
 }
 
-export async function approveAllPendingAssets() {
-    const supabase = await createClient()
-
+/**
+ * Aprueba solo los archivos que la persona vio y confirmó, en la versión que vio.
+ * Los que ya no están en revisión o recibieron otra versión se omiten.
+ */
+export async function approvePendingAssets(input: PendingApproval[]) {
     try {
-        const { data, error } = await supabase
+        const selection = parsePendingApprovals(input)
+        if (!selection) return { success: false as const, error: "La selección no es válida. Recargá la página." }
+        const { server } = await requireSistemaUser()
+
+        const results = await Promise.all(selection.map(({ id, version }) => server
             .from("sistema_assets")
             .update({ approval_status: "approved_final" })
+            .eq("id", id)
+            .eq("current_version", version)
+            .eq("approval_status", "pending_review")
             .eq("access_revoked", false)
             .eq("is_reference", false)
-            .in("approval_status", ["pending_review", "changes_requested"])
-            .select("id")
+            .select("id")))
 
-        if (error) throw error
-        return { success: true, updated: data?.length || 0 }
+        const failed = results.find((result) => result.error)
+        const approved = results.reduce((total, result) => total + (result.data?.length || 0), 0)
+        if (failed) console.error("Error approving pending assets:", failed.error)
+        if (failed && approved === 0) return { success: false as const, error: describeError(failed.error) }
+        return { success: true as const, approved, skipped: selection.length - approved }
     } catch (error) {
         console.error("Error approving pending assets:", error)
-        return { success: false, error: extractErrorMessage(error) }
+        return {
+            success: false as const,
+            error: error instanceof SistemaAccessError ? error.message : describeError(error),
+        }
     }
 }
 

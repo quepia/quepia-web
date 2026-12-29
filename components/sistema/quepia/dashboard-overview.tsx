@@ -22,6 +22,9 @@ import type { ProjectWithChildren } from "@/types/sistema"
 import { PRIORITY_COLORS } from "@/types/sistema"
 import { flattenWorkProjects } from "@/lib/sistema/project-tree"
 import { isReferenceColumn } from "@/lib/sistema/task-filters"
+import { describeApproval } from "@/lib/sistema/pending-approvals"
+import { useConfirm } from "@/components/ui/confirm-provider"
+import { useToast } from "@/components/ui/toast-provider"
 
 interface DashboardOverviewProps {
   tasks: TaskWithProject[]
@@ -40,6 +43,7 @@ interface PendingAsset {
   id: string
   nombre: string
   approval_status: string
+  current_version: number
   updated_at: string
   task?: {
     titulo: string
@@ -52,6 +56,9 @@ interface PendingAsset {
 
 export function DashboardOverview({ tasks, events, eventsLoading = false, onTaskClick, onViewChange, onProjectOpen, projects, mostVisitedProjectId, userRole, showMcpSetup = false }: DashboardOverviewProps) {
   const [pendingAssets, setPendingAssets] = useState<PendingAsset[]>([])
+  const [pendingTotals, setPendingTotals] = useState({ pending: 0, changes: 0 })
+  const { confirm } = useConfirm()
+  const { toast } = useToast()
   const [isApprovingAll, setIsApprovingAll] = useState(false)
   const cardClass = "rounded-2xl border border-white/[0.06] bg-white/[0.03] p-4 shadow-sm sm:p-5"
   const rowActionClass = "min-h-11 w-full rounded-xl px-3 py-2.5 text-left transition-all duration-200 hover:bg-white/[0.06]"
@@ -64,6 +71,7 @@ export function DashboardOverview({ tasks, events, eventsLoading = false, onTask
       const res = await getPendingAssets()
       if (res.success && res.data) {
         setPendingAssets(res.data)
+        setPendingTotals({ pending: res.pendingTotal || 0, changes: res.changesTotal || 0 })
       }
     } catch (error) {
       console.error("Error loading pending assets:", error)
@@ -152,9 +160,15 @@ export function DashboardOverview({ tasks, events, eventsLoading = false, onTask
 
   const activeWorkCount = useMemo(() => tasks.filter(t => !t.completed).length, [tasks])
   const atRiskCount = useMemo(
-    () => overdueTasks.length + pendingAssets.filter(asset => asset.approval_status === "changes_requested").length,
-    [overdueTasks.length, pendingAssets]
+    () => overdueTasks.length + pendingTotals.changes,
+    [overdueTasks.length, pendingTotals.changes]
   )
+  // Los que tienen cambios pedidos se muestran, pero nunca entran en la aprobación.
+  const approvableAssets = useMemo(
+    () => pendingAssets.filter(asset => asset.approval_status === "pending_review"),
+    [pendingAssets]
+  )
+  const reviewTotal = pendingTotals.pending + pendingTotals.changes
 
   const formatDate = (dateKey: string) =>
     Math.abs(diffDateKeys(todayStr, dateKey)) <= 1
@@ -171,25 +185,34 @@ export function DashboardOverview({ tasks, events, eventsLoading = false, onTask
   const formatActivityDate = (value: string) => daysUntil(getLocalDateKey(new Date(value)))
 
   const handleApproveAllPending = async () => {
-    if (isApprovingAll || pendingAssets.length === 0) return
+    const selection = approvableAssets
+    if (isApprovingAll || selection.length === 0) return
 
-    const accepted = window.confirm(
-      `¿Aprobar ${pendingAssets.length} revision${pendingAssets.length === 1 ? "" : "es"} pendiente${pendingAssets.length === 1 ? "" : "s"}?`
-    )
-
+    const remaining = pendingTotals.pending - selection.length
+    const accepted = await confirm({
+      title: selection.length === 1 ? "¿Aprobar este archivo?" : `¿Aprobar estos ${selection.length} archivos?`,
+      description: [
+        `${selection.map(asset => asset.nombre).join(", ")}.`,
+        remaining > 0 ? `Otros ${remaining} en revisión que no se ven acá quedan como están.` : "",
+      ].filter(Boolean).join(" "),
+      confirmText: "Aprobar",
+      tone: "success",
+    })
     if (!accepted) return
 
     setIsApprovingAll(true)
     try {
-      const { approveAllPendingAssets } = await import("@/lib/sistema/actions/assets")
-      const result = await approveAllPendingAssets()
-      if (!result.success) {
-        throw new Error(result.error || "No se pudieron aprobar las revisiones pendientes")
+      const { approvePendingAssets } = await import("@/lib/sistema/actions/assets")
+      const result = await approvePendingAssets(selection.map(asset => ({ id: asset.id, version: asset.current_version })))
+      if (result.success) {
+        toast(describeApproval(result.approved, result.skipped))
+      } else {
+        toast({ title: "No se pudieron aprobar los archivos", description: result.error, variant: "error" })
       }
       await loadPendingAssets()
     } catch (error) {
-      console.error("Error approving all pending reviews:", error)
-      alert(error instanceof Error ? error.message : "No se pudieron aprobar las revisiones pendientes")
+      console.error("Error approving pending reviews:", error)
+      toast({ title: "No se pudieron aprobar los archivos", description: "No hay conexión con el servidor.", variant: "error" })
     } finally {
       setIsApprovingAll(false)
     }
@@ -234,7 +257,7 @@ export function DashboardOverview({ tasks, events, eventsLoading = false, onTask
         </div>
         <div className="rounded-xl border border-orange-500/20 bg-orange-500/10 p-3">
           <p className="text-[10px] uppercase tracking-wider text-orange-300/70">En revisión</p>
-          <p className="mt-1 text-xl font-semibold text-orange-300">{pendingAssets.length}</p>
+          <p className="mt-1 text-xl font-semibold text-orange-300">{pendingTotals.pending}</p>
         </div>
         <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-3">
           <p className="text-[10px] uppercase tracking-wider text-emerald-300/70">Completadas (7d)</p>
@@ -424,15 +447,20 @@ export function DashboardOverview({ tasks, events, eventsLoading = false, onTask
           <h3 className="text-sm font-semibold text-white flex items-center gap-2">
             <Eye className="h-4 w-4 text-orange-400" />
             Revisiones Pendientes
+            {reviewTotal > pendingAssets.length && (
+              <span className="text-xs font-normal text-white/40">
+                {pendingAssets.length} de {reviewTotal}
+              </span>
+            )}
           </h3>
-          {pendingAssets.length > 0 && (
+          {approvableAssets.length > 0 && (
             <button
               onClick={handleApproveAllPending}
               disabled={isApprovingAll}
               className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-200 transition-all duration-200 hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
-              {isApprovingAll ? "Aprobando..." : `Aprobar todas (${pendingAssets.length})`}
+              {isApprovingAll ? "Aprobando..." : approvableAssets.length === 1 ? "Aprobar la que se ve" : `Aprobar las ${approvableAssets.length} que se ven`}
             </button>
           )}
         </div>
