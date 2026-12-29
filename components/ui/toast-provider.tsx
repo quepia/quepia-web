@@ -12,6 +12,8 @@ interface ToastOptions {
     description?: string
     variant?: ToastVariant
     duration?: number
+    /** Botón dentro del aviso: «Deshacer», «Reintentar». */
+    action?: { label: string; onClick: () => void }
 }
 
 interface ToastItem extends ToastOptions {
@@ -48,9 +50,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         const item: ToastItem = {
             id,
             variant: options.variant || "info",
-            duration: options.duration ?? 3600,
+            // Un error o un aviso con botón necesita tiempo para leerse y decidir.
+            duration: options.duration ?? (options.action || options.variant === "error" ? 8000 : 3600),
             title: options.title,
             description: options.description,
+            action: options.action,
         }
 
         setToasts((prev) => [...prev, item])
@@ -77,8 +81,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                                     "pointer-events-auto rounded-xl border px-3 py-2.5 shadow-xl backdrop-blur",
                                     VARIANT_STYLES[variant].className
                                 )}
-                                role="status"
-                                aria-live="polite"
+                                role={variant === "error" ? "alert" : "status"}
                             >
                                 <div className="flex items-start gap-2.5">
                                     <Icon className="mt-0.5 h-4.5 w-4.5 shrink-0" />
@@ -88,6 +91,17 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                                             <p className="mt-1 text-xs text-white/75">{item.description}</p>
                                         )}
                                     </div>
+                                    {item.action && (
+                                        <button
+                                            onClick={() => {
+                                                item.action?.onClick()
+                                                removeToast(item.id)
+                                            }}
+                                            className="shrink-0 rounded px-2 py-1 text-xs font-semibold text-white transition-colors hover:bg-white/10"
+                                        >
+                                            {item.action.label}
+                                        </button>
+                                    )}
                                     <button
                                         onClick={() => removeToast(item.id)}
                                         className="rounded p-1 text-white/60 transition-colors hover:bg-white/10 hover:text-white"

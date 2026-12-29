@@ -1,8 +1,9 @@
 "use client"
 
-import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore } from "react"
+import { createContext, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
 import { AlertTriangle, CheckCircle2, X } from "lucide-react"
+import { useDialog } from "@/lib/sistema/hooks/useDialog"
 import { cn } from "@/lib/sistema/utils"
 import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
 
@@ -46,19 +47,22 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
         cancelText: "Cancelar",
         tone: "default",
     })
-    const [resolver, setResolver] = useState<((value: boolean) => void) | null>(null)
+    const resolverRef = useRef<((value: boolean) => void) | null>(null)
 
     const close = useCallback((value: boolean) => {
         setState((prev) => ({ ...prev, open: false }))
-        if (resolver) resolver(value)
-        setResolver(null)
-    }, [resolver])
+        resolverRef.current?.(value)
+        resolverRef.current = null
+    }, [])
+    const dialogRef = useDialog<HTMLDivElement>(state.open, () => close(false))
 
     useEscapeLayer(state.open, () => close(false))
 
     const confirm = useCallback((options: ConfirmOptions) => {
         return new Promise<boolean>((resolve) => {
-            setResolver(() => resolve)
+            // Una segunda pregunta cancela la anterior en vez de dejarla colgada.
+            resolverRef.current?.(false)
+            resolverRef.current = resolve
             setState({
                 open: true,
                 title: options.title,
@@ -81,7 +85,14 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                         className="absolute inset-0 bg-black/75 backdrop-blur-sm"
                         onClick={() => close(false)}
                     />
-                    <div className="relative z-10 w-full max-w-md rounded-2xl border border-white/10 bg-[#111]/95 p-5 shadow-2xl">
+                    <div
+                        ref={dialogRef}
+                        role="alertdialog"
+                        aria-modal="true"
+                        aria-labelledby="confirm-title"
+                        aria-describedby={state.description ? "confirm-description" : undefined}
+                        className="relative z-10 w-full max-w-md rounded-2xl border border-white/10 bg-[#111]/95 p-5 shadow-2xl"
+                    >
                         <button
                             onClick={() => close(false)}
                             className="absolute right-3 top-3 rounded p-1 text-white/40 transition-colors hover:bg-white/10 hover:text-white"
@@ -96,14 +107,15 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                                 <AlertTriangle className={cn("mt-0.5 h-5 w-5", state.tone === "danger" ? "text-red-400" : "text-amber-400")} />
                             )}
                             <div>
-                                <h3 className="text-base font-semibold text-white">{state.title}</h3>
+                                <h3 id="confirm-title" className="text-base font-semibold text-white">{state.title}</h3>
                                 {state.description && (
-                                    <p className="mt-1 text-sm text-white/60">{state.description}</p>
+                                    <p id="confirm-description" className="mt-1 whitespace-pre-line text-sm text-white/60">{state.description}</p>
                                 )}
                             </div>
                         </div>
                         <div className="flex items-center justify-end gap-2">
                             <button
+                                data-autofocus
                                 onClick={() => close(false)}
                                 className="min-h-10 rounded-xl px-3 py-2 text-sm text-white/60 transition-colors hover:bg-white/10 hover:text-white"
                             >
