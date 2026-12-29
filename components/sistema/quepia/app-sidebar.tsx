@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useMemo, useCallback } from "react"
+import { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import Image from "next/image"
 import {
     Plus,
@@ -49,6 +49,8 @@ import {
 import { cn } from "@/lib/sistema/utils"
 import { VIEW_LABELS, type SistemaView } from "@/lib/sistema/navigation"
 import { useFavorites } from "@/lib/sistema/hooks"
+import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
+import { useToast } from "@/components/ui/toast-provider"
 import type { ProjectWithChildren } from "@/types/sistema"
 
 const PROJECT_ICON_MAP: Record<string, LucideIcon> = {
@@ -187,6 +189,7 @@ export function AppSidebar({
     const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set())
     const [contextMenu, setContextMenu] = useState<{ x: number; y: number; projectId: string } | null>(null)
     const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
+    const { toast } = useToast()
     const [avatarFailed, setAvatarFailed] = useState(false)
 
     // Una URL nueva merece otro intento aunque la anterior haya fallado.
@@ -261,6 +264,9 @@ export function AppSidebar({
         if (groupId) setGroupOpen(groupId, true)
     }, [activeView, groupOfView, setGroupOpen])
 
+    const menuRef = useRef<HTMLDivElement>(null)
+    useEscapeLayer(Boolean(contextMenu), () => setContextMenu(null))
+
     const openContextMenu = useCallback((event: React.MouseEvent, projectId: string) => {
         event.preventDefault()
         event.stopPropagation()
@@ -269,8 +275,11 @@ export function AppSidebar({
         const viewportHeight = window.innerHeight
         const menuWidth = 180
         const menuHeight = 176
-        const x = Math.min(event.clientX, viewportWidth - menuWidth - 8)
-        const y = Math.min(event.clientY, viewportHeight - menuHeight - 8)
+        // Con el teclado no hay puntero: el menú sale junto al botón.
+        const anchor = event.currentTarget.getBoundingClientRect()
+        const fromKeyboard = event.clientX === 0 && event.clientY === 0
+        const x = Math.min(fromKeyboard ? anchor.left : event.clientX, viewportWidth - menuWidth - 8)
+        const y = Math.min(fromKeyboard ? anchor.bottom : event.clientY, viewportHeight - menuHeight - 8)
 
         setContextMenu({
             x: Math.max(8, x),
@@ -283,18 +292,32 @@ export function AppSidebar({
         if (!contextMenu) return
 
         const close = () => setContextMenu(null)
-        const handleEscape = (event: KeyboardEvent) => {
-            if (event.key === "Escape") close()
+        const trigger = document.activeElement as HTMLElement | null
+        menuRef.current?.querySelector<HTMLElement>("button")?.focus()
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Tab") {
+                close()
+                return
+            }
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+            event.preventDefault()
+            const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>("button") || [])
+            const step = event.key === "ArrowDown" ? 1 : -1
+            const index = items.indexOf(document.activeElement as HTMLElement)
+            items[(index + step + items.length) % items.length]?.focus()
         }
 
         document.addEventListener("click", close)
-        document.addEventListener("keydown", handleEscape)
+        document.addEventListener("keydown", handleKeyDown)
         window.addEventListener("resize", close)
 
         return () => {
             document.removeEventListener("click", close)
-            document.removeEventListener("keydown", handleEscape)
+            document.removeEventListener("keydown", handleKeyDown)
             window.removeEventListener("resize", close)
+            // Solo si el foco quedó en el menú: la acción elegida puede haber abierto un diálogo.
+            if (document.activeElement === document.body && trigger?.isConnected) trigger.focus()
         }
     }, [contextMenu])
 
@@ -314,10 +337,10 @@ export function AppSidebar({
 
     const handleFavoriteToggle = async (e: React.MouseEvent, projectId: string) => {
         e.stopPropagation()
-        if (isFavorite(projectId)) {
-            await removeFavorite(projectId)
-        } else {
-            await addFavorite(projectId)
+        const remove = isFavorite(projectId)
+        const saved = remove ? await removeFavorite(projectId) : await addFavorite(projectId)
+        if (!saved) {
+            toast({ title: remove ? "No se pudo quitar de favoritos" : "No se pudo agregar a favoritos", description: "Probá de nuevo en un momento.", variant: "error" })
         }
     }
 
@@ -513,7 +536,7 @@ export function AppSidebar({
                             e.stopPropagation()
                             openContextMenu(e, project.id)
                         }}
-                        className="shrink-0 rounded p-1 opacity-70 transition-all duration-150 hover:bg-white/[0.1] hover:opacity-100 md:opacity-0 md:group-hover:opacity-100"
+                        className="shrink-0 rounded p-1 opacity-70 transition-all duration-150 hover:bg-white/[0.1] hover:opacity-100 focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
                         aria-label={`Más acciones para ${project.nombre}`}
                     >
                         <MoreHorizontal className="h-3 w-3 text-white/40" />
@@ -801,6 +824,9 @@ export function AppSidebar({
             {/* Context Menu */}
             {contextMenu && (
                 <div
+                    ref={menuRef}
+                    role="group"
+                    aria-label="Acciones del cliente"
                     className="fixed z-50 min-w-[160px] rounded-lg border border-white/[0.08] bg-[#1a1a1a] py-1 shadow-xl"
                     style={{ left: contextMenu.x, top: contextMenu.y }}
                 >

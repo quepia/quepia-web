@@ -2,11 +2,11 @@
 
 import { useState, useRef } from "react"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useToast } from "@/components/ui/toast-provider"
 import { uploadImage } from "@/lib/storage"
 import {
     Loader2,
     Upload,
-    Image as ImageIcon,
     Type,
     Briefcase,
     Building2,
@@ -44,6 +44,8 @@ const ICONS = [
 ]
 
 export function LogoPicker({ currentLogo, currentIcon, onLogoChange, onIconChange }: LogoPickerProps) {
+    const { toast } = useToast()
+    const [url, setUrl] = useState("")
     const [uploading, setUploading] = useState(false)
     const [activeTab, setActiveTab] = useState(currentLogo ? "image" : "icon")
     const fileInputRef = useRef<HTMLInputElement>(null)
@@ -58,10 +60,23 @@ export function LogoPicker({ currentLogo, currentIcon, onLogoChange, onIconChang
             onLogoChange(url)
         } catch (error) {
             console.error("Error uploading logo:", error)
-            alert("Error al subir la imagen")
+            toast({ title: "No se pudo subir el logo", description: "Revisá la conexión y que el archivo sea una imagen.", variant: "error" })
         } finally {
+            // Permite volver a elegir el mismo archivo.
+            e.target.value = ""
             setUploading(false)
         }
+    }
+
+    const applyUrl = () => {
+        const value = url.trim()
+        if (!value) return
+        if (!URL.canParse(value) || !/^https?:$/.test(new URL(value).protocol)) {
+            toast({ title: "Ese enlace no es válido", description: "Tiene que empezar con https://", variant: "warning" })
+            return
+        }
+        onLogoChange(value)
+        setUrl("")
     }
 
     return (
@@ -72,13 +87,13 @@ export function LogoPicker({ currentLogo, currentIcon, onLogoChange, onIconChang
                         value="icon"
                         className="rounded-md py-2 text-sm font-medium transition-all data-[state=active]:bg-white/10 data-[state=active]:text-white data-[state=inactive]:text-white/40 hover:text-white/60"
                     >
-                        Iconos
+                        Íconos
                     </TabsTrigger>
                     <TabsTrigger
                         value="image"
                         className="rounded-md py-2 text-sm font-medium transition-all data-[state=active]:bg-white/10 data-[state=active]:text-white data-[state=inactive]:text-white/40 hover:text-white/60"
                     >
-                        Subir Logo
+                        Logo
                     </TabsTrigger>
                 </TabsList>
 
@@ -89,17 +104,19 @@ export function LogoPicker({ currentLogo, currentIcon, onLogoChange, onIconChang
                             const isSelected = !currentLogo && currentIcon === item.id
                             return (
                                 <button
+                                    type="button"
+                                    aria-pressed={isSelected}
                                     key={item.id}
                                     onClick={() => {
                                         onIconChange(item.id)
                                         onLogoChange(null) // Clear logo when icon is selected
                                     }}
                                     className={`aspect-square p-2 rounded-xl border flex flex-col items-center justify-center gap-1.5 transition-all duration-200 group ${isSelected
-                                            ? "border-quepia-cyan bg-quepia-cyan/10 text-white shadow-[0_0_15px_-3px_rgba(42,231,228,0.3)]"
+                                            ? "border-quepia-cyan/60 text-white"
                                             : "border-white/5 bg-white/[0.02] text-white/40 hover:bg-white/5 hover:border-white/10 hover:text-white"
                                         }`}
                                 >
-                                    <Icon className={`w-5 h-5 transition-transform duration-300 group-hover:scale-110 ${isSelected ? "text-quepia-cyan" : ""}`} />
+                                    <Icon className={`w-5 h-5 ${isSelected ? "text-quepia-cyan" : ""}`} />
                                     <span className="text-[9px] font-medium tracking-wide">{item.label}</span>
                                 </button>
                             )
@@ -110,35 +127,26 @@ export function LogoPicker({ currentLogo, currentIcon, onLogoChange, onIconChang
                 <TabsContent value="image" className="mt-4">
                     <div className="space-y-4">
                         {currentLogo ? (
-                            <div className="relative group aspect-video w-full rounded-xl overflow-hidden border border-white/10 bg-[url('/grid-pattern.svg')] bg-center">
-                                <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" />
-                                <img src={currentLogo} alt="Logo actual" className="relative z-10 w-full h-full object-contain p-8" />
-                                <div className="absolute inset-0 z-20 bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-                                    <button
-                                        onClick={() => fileInputRef.current?.click()}
-                                        className="s-btn-solid px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider hover:opacity-90 transform transition-transform active:scale-95"
-                                    >
-                                        Cambiar imagen
-                                    </button>
-                                </div>
+                            <div className="flex items-center gap-3 rounded-lg border border-white/10 p-3">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img src={currentLogo} alt="Logo actual" className="h-14 w-14 rounded object-contain" />
+                                <button type="button" disabled={uploading} onClick={() => fileInputRef.current?.click()} className="min-h-10 rounded-lg border border-white/10 px-3 text-xs text-white/70 hover:bg-white/[0.06] disabled:opacity-50">
+                                    {uploading ? "Subiendo…" : "Cambiar"}
+                                </button>
+                                <button type="button" disabled={uploading} onClick={() => onLogoChange(null)} className="min-h-10 rounded-lg px-3 text-xs text-white/50 hover:bg-white/[0.06] hover:text-white disabled:opacity-50">
+                                    Quitar logo
+                                </button>
                             </div>
                         ) : (
-                            <div
+                            <button
+                                type="button"
+                                disabled={uploading}
                                 onClick={() => fileInputRef.current?.click()}
-                                className="border-2 border-dashed border-white/10 rounded-xl p-8 flex flex-col items-center justify-center gap-3 cursor-pointer hover:border-quepia-cyan/50 hover:bg-quepia-cyan/5 transition-all duration-300 group"
+                                className="flex min-h-20 w-full items-center justify-center gap-2 rounded-lg border border-dashed border-white/15 text-sm text-white/60 transition-colors hover:border-white/30 hover:text-white"
                             >
-                                <div className="w-12 h-12 rounded-full bg-white/5 flex items-center justify-center group-hover:bg-quepia-cyan/10 transition-colors duration-300">
-                                    {uploading ? (
-                                        <Loader2 className="w-5 h-5 text-quepia-cyan animate-spin" />
-                                    ) : (
-                                        <Upload className="w-5 h-5 text-white/40 group-hover:text-quepia-cyan transition-colors duration-300" />
-                                    )}
-                                </div>
-                                <div className="text-center">
-                                    <p className="text-sm text-white/70 font-medium group-hover:text-white transition-colors">Click para subir logo</p>
-                                    <p className="text-[10px] text-white/30 uppercase tracking-wide mt-1">PNG, JPG, WEBP (Max 2MB)</p>
-                                </div>
-                            </div>
+                                {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                                {uploading ? "Subiendo…" : "Subir una imagen"}
+                            </button>
                         )}
 
                         <input
@@ -150,26 +158,21 @@ export function LogoPicker({ currentLogo, currentIcon, onLogoChange, onIconChang
                         />
 
                         {!currentLogo && (
-                            <div className="space-y-3 pt-2">
-                                <div className="flex items-center gap-3">
-                                    <div className="h-px bg-white/10 flex-1" />
-                                    <span className="text-[10px] text-white/30 font-medium uppercase tracking-wider">o mediante URL</span>
-                                    <div className="h-px bg-white/10 flex-1" />
-                                </div>
-
-                                <div className="relative group">
-                                    <ImageIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30 group-focus-within:text-quepia-cyan transition-colors" />
-                                    <input
-                                        type="text"
-                                        placeholder="https://ejemplo.com/logo.png"
-                                        className="w-full bg-white/5 border border-white/10 rounded-lg py-2.5 pl-9 pr-4 text-xs text-white placeholder:text-white/20 outline-none focus:border-quepia-cyan/50 focus:bg-white/[0.07] transition-all"
-                                        onChange={(e) => {
-                                            if (e.target.value.startsWith('http')) {
-                                                onLogoChange(e.target.value)
-                                            }
-                                        }}
-                                    />
-                                </div>
+                            <div className="flex gap-2">
+                                <input
+                                    type="url"
+                                    value={url}
+                                    onChange={(e) => setUrl(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key !== "Enter") return
+                                        e.preventDefault()
+                                        applyUrl()
+                                    }}
+                                    aria-label="Enlace del logo"
+                                    placeholder="O pegá el enlace de la imagen"
+                                    className="h-10 min-w-0 flex-1 rounded-lg border border-white/10 bg-white/[0.03] px-3 text-xs text-white outline-none placeholder:text-white/35 focus:border-quepia-cyan/60"
+                                />
+                                <button type="button" onClick={applyUrl} disabled={!url.trim()} className="h-10 rounded-lg border border-white/10 px-3 text-xs text-white/70 hover:bg-white/[0.06] disabled:opacity-40">Usar</button>
                             </div>
                         )}
                     </div>

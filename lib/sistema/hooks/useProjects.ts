@@ -103,12 +103,15 @@ export function useProjects(userId?: string) {
   const updateProject = async (id: string, updates: ProjectUpdate): Promise<boolean> => {
     try {
       const supabase = createClient();
-      const { error: updateError } = await supabase
+      const { data, error: updateError } = await supabase
         .from('sistema_projects')
         .update(updates)
-        .eq('id', id);
+        .eq('id', id)
+        .select('id');
 
       if (updateError) throw updateError;
+      // Sin permiso, la base no da error: no cambia ninguna fila.
+      if (!data?.length) throw new Error('No tenés permiso para editar este cliente.');
 
       await fetchProjects(true);
       return true;

@@ -7,7 +7,7 @@ import { motion } from "framer-motion"
 import { AppSidebar } from "@/components/sistema/quepia/app-sidebar"
 import { TopHeader } from "@/components/sistema/quepia/top-header"
 import { useAuth, useProjects, useAllTasks, useAllCalendarEvents, useSistemaUsers, useProjectTemplates, useClientBrief, useNotifications } from "@/lib/sistema/hooks"
-import type { Task, ProjectWithChildren, ProjectIcon, SistemaUser } from "@/types/sistema"
+import type { Task, ProjectWithChildren, SistemaUser } from "@/types/sistema"
 import type { TaskWithProject } from "@/lib/sistema/hooks/useAllTasks"
 import type { SistemaNotification } from "@/lib/sistema/hooks/useNotifications"
 import { Loader2 } from "lucide-react"
@@ -17,6 +17,9 @@ import { notifyTaskAssignment } from "@/lib/sistema/actions/notifications"
 import { resolveDashboardRoute, VIEW_LABELS } from "@/lib/sistema/navigation"
 import { flattenWorkProjects } from "@/lib/sistema/project-tree"
 import { useToast } from "@/components/ui/toast-provider"
+import type { ProjectFormValues } from "@/components/sistema/quepia/project-form-modal"
+import { useDialog } from "@/lib/sistema/hooks/useDialog"
+import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
 import type { ProjectWorkspaceSection } from "@/components/sistema/quepia/project-workspace-header"
 
 const TASK_VIEWS = new Set([
@@ -194,9 +197,9 @@ const NotificationsPanel = dynamic(
     () => import("@/components/sistema/quepia/notifications-panel").then((mod) => mod.NotificationsPanel),
     { loading: ModalFallback }
 )
-const LogoPicker = dynamic(
-    () => import("@/components/sistema/quepia/logo-picker").then((mod) => mod.LogoPicker),
-    { loading: () => null }
+const ProjectFormModal = dynamic(
+    () => import("@/components/sistema/quepia/project-form-modal").then((mod) => mod.ProjectFormModal),
+    { loading: ModalFallback }
 )
 
 type ProjectVisitStore = {
@@ -242,8 +245,6 @@ function getMostVisitedProjectId(counts: Record<string, number>) {
     return bestId
 }
 
-const NEW_PROJECT_COLORS = ["#dc4a3e", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#8b5cf6", "#ec4899"] as const
-
 export default function DashboardPage({
     showMcpSetup = false,
 }: {
@@ -282,18 +283,10 @@ export default function DashboardPage({
 
     // New project modal state
     const [showNewProjectModal, setShowNewProjectModal] = useState(false)
-    const [newProjectName, setNewProjectName] = useState("")
-    const [newProjectLogo, setNewProjectLogo] = useState("")
-    const [newProjectColor, setNewProjectColor] = useState("#dc4a3e")
-    const [newProjectParentId, setNewProjectParentId] = useState<string | null>(null)
-    const [newProjectType, setNewProjectType] = useState<ProjectIcon>("hash")
-    const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null)
-    const [creatingProject, setCreatingProject] = useState(false)
     const [editingProjectId, setEditingProjectId] = useState<string | null>(null)
     const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false)
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
     const sidebarPrefHydrated = useRef(false)
-    const [newProjectIcon, setNewProjectIcon] = useState<ProjectIcon | null>(null)
 
     const isTaskView = TASK_VIEWS.has(activeView)
     const shouldLoadAllEvents = EVENT_VIEWS.has(activeView)
@@ -553,39 +546,20 @@ export default function DashboardPage({
     }
 
     const handleEditProject = (projectId: string) => {
-        const project = projectById.get(projectId)
-        if (!project) return
-
+        if (!projectById.has(projectId)) return
         setEditingProjectId(projectId)
-        setNewProjectName(project.nombre)
-        setNewProjectColor(project.color)
-        setNewProjectLogo(project.logo_url || "")
-        // Handle icon if needed, though project.icon is used for "folder" vs "hash"
-        // We might want to store the lucide icon name in a separate field or reuse logic
-        setNewProjectType(project.icon === "folder" ? "folder" : "hash")
-        setNewProjectParentId(project.parent_id || null)
         setShowNewProjectModal(true)
     }
-
-    const resetNewProjectForm = useCallback(() => {
-        setNewProjectName("")
-        setNewProjectLogo("")
-        setNewProjectParentId(null)
-        setSelectedTemplateId(null)
-        setNewProjectIcon(null)
-    }, [])
 
     const closeNewProjectModal = useCallback(() => {
         setShowNewProjectModal(false)
         setEditingProjectId(null)
-        resetNewProjectForm()
-    }, [resetNewProjectForm])
+    }, [])
 
     const openNewProjectModal = useCallback(() => {
         setEditingProjectId(null)
-        resetNewProjectForm()
         setShowNewProjectModal(true)
-    }, [resetNewProjectForm])
+    }, [])
 
     const handleProjectOpen = useCallback((projectId: string) => {
         updateDashboardUrl((params) => {
@@ -616,6 +590,10 @@ export default function DashboardPage({
     const closeMobileSidebar = useCallback(() => {
         setIsMobileSidebarOpen(false)
     }, [])
+
+    useEscapeLayer(isMobileSidebarOpen, closeMobileSidebar)
+    const closeSettings = useCallback(() => setShowSettingsModal(false), [])
+    const settingsDialogRef = useDialog<HTMLDivElement>(showSettingsModal, closeSettings)
 
     const openMobileSidebar = useCallback(() => {
         setIsMobileSidebarOpen(true)
@@ -719,51 +697,17 @@ export default function DashboardPage({
         router.push(`${target.pathname}${target.search}`)
     }, [openTask, router])
 
-    const handleCreateProject = async () => {
-        if (!newProjectName.trim() || !user?.id) return
+    const handleSaveProject = async ({ templateId, ...values }: ProjectFormValues): Promise<boolean> => {
+        if (!user?.id) return false
+        if (editingProjectId) return updateProject(editingProjectId, values)
+        if (!templateId) return Boolean(await createProject({ ...values, owner_id: user.id }))
 
-        setCreatingProject(true)
-        try {
-            if (editingProjectId) {
-                await updateProject(editingProjectId, {
-                    nombre: newProjectName.trim(),
-                    color: newProjectColor,
-                    // If project icon is set (from LogoPicker), use it. Otherwise use folder/hash type
-                    icon: newProjectIcon || newProjectType,
-                    parent_id: newProjectParentId,
-                    logo_url: newProjectLogo.trim() || null,
-                })
-                closeNewProjectModal()
-            } else if (selectedTemplateId) {
-                const projectId = await createProjectFromTemplate(
-                    selectedTemplateId,
-                    newProjectName.trim(),
-                    user.id,
-                    newProjectColor,
-                    newProjectParentId
-                )
-                if (projectId) {
-                    await refreshProjects(true)
-                    closeNewProjectModal()
-                }
-            } else {
-                const newProject = await createProject({
-                    nombre: newProjectName.trim(),
-                    color: newProjectColor,
-                    icon: newProjectIcon || newProjectType,
-                    parent_id: newProjectParentId,
-                    owner_id: user.id,
-                    logo_url: newProjectLogo.trim() || null,
-                })
-
-                if (newProject) {
-                    closeNewProjectModal()
-                }
-            }
-        } catch (err) {
-            console.error("Error creating/updating project:", err)
-        }
-        setCreatingProject(false)
+        const projectId = await createProjectFromTemplate(templateId, values.nombre, user.id, values.color, values.parent_id, {
+            icon: values.icon,
+            logo_url: values.logo_url,
+        })
+        if (projectId) await refreshProjects(true)
+        return Boolean(projectId)
     }
 
     const handleCloseModal = useCallback(() => {
@@ -919,7 +863,7 @@ export default function DashboardPage({
                 if (!isAdmin) return null
                 return <SocialModule />
             case "docs":
-                return <DocsView />
+                return <DocsView isAdmin={isAdmin} />
             default:
                 return (
                     <DashboardOverview
@@ -1269,12 +1213,12 @@ export default function DashboardPage({
                 <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
                     <div
                         className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-                        onClick={() => setShowSettingsModal(false)}
+                        onClick={closeSettings}
                     />
-                    <div className="relative z-10 h-[100svh] w-full overflow-y-auto rounded-t-2xl sm:h-auto sm:max-w-md sm:rounded-2xl">
+                    <div ref={settingsDialogRef} role="dialog" aria-modal="true" aria-label="Ajustes" className="relative z-10 h-[100svh] w-full overflow-y-auto rounded-t-2xl sm:h-auto sm:max-w-md sm:rounded-2xl">
                         <NotificationSettings
                             userId={user.id}
-                            onClose={() => setShowSettingsModal(false)}
+                            onClose={closeSettings}
                         />
                     </div>
                 </div>
@@ -1298,188 +1242,14 @@ export default function DashboardPage({
 
             {/* New Project Modal */}
             {showNewProjectModal && (
-                <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
-                    <div
-                        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-                        onClick={closeNewProjectModal}
-                    />
-                    <div className="relative h-[100svh] w-full overflow-y-auto rounded-t-2xl border-0 border-white/10 bg-[#1a1a1a]/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:h-auto sm:max-w-md sm:rounded-2xl sm:border sm:p-6">
-                        <h2 className="text-xl font-bold text-white mb-6">
-                            {editingProjectId ? "Editar Proyecto" : "Nuevo Cliente"}
-                        </h2>
-
-                        <div className="space-y-4">
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">
-                                    Nombre del cliente
-                                </label>
-                                <input
-                                    type="text"
-                                    value={newProjectName}
-                                    onChange={(e) => setNewProjectName(e.target.value)}
-                                    placeholder="Ej: Cocacola"
-                                    autoFocus
-                                    className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white outline-none transition-all duration-200 placeholder:text-white/40 focus:border-quepia-cyan focus:ring-1 focus:ring-quepia-cyan/30"
-                                />
-                            </div>
-
-                            {/* Logo Picker (New) */}
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">
-                                    Logo o Icono
-                                </label>
-                                <LogoPicker
-                                    currentLogo={newProjectLogo}
-                                    currentIcon={newProjectIcon}
-                                    onLogoChange={(url) => {
-                                        setNewProjectLogo(url || "")
-                                        if (url) setNewProjectIcon(null)
-                                    }}
-                                    onIconChange={(icon) => {
-                                        setNewProjectIcon(icon as ProjectIcon)
-                                        // For now we don't save icon to DB in a separate field, 
-                                        // keeping it simple or reusing fields if needed.
-                                        // But if user picks icon, we clear logo URL
-                                    }}
-                                />
-                            </div>
-
-                            {/* Template selector */}
-                            {templates.length > 0 && (
-                                <div>
-                                    <label className="block text-sm font-medium text-white/80 mb-2">
-                                        Plantilla (opcional)
-                                    </label>
-                                    <div className="flex flex-wrap gap-2">
-                                        <button
-                                            onClick={() => setSelectedTemplateId(null)}
-                                            className={`min-h-10 rounded-xl border px-3 py-1.5 text-xs transition-all duration-200 ${!selectedTemplateId
-                                                ? "border-quepia-cyan bg-quepia-cyan/10 text-white"
-                                                : "border-white/10 text-white/60 hover:border-white/20"
-                                                }`}
-                                        >
-                                            En blanco
-                                        </button>
-                                        {templates.map((tpl) => (
-                                            <button
-                                                key={tpl.id}
-                                                onClick={() => {
-                                                    setSelectedTemplateId(tpl.id)
-                                                    setNewProjectType("hash")
-                                                    if (tpl.nombre.toLowerCase().includes("youtube")) {
-                                                        setNewProjectIcon("video")
-                                                    }
-                                                }}
-                                                className={`min-h-10 rounded-xl border px-3 py-1.5 text-xs transition-all duration-200 ${selectedTemplateId === tpl.id
-                                                    ? "border-quepia-cyan bg-quepia-cyan/10 text-white"
-                                                    : "border-white/10 text-white/60 hover:border-white/20"
-                                                    }`}
-                                            >
-                                                {tpl.nombre}
-                                            </button>
-                                        ))}
-                                    </div>
-                                    {selectedTemplateId && (
-                                        <p className="text-[10px] text-white/30 mt-1">
-                                            Se crearán las columnas y tareas de la plantilla
-                                        </p>
-                                    )}
-                                </div>
-                            )}
-
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">
-                                    Tipo
-                                </label>
-                                <div className="flex gap-2">
-                                    <button
-                                        onClick={() => setNewProjectType("hash")}
-                                        className={`min-h-11 flex-1 rounded-xl border px-4 py-2 transition-all duration-200 ${newProjectType === "hash"
-                                            ? "border-quepia-cyan bg-quepia-cyan/10 text-white"
-                                            : "border-white/10 text-white/60 hover:border-white/20"
-                                            }`}
-                                    >
-                                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4 inline-block mr-1 -mt-0.5">
-                                            <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
-                                        </svg>
-                                        Cliente
-                                    </button>
-                                    <button
-                                        onClick={() => setNewProjectType("folder")}
-                                        className={`min-h-11 flex-1 rounded-xl border px-4 py-2 transition-all duration-200 ${newProjectType === "folder"
-                                            ? "border-quepia-cyan bg-quepia-cyan/10 text-white"
-                                            : "border-white/10 text-white/60 hover:border-white/20"
-                                            }`}
-                                    >
-                                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4 inline-block mr-1 -mt-0.5">
-                                            <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z" />
-                                        </svg>
-                                        Carpeta
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div>
-                            <label className="block text-sm font-medium text-white/80 mb-2">
-                                Color
-                            </label>
-                            <div className="flex gap-2 flex-wrap">
-                                {NEW_PROJECT_COLORS.map(
-                                    (color) => (
-                                        <button
-                                            key={color}
-                                            onClick={() => setNewProjectColor(color)}
-                                            className={`h-9 w-9 rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${newProjectColor === color ? "scale-110 ring-2 ring-white" : ""
-                                                }`}
-                                            style={{ backgroundColor: color }}
-                                        />
-                                    )
-                                )}
-                            </div>
-                        </div>
-
-                        {projects.length > 0 && (
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">
-                                    Proyecto padre (opcional)
-                                </label>
-                                <select
-                                    value={newProjectParentId || ""}
-                                    onChange={(e) => setNewProjectParentId(e.target.value || null)}
-                                    className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white outline-none transition-all duration-200 focus:border-quepia-cyan focus:ring-1 focus:ring-quepia-cyan/30"
-                                >
-                                    <option value="">Sin padre (raíz)</option>
-                                    {projects.map((p) => (
-                                        <option key={p.id} value={p.id}>
-                                            {p.nombre}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-                        )}
-
-                        <div className="flex gap-3 pt-2">
-                            <button
-                                onClick={closeNewProjectModal}
-                                className="min-h-11 flex-1 rounded-xl bg-white/5 px-4 py-3 font-medium text-white/80 transition-all duration-200 hover:bg-white/10"
-                            >
-                                Cancelar
-                            </button>
-                            <button
-                                onClick={handleCreateProject}
-                                disabled={!newProjectName.trim() || creatingProject}
-                                className="min-h-11 flex-1 rounded-xl bg-gradient-to-r from-quepia-cyan to-quepia-magenta px-4 py-3 font-medium text-white shadow-sm transition-all duration-200 hover:opacity-90 disabled:opacity-50"
-                            >
-                                {creatingProject ? (
-                                    <Loader2 className="h-5 w-5 animate-spin mx-auto" />
-                                ) : (
-                                    editingProjectId ? "Guardar" : "Crear"
-                                )}
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                <ProjectFormModal
+                    key={editingProjectId || "new"}
+                    project={editingProjectId ? projectById.get(editingProjectId) ?? null : null}
+                    projects={projects}
+                    templates={templates}
+                    onSave={handleSaveProject}
+                    onClose={closeNewProjectModal}
+                />
             )}
 
             {/* Mobile Sidebar Overlay */}

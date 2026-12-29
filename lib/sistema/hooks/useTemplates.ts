@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/sistema/supabase/client';
-import type { ProjectTemplate, ProjectTemplateInsert } from '@/types/sistema';
+import type { ProjectIcon, ProjectTemplate, ProjectTemplateInsert } from '@/types/sistema';
 
 type UseTemplatesOptions = {
   enabled?: boolean;
@@ -80,7 +80,8 @@ export function useProjectTemplates(options?: UseTemplatesOptions) {
     projectName: string,
     ownerId: string,
     color: string,
-    parentId?: string | null
+    parentId?: string | null,
+    appearance?: { icon?: ProjectIcon; logo_url?: string | null }
   ): Promise<string | null> => {
     try {
       const template = templates.find(t => t.id === templateId);
@@ -94,7 +95,8 @@ export function useProjectTemplates(options?: UseTemplatesOptions) {
         .insert({
           nombre: projectName,
           color,
-          icon: 'hash',
+          icon: appearance?.icon || 'hash',
+          logo_url: appearance?.logo_url || null,
           parent_id: parentId || null,
           owner_id: ownerId,
         })
