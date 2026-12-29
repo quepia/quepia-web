@@ -41,7 +41,8 @@ const EDITORIAL_MIGRATIONS = [
   "20261229190000_mcp_tasks_safe_undo_and_history.sql",
 ]
 
-export async function createEditorialDb() {
+// `until` corta antes de esa migración, para comparar el antes y el después.
+export async function createEditorialDb({ until } = {}) {
   const db = new PGlite()
   await db.exec(readFileSync(join(root, "supabase/tests/social/bootstrap.sql"), "utf8"))
 
@@ -571,6 +572,7 @@ export async function createEditorialDb() {
   await applyDirectOperationFunctions(db)
 
   for (const name of [...ZERNIO_BASE_MIGRATIONS, ...SOCIAL_MIGRATIONS, ...EDITORIAL_MIGRATIONS]) {
+    if (name === until) break
     try {
       await db.exec(readFileSync(join(migrationsDir, name), "utf8"))
     } catch (error) {
