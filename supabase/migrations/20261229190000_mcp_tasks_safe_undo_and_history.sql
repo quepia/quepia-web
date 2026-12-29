@@ -25,7 +25,7 @@ COMMENT ON TABLE public.sistema_kanban_change_log IS
   'Historial inalterable del tablero. task_id, project_id y actor_id son datos históricos sin clave foránea: la fila sobrevive a lo que describe.';
 
 -- ---------------------------------------------------------------------------
--- 3. Cómo quedó cada fila después de la operación
+-- 2. Cómo quedó cada fila después de la operación
 -- ---------------------------------------------------------------------------
 
 ALTER TABLE private.mcp_operation_undo
@@ -139,7 +139,7 @@ AS $mcp_tasks_record_undo$
 $mcp_tasks_record_undo$;
 
 -- ---------------------------------------------------------------------------
--- 4. Qué cuelga de una fila que la operación no creó
+-- 3. Qué cuelga de una fila que la operación no creó
 -- ---------------------------------------------------------------------------
 
 -- Recorre las claves foráneas en vez de una lista fija: una tabla nueva que
@@ -327,7 +327,7 @@ REVOKE ALL ON FUNCTION private.mcp_tasks_undo_refusal(JSONB)
   FROM PUBLIC, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
--- 5. Deshacer
+-- 4. Deshacer
 -- ---------------------------------------------------------------------------
 
 CREATE OR REPLACE FUNCTION private.mcp_tasks_undo_operation(
