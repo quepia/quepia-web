@@ -1104,4 +1104,21 @@
 - Cambio: una propiedad `isPartOf` por objeto JSON-LD; en `/privacidad` reemplaza el `WebSite` en línea.
 - Archivos: `app/contacto/page.tsx`, `app/precios/page.tsx`, `app/privacidad/page.tsx`, `app/sobre-nosotros/page.tsx`, `app/trabajos/page.tsx`, `app/rubros/[slug]/page.tsx`, `docs/seo/change-log.md`.
 - Validación: Node v24.24.0 / pnpm 10.32.1 (entorno del box; Vercel compila con Node 22.x), `pnpm exec eslint` sobre los 6 archivos sin errores ni advertencias, `pnpm exec tsc --noEmit` y `pnpm build` correctos con `NODE_USE_ENV_PROXY=1` contra un mock vacío de Supabase en `127.0.0.1` (sin credenciales). HTML generado de contacto, precios, privacidad, sobre-nosotros y los 3 rubros con `"isPartOf":{"@id":"https://quepia.com/#website"}` (`/trabajos` es dinámica: se verifica en vivo).
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `11a48fc`. Vercel: «Vercel – quepia-web» success (28/12, 10:25 ART) y «Vercel – quepia-mcp» success (28/12, 10:26 ART).
+- Workflow IndexNow: run 52304480083 (28/12, 10:25 ART) success; run 52304557244 (28/12, 10:26 ART) skipped.
+- 29/12, 10:22 ART: `/contacto`, `/precios`, `/privacidad`, `/sobre-nosotros`, `/trabajos`, `/rubros/turismo-y-hoteleria`, `/rubros/inmobiliarias` y `/rubros/gastronomia` HTTP 200, las 8 con `isPartOf` → `https://quepia.com/#website` en su JSON-LD. Las 36 URLs del sitemap respondieron HTTP 200 en la revisión previa.
+- Resultado: publicado y vigente; sin revert.
+
+## 2026-12-29 — Grokbot — Meta descriptions de casos sin palabras cortadas (SEO-35)
+
+- Autor: Grokbot. Fecha: 2026-12-29 (hora de Córdoba, ART).
+- Alcance: meta description, `og:description` y `twitter:description` de `/trabajos/<slug>` cuando la descripción del proyecto supera los 160 caracteres. Se conservan las descriptions de hasta 160 caracteres, el texto alternativo por falta de descripción, titles, contenido visible, JSON-LD, URLs y sitemap.
+- Evidencia / motivo: en vivo (29/12, ~10:20 ART), `app/trabajos/[slug]/page.tsx` cortaba la descripción con `slice(0, 160)`. En 2 de los 16 casos terminaba a mitad de palabra: fotografía arquitectónica («…para comunicación profesion») y Rohi Sommiers («…web y canales pr»). Los otros 14 casos no cambiaban. Es el mismo problema que SEO-05 corrigió en rubros y zonas.
+- Cambio: función `projectMetaDescription`, que normaliza espacios en los textos largos, conserva oraciones completas (hasta 160 caracteres, o hasta 165 si la primera oración completa solo supera el límite por poco) y, si no hay una oración adecuada, corta entre palabras, quita conectores finales y agrega «…». Fotografía arquitectónica queda con la oración completa (163 caracteres); Rohi Sommiers, con 158 caracteres terminados en «…».
+- Archivos: `app/trabajos/[slug]/page.tsx`, `docs/seo/change-log.md`.
+- Validación: Node 22.23.3, `pnpm exec eslint` sobre el archivo tocado sin errores ni advertencias, `pnpm exec tsc --noEmit` y `pnpm build` correctos (solo advertencias previas del build), con `NODE_USE_ENV_PROXY=1` contra un mock de Supabase en `127.0.0.1` cargado con los datos públicos de los casos (sin credenciales). Prueba de la función con los 16 casos y casos límite. Servidor local de producción: los 2 casos responden HTTP 200 con las descriptions nuevas e iguales en meta, Open Graph y Twitter.
 - Publicación: pendiente de verificación (próximo commit de Grokbot).

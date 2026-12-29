@@ -14,6 +14,34 @@ import JsonLd from '@/components/seo/JsonLd';
 export const revalidate = 300;
 export async function generateStaticParams() { return (await getPublicProjects()).map(project => ({ slug: projectSlug(project) })); }
 async function getProject(slug: string) { return (await getPublicProjects()).find(project => projectSlug(project) === slug); }
+function projectMetaDescription(text: string | null | undefined): string {
+  if (!text || text.length <= 160) return text || '';
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= 160) return normalized;
+  // Conservar una oración completa cuando solo supera por poco el límite.
+  const firstSentence = normalized.match(/^.+?[.!?](?=\s|$)/)?.[0];
+  if (firstSentence && firstSentence.length >= 80 && firstSentence.length <= 165) return firstSentence;
+  let sentences = '';
+  for (const match of normalized.matchAll(/[.!?]+(?=\s|$)/g)) {
+    const end = match.index + match[0].length;
+    if (end > 160) break;
+    sentences = normalized.slice(0, end);
+  }
+  if (sentences.length >= 80) return sentences;
+  const prefix = normalized.slice(0, 160);
+  const lastSpace = prefix.lastIndexOf(' ');
+  const words = (lastSpace > 0 ? prefix.slice(0, lastSpace) : normalized.slice(0, 159)).split(' ');
+  const trailing = new Set(['a', 'al', 'con', 'de', 'del', 'desde', 'e', 'el', 'en', 'entre', 'la', 'las', 'lo', 'los', 'o', 'para', 'por', 'que', 'su', 'sus', 'u', 'un', 'una', 'unas', 'unos', 'y']);
+  while (words.length > 1) {
+    const last = words[words.length - 1].replace(/[,;:.…-]+$/, '');
+    if (!last || trailing.has(last.toLowerCase())) words.pop();
+    else {
+      words[words.length - 1] = last;
+      break;
+    }
+  }
+  return words.join(' ') + '…';
+}
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const project = await getProject(slug);
@@ -23,7 +51,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const caseTitle = `${project.titulo} | Caso de ${primaryLabel}`;
   // El layout agrega " | Quepia" (9 caracteres): medir el title completo para no pasar de 60.
   const pageTitle = caseTitle.length + ' | Quepia'.length > 60 ? project.titulo : caseTitle;
-  const description = project.descripcion?.slice(0, 160) || `${project.titulo}: proyecto de ${labels.join(', ')} realizado por Quepia, Villa Carlos Paz, Córdoba, Argentina.`;
+  const description = projectMetaDescription(project.descripcion) || `${project.titulo}: proyecto de ${labels.join(', ')} realizado por Quepia, Villa Carlos Paz, Córdoba, Argentina.`;
   const socialTitle = `${project.titulo} | Quepia`;
   const image = getProjectGalleryImages(project)[0] || '/og-image.jpg';
   return {
