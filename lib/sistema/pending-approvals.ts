@@ -21,6 +21,6 @@ export function describeApproval(approved: number, skipped: number) {
         : approved === 1 ? "1 archivo aprobado" : `${approved} archivos aprobados`
     const description = skipped === 0
         ? undefined
-        : `${skipped === 1 ? "1 quedó" : `${skipped} quedaron`} sin aprobar: cambió desde que abriste la página o no tenés permiso.`
+        : `${skipped === 1 ? "1 quedó" : `${skipped} quedaron`} sin aprobar: hubo cambios desde que abriste la página, hay correcciones sin resolver o no tenés permiso.`
     return { title, description, variant: skipped === 0 ? "success" as const : "warning" as const }
 }

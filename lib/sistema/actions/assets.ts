@@ -216,6 +216,10 @@ export async function resolveAnnotation(id: string, resolved: boolean) {
 
 const PENDING_ASSETS_SHOWN = 10
 
+function firstRelation<T>(value: T | T[] | null): T | null {
+    return Array.isArray(value) ? value[0] ?? null : value
+}
+
 export async function getPendingAssets() {
     const supabase = await createClient()
     const countByStatus = (status: "pending_review" | "changes_requested") => supabase
@@ -271,7 +275,21 @@ export async function approvePendingAssets(input: PendingApproval[]) {
         if (!selection) return { success: false as const, error: "La selección no es válida. Recargá la página." }
         const { server } = await requireSistemaUser()
 
-        const results = await Promise.all(selection.map(({ id, version }) => server
+        // Misma regla que al aprobar de a uno: con correcciones abiertas no se aprueba.
+        const { data: corrections, error: correctionsError } = await server
+            .from("sistema_annotations")
+            .select("version:sistema_asset_versions!inner ( asset_id, version_number )")
+            .in("version.asset_id", selection.map(({ id }) => id))
+            .eq("resolved", false)
+            .in("feedback_type", ["correction_critical", "correction_minor"])
+        if (correctionsError) return { success: false as const, error: describeError(correctionsError) }
+        const blocked = new Set((corrections || []).map((row) => {
+            const version = firstRelation(row.version)
+            return `${version?.asset_id}:${version?.version_number}`
+        }))
+        const approvable = selection.filter(({ id, version }) => !blocked.has(`${id}:${version}`))
+
+        const results = await Promise.all(approvable.map(({ id, version }) => server
             .from("sistema_assets")
             .update({ approval_status: "approved_final" })
             .eq("id", id)
