@@ -2,7 +2,11 @@
 
 import { useState, useEffect, useRef } from "react"
 import { createClient } from "@/lib/sistema/supabase/client"
-import { toTaskDeadlineTimestamp } from "@/lib/sistema/task-deadlines"
+import { buildEventTimestamp, formatDateKey, getEventDateKey, getEventTime, toTaskDeadlineTimestamp } from "@/lib/sistema/task-deadlines"
+import { getErrorMessage } from "@/lib/sistema/error-message"
+import { useDialog } from "@/lib/sistema/hooks/useDialog"
+import { useToast } from "@/components/ui/toast-provider"
+import { useConfirm } from "@/components/ui/confirm-provider"
 import {
     X,
     Calendar as CalendarIcon,
@@ -45,12 +49,15 @@ interface EventDetailModalProps {
     onClose: () => void
     onUpdate: () => void
     userId?: string
+    userName?: string
     /** Planificaciones ordenadas cronológicamente para recorrer sin cerrar el modal. */
     navigationEvents?: CalendarEventWithDetails[]
     onNavigate?: (event: CalendarEventWithDetails) => void
 }
 
-export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, navigationEvents = [], onNavigate }: EventDetailModalProps) {
+export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, userName, navigationEvents = [], onNavigate }: EventDetailModalProps) {
+    const { toast } = useToast()
+    const { confirm } = useConfirm()
     const [isEditing, setIsEditing] = useState(false)
     const [loading, setLoading] = useState(false)
     const [converting, setConverting] = useState(false)
@@ -58,7 +65,9 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
     const [formData, setFormData] = useState({
         titulo: "",
         descripcion: "",
-        fecha_inicio: "",
+        fecha: "",
+        /** Vacía cuando el evento es de todo el día. */
+        hora: "",
         tipo: "publicacion" as CalendarEventType,
         color: "#22c55e"
     })
@@ -67,6 +76,11 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
     const [sendingComment, setSendingComment] = useState(false)
     const [comments, setComments] = useState<CalendarComment[]>([])
     const commentsRequestRef = useRef(0)
+    const shownEventIdRef = useRef<string | null>(null)
+    const isEditingRef = useRef(false)
+    useEffect(() => {
+        isEditingRef.current = isEditing
+    }, [isEditing])
 
     const navigationIndex = event ? navigationEvents.findIndex((item) => item.id === event.id) : -1
     const previousEvent = navigationIndex > 0 ? navigationEvents[navigationIndex - 1] : null
@@ -99,21 +113,33 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
         }
     }
 
+    const resetForm = (source: CalendarEventWithDetails) => {
+        setIsEditing(false)
+        setFormData({
+            titulo: source.titulo,
+            descripcion: source.descripcion || "",
+            fecha: getEventDateKey(source),
+            hora: getEventTime(source) || "",
+            tipo: source.tipo,
+            color: source.color
+        })
+    }
+
     useEffect(() => {
         if (event) {
-            setIsEditing(false)
-            setFormData({
-                titulo: event.titulo,
-                descripcion: event.descripcion || "",
-                fecha_inicio: event.fecha_inicio.split("T")[0],
-                tipo: event.tipo,
-                color: event.color
-            })
+            // Un refresco del calendario no pisa lo que se está escribiendo.
+            const sameEvent = shownEventIdRef.current === event.id
+            shownEventIdRef.current = event.id
+            if (sameEvent && isEditingRef.current) return
+            resetForm(event)
+            if (sameEvent) return
             // Reset comment input when event changes
             setNewComment("")
             // Keep optimistic initial comments while loading latest
             setComments(event.comments || [])
             fetchComments(event.id)
+        } else {
+            shownEventIdRef.current = null
         }
     }, [event])
 
@@ -121,10 +147,6 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
         if (!isOpen) return
 
         const handleKeyboardNavigation = (keyboardEvent: KeyboardEvent) => {
-            if (keyboardEvent.key === "Escape") {
-                onClose()
-                return
-            }
             if (isEditing || (keyboardEvent.key !== "ArrowLeft" && keyboardEvent.key !== "ArrowRight")) return
             if (keyboardEvent.metaKey || keyboardEvent.ctrlKey || keyboardEvent.altKey) return
 
@@ -139,10 +161,16 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
 
         window.addEventListener("keydown", handleKeyboardNavigation)
         return () => window.removeEventListener("keydown", handleKeyboardNavigation)
-    }, [isEditing, isOpen, nextEvent, onClose, onNavigate, previousEvent])
+    }, [isEditing, isOpen, nextEvent, onNavigate, previousEvent])
+
+    // Con cambios sin guardar, Escape sale de la edición antes que del evento.
+    const dialogRef = useDialog<HTMLDivElement>(isOpen && Boolean(event), () => {
+        if (isEditing && event) resetForm(event)
+        else onClose()
+    })
 
     const handleSendComment = async () => {
-        if (!event || !newComment.trim()) return
+        if (!event || !newComment.trim() || sendingComment) return
 
         setSendingComment(true)
         try {
@@ -152,7 +180,7 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
                 .insert({
                     event_id: event.id,
                     content: newComment,
-                    author_name: "Equipo Quepia", // Placeholder, ideally from auth
+                    author_name: userName || "Equipo Quepia",
                     is_client: false,
                     user_id: userId
                 })
@@ -163,7 +191,7 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
             await fetchComments(event.id)
         } catch (err) {
             console.error("Error sending comment:", err)
-            alert("Error al enviar respuesta")
+            toast({ title: "No se pudo enviar el comentario", description: getErrorMessage(err), variant: "error" })
         } finally {
             setSendingComment(false)
         }
@@ -172,50 +200,67 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
     if (!isOpen || !event) return null
 
     const handleSave = async () => {
+        if (!formData.titulo.trim() || !formData.fecha) {
+            toast({ title: "Faltan datos", description: "El evento necesita título y fecha.", variant: "error" })
+            return
+        }
         setLoading(true)
         try {
             const supabase = createClient()
-            const { error } = await supabase
+            const { data, error } = await supabase
                 .from('sistema_calendar_events')
                 .update({
-                    titulo: formData.titulo,
+                    titulo: formData.titulo.trim(),
                     descripcion: formData.descripcion,
-                    fecha_inicio: formData.fecha_inicio, // Assuming full day for now, or append time if needed
+                    fecha_inicio: buildEventTimestamp(formData.fecha, formData.hora || null),
+                    todo_el_dia: !formData.hora,
                     tipo: formData.tipo,
                     color: formData.color
                 })
                 .eq('id', event.id)
+                .select('id')
 
             if (error) throw error
+            if (!data?.length) throw new Error("No tenés permiso para editarlo o ya no existe.")
 
+            toast({ title: "Evento guardado", variant: "success" })
             setIsEditing(false)
             onUpdate()
         } catch (err) {
             console.error("Error updating event:", err)
-            alert("Error al guardar cambios")
+            toast({ title: "No se pudo guardar el evento", description: getErrorMessage(err), variant: "error" })
         } finally {
             setLoading(false)
         }
     }
 
     const handleDelete = async () => {
-        if (!confirm("¿Estás seguro de eliminar este evento?")) return
+        const accepted = await confirm({
+            title: `¿Eliminar «${event.titulo}»?`,
+            description: comments.length > 0 ? "También se borran sus comentarios. No se puede deshacer." : "No se puede deshacer.",
+            confirmText: "Eliminar",
+            tone: "danger",
+        })
+        if (!accepted) return
 
         setLoading(true)
         try {
             const supabase = createClient()
-            const { error } = await supabase
+            const { data, error } = await supabase
                 .from('sistema_calendar_events')
                 .delete()
                 .eq('id', event.id)
+                .select('id')
 
             if (error) throw error
+            if (!data?.length) throw new Error("No tenés permiso para eliminarlo o ya no existe.")
 
+            toast({ title: "Evento eliminado", variant: "success" })
             onClose()
             onUpdate()
         } catch (err) {
             console.error("Error deleting event:", err)
-            alert("Error al eliminar evento")
+            toast({ title: "No se pudo eliminar el evento", description: getErrorMessage(err), variant: "error" })
         } finally {
             setLoading(false)
         }
@@ -223,7 +268,14 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
 
     const handleConvertToTask = async () => {
         if (!userId || !event.project_id) return
-        if (!confirm("Se creará una tarea con la info del evento y se eliminará el evento del calendario. ¿Continuar?")) return
+        const accepted = await confirm({
+            title: "¿Convertir en tarea?",
+            description: comments.length > 0
+                ? "Se crea la tarea con el título, la descripción y la fecha, y se elimina el evento. Los comentarios no pasan a la tarea."
+                : "Se crea la tarea con el título, la descripción y la fecha, y se elimina el evento.",
+            confirmText: "Convertir",
+        })
+        if (!accepted) return
 
         setConverting(true)
         try {
@@ -238,7 +290,7 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
                 .limit(1)
                 .single()
 
-            if (colError || !column) throw new Error("No se encontró columna para crear la tarea")
+            if (colError || !column) throw new Error("El proyecto no tiene columnas donde crear la tarea.")
 
             // 2. Get max orden
             const { data: maxOrden } = await supabase
@@ -247,7 +299,7 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
                 .eq('column_id', column.id)
                 .order('orden', { ascending: false })
                 .limit(1)
-                .single()
+                .maybeSingle()
 
             const newOrden = (maxOrden?.orden || 0) + 1
 
@@ -257,9 +309,9 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
                 .insert({
                     project_id: event.project_id,
                     column_id: column.id,
-                    titulo: formData.titulo, // Use current form data in case user edited
+                    titulo: formData.titulo.trim(), // Use current form data in case user edited
                     descripcion: formData.descripcion,
-                    deadline: toTaskDeadlineTimestamp(formData.fecha_inicio),
+                    deadline: toTaskDeadlineTimestamp(formData.fecha),
                     priority: 'P3', // Default medium
                     orden: newOrden,
                     task_type: 'otro', // Or map from event type if possible
@@ -269,30 +321,33 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
             if (insertError) throw insertError
 
             // 4. Delete Event
-            const { error: deleteError } = await supabase
+            const { data: deleted, error: deleteError } = await supabase
                 .from('sistema_calendar_events')
                 .delete()
                 .eq('id', event.id)
+                .select('id')
 
-            if (deleteError) throw deleteError
+            if (deleteError || !deleted?.length) {
+                toast({ title: "Tarea creada, pero el evento sigue en el calendario", description: "Eliminalo a mano para no tenerlo dos veces.", variant: "warning", duration: 8000 })
+            } else {
+                toast({ title: "El evento ahora es una tarea", variant: "success" })
+            }
 
             onClose()
             onUpdate()
         } catch (err) {
             console.error("Error converting to task:", err)
-            alert("Error al convertir a tarea")
+            toast({ title: "No se pudo convertir en tarea", description: getErrorMessage(err), variant: "error" })
         } finally {
             setConverting(false)
         }
     }
 
-    const eventDate = new Date(`${formData.fecha_inicio}T12:00:00`)
-
     return (
         <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-5">
             <div className="absolute inset-0 bg-black/75 backdrop-blur-[3px]" onClick={onClose} />
 
-            <div className="relative z-[70] flex h-[100svh] w-full flex-col overflow-hidden border-0 bg-[#0d1014] shadow-[0_28px_90px_rgba(0,0,0,0.58)] sm:h-auto sm:max-h-[92vh] sm:max-w-3xl sm:rounded-2xl sm:border sm:border-[#2a3038]">
+            <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Evento del calendario" className="relative z-[70] flex h-[100svh] w-full flex-col overflow-hidden border-0 bg-[#0d1014] shadow-[0_28px_90px_rgba(0,0,0,0.58)] sm:h-auto sm:max-h-[92vh] sm:max-w-3xl sm:rounded-2xl sm:border sm:border-[#2a3038]">
                 <div className="flex min-h-14 items-center justify-between gap-3 border-b border-[#252b33] bg-[#101318] px-4 sm:px-6">
                     <div className="flex min-w-0 items-center gap-2 text-sm text-white/60">
                         <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-violet-400/25 bg-violet-400/[0.09]">
@@ -372,15 +427,41 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
                                 <CalendarIcon className="h-3.5 w-3.5 text-violet-300/80" /> Fecha
                             </span>
                             {isEditing ? (
-                                <input
-                                    type="date"
-                                    value={formData.fecha_inicio}
-                                    onChange={(inputEvent) => setFormData((previous) => ({ ...previous, fecha_inicio: inputEvent.target.value }))}
-                                    className="w-full rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2 text-sm text-white outline-none focus:border-violet-400/50"
-                                />
+                                <div className="space-y-2">
+                                    <input
+                                        type="date"
+                                        aria-label="Fecha"
+                                        value={formData.fecha}
+                                        onChange={(inputEvent) => setFormData((previous) => ({ ...previous, fecha: inputEvent.target.value }))}
+                                        className="w-full rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2 text-sm text-white outline-none focus:border-violet-400/50"
+                                    />
+                                    <label className="flex items-center gap-2 text-xs text-white/60">
+                                        <input
+                                            type="checkbox"
+                                            checked={!formData.hora}
+                                            onChange={(inputEvent) => setFormData((previous) => ({ ...previous, hora: inputEvent.target.checked ? "" : "09:00" }))}
+                                            className="h-4 w-4"
+                                        />
+                                        Todo el día
+                                    </label>
+                                    {formData.hora && (
+                                        <input
+                                            type="time"
+                                            required
+                                            aria-label="Hora"
+                                            value={formData.hora}
+                                            onChange={(inputEvent) => {
+                                                const hora = inputEvent.target.value
+                                                if (hora) setFormData((previous) => ({ ...previous, hora }))
+                                            }}
+                                            className="w-full rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2 text-sm text-white outline-none focus:border-violet-400/50"
+                                        />
+                                    )}
+                                </div>
                             ) : (
                                 <p className="text-sm font-medium capitalize text-white/75">
-                                    {eventDate.toLocaleDateString("es-AR", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}
+                                    {formData.fecha && formatDateKey(formData.fecha, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}
+                                    {formData.hora && <span className="normal-case"> · {formData.hora}</span>}
                                 </p>
                             )}
                         </div>
@@ -451,7 +532,7 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
                     <div className="rounded-xl border border-[#252b33] bg-[#101318] p-4">
                         <div className="mb-4 flex items-center gap-2">
                             <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-white/35">
-                                <ArrowRight className="h-3.5 w-3.5 text-violet-300/80" /> Comentarios del cliente
+                                <ArrowRight className="h-3.5 w-3.5 text-violet-300/80" /> Comentarios
                             </span>
                             {comments.length > 0 && (
                                 <span className="rounded-full bg-white/[0.07] px-1.5 py-0.5 text-[10px] text-white/55">{comments.length}</span>
@@ -481,7 +562,7 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
                                 type="text"
                                 value={newComment}
                                 onChange={(inputEvent) => setNewComment(inputEvent.target.value)}
-                                placeholder="Escribe una respuesta..."
+                                placeholder="Escribí una respuesta…"
                                 className="w-full rounded-xl border border-white/[0.09] bg-black/10 px-3 py-2.5 pr-12 text-sm text-white outline-none transition-colors placeholder:text-white/35 focus:border-violet-400/50"
                                 onKeyDown={(keyboardEvent) => keyboardEvent.key === "Enter" && handleSendComment()}
                             />
@@ -509,7 +590,7 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
                             </button>
                             <div className="flex gap-2">
                                 <button
-                                    onClick={() => setIsEditing(false)}
+                                    onClick={() => resetForm(event)}
                                     className="rounded-lg px-4 py-2 text-sm text-white/55 transition-colors hover:bg-white/[0.05] hover:text-white"
                                     disabled={loading}
                                 >
@@ -546,7 +627,7 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, nav
                             </div>
                             <button
                                 onClick={handleConvertToTask}
-                                disabled={converting}
+                                disabled={converting || !userId}
                                 className="flex items-center gap-2 rounded-lg border border-violet-400/25 bg-violet-400/[0.08] px-3 py-2 text-sm font-medium text-violet-300 transition-colors hover:bg-violet-400/[0.14] hover:text-violet-200 disabled:opacity-50"
                             >
                                 {converting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckSquare className="h-4 w-4" />}

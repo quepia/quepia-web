@@ -1,7 +1,11 @@
 "use client"
 
 import React, { useState } from "react"
-import { Calendar, X, Check, Loader2, AlignLeft, Flag, Tag, Clock } from "lucide-react"
+import { X, Loader2 } from "lucide-react"
+import { useToast } from "@/components/ui/toast-provider"
+import { useDialog } from "@/lib/sistema/hooks/useDialog"
+import { getErrorMessage } from "@/lib/sistema/error-message"
+import { buildEventTimestamp, getLocalDateKey } from "@/lib/sistema/task-deadlines"
 import { createClient } from "@/lib/sistema/supabase/client"
 import { EVENT_TYPE_LABELS, EVENT_TYPE_COLORS, type CalendarEventType } from "@/types/sistema"
 
@@ -30,12 +34,14 @@ export function ManualEventModal({
   userId,
   preselectedDate,
 }: ManualEventModalProps) {
+  const { toast } = useToast()
+  const dialogRef = useDialog<HTMLDivElement>(isOpen, onClose)
   const [loading, setLoading] = useState(false)
   const [title, setTitle] = useState("")
   const [description, setDescription] = useState("")
   const [projectId, setProjectId] = useState("")
   const [type, setType] = useState<CalendarEventType>("publicacion")
-  const [date, setDate] = useState(preselectedDate || new Date().toISOString().split("T")[0])
+  const [date, setDate] = useState(preselectedDate || getLocalDateKey())
   const [time, setTime] = useState("09:00")
   const [allDay, setAllDay] = useState(true)
 
@@ -44,25 +50,25 @@ export function ManualEventModal({
     if (isOpen) {
       setTitle("")
       setDescription("")
-      setProjectId(projects.length > 0 ? projects[0].id : "")
+      setProjectId("")
       setType("publicacion")
-      setDate(preselectedDate || new Date().toISOString().split("T")[0])
+      setDate(preselectedDate || getLocalDateKey())
       setTime("09:00")
       setAllDay(true)
     }
-  }, [isOpen, preselectedDate, projects])
+  }, [isOpen, preselectedDate])
 
   if (!isOpen) return null
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!title.trim() || !projectId || !date) return
+    if (loading || !title.trim() || !projectId || !date || (!allDay && !time)) return
 
     setLoading(true)
     try {
       const supabase = createClient()
       
-      const fechaInicio = allDay ? date : `${date}T${time}:00`
+      const fechaInicio = buildEventTimestamp(date, allDay ? null : time)
       const project = projects.find(p => p.id === projectId)
       const color = EVENT_TYPE_COLORS[type] || project?.color || "#22c55e"
 
@@ -81,11 +87,12 @@ export function ManualEventModal({
 
       if (error) throw error
 
+      toast({ title: "Evento creado", variant: "success" })
       onSuccess()
       onClose()
     } catch (err) {
       console.error("Error creating event:", err)
-      alert("Error al crear el evento")
+      toast({ title: "No se pudo crear el evento", description: getErrorMessage(err), variant: "error" })
     } finally {
       setLoading(false)
     }
@@ -98,12 +105,13 @@ export function ManualEventModal({
         onClick={onClose}
       />
       
-      <div className="relative z-50 w-full h-[100svh] sm:h-auto sm:max-w-md bg-[#1a1a1a] border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl shadow-2xl flex flex-col sm:max-h-[90vh]">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Nuevo evento" className="relative z-50 w-full h-[100svh] sm:h-auto sm:max-w-md bg-[#1a1a1a] border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl shadow-2xl flex flex-col sm:max-h-[90vh]">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-white/10">
-          <h2 className="text-lg font-semibold text-white">Nuevo Evento</h2>
+          <h2 className="text-lg font-semibold text-white">Nuevo evento</h2>
           <button 
             onClick={onClose}
+            aria-label="Cerrar"
             className="p-1 rounded hover:bg-white/10 text-white/50 hover:text-white transition-colors"
           >
             <X className="h-5 w-5" />
@@ -111,7 +119,7 @@ export function ManualEventModal({
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 overflow-y-auto">
+        <form id="manual-event-form" onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 overflow-y-auto">
           {/* Title */}
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-white/60 uppercase tracking-wide">Título</label>
@@ -120,20 +128,23 @@ export function ManualEventModal({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Ej: Publicación Instagram"
-              autoFocus
+              data-autofocus
+              aria-label="Título"
               className="w-full bg-[#0a0a0a] border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-quepia-cyan focus:ring-1 focus:ring-quepia-cyan/50 transition-all placeholder:text-white/20"
             />
           </div>
 
           {/* Project */}
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-white/60 uppercase tracking-wide">Proyecto</label>
+            <label className="text-xs font-medium text-white/60 uppercase tracking-wide">Cliente</label>
             <div className="relative">
               <select
+                aria-label="Proyecto"
                 value={projectId}
                 onChange={(e) => setProjectId(e.target.value)}
                 className="w-full bg-[#0a0a0a] border border-white/10 rounded-lg px-3 py-2 text-sm text-white appearance-none focus:outline-none focus:border-quepia-cyan focus:ring-1 focus:ring-quepia-cyan/50 transition-all"
               >
+                <option value="">Elegir cliente…</option>
                 {projects.map(p => (
                   <option key={p.id} value={p.id}>{p.nombre}</option>
                 ))}
@@ -149,6 +160,7 @@ export function ManualEventModal({
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-white/60 uppercase tracking-wide">Tipo</label>
               <select
+                aria-label="Tipo"
                 value={type}
                 onChange={(e) => setType(e.target.value as CalendarEventType)}
                 className="w-full bg-[#0a0a0a] border border-white/10 rounded-lg px-3 py-2 text-sm text-white appearance-none focus:outline-none focus:border-quepia-cyan focus:ring-1 focus:ring-quepia-cyan/50 transition-all"
@@ -163,6 +175,7 @@ export function ManualEventModal({
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-white/60 uppercase tracking-wide">Fecha</label>
               <input
+                aria-label="Fecha"
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
@@ -174,14 +187,11 @@ export function ManualEventModal({
           {/* Time & All Day */}
           <div className="flex items-center gap-4">
              <label className="flex items-center gap-2 cursor-pointer select-none">
-              <div className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${allDay ? 'bg-quepia-cyan border-quepia-cyan' : 'border-white/30 bg-transparent'}`}>
-                {allDay && <Check className="h-3 w-3 text-black" />}
-              </div>
               <input 
                 type="checkbox" 
                 checked={allDay} 
                 onChange={(e) => setAllDay(e.target.checked)} 
-                className="hidden" 
+                className="h-4 w-4 accent-[#2AE7E4]"
               />
               <span className="text-sm text-white/80">Todo el día</span>
             </label>
@@ -189,6 +199,7 @@ export function ManualEventModal({
             {!allDay && (
               <div className="flex-1">
                  <input
+                aria-label="Hora"
                   type="time"
                   value={time}
                   onChange={(e) => setTime(e.target.value)}
@@ -202,6 +213,7 @@ export function ManualEventModal({
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-white/60 uppercase tracking-wide">Descripción</label>
             <textarea
+                aria-label="Descripción"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={3}
@@ -220,12 +232,13 @@ export function ManualEventModal({
             Cancelar
           </button>
           <button
-            onClick={handleSubmit}
-            disabled={loading || !title.trim() || !projectId}
+            type="submit"
+            form="manual-event-form"
+            disabled={loading || !title.trim() || !projectId || !date || (!allDay && !time)}
             className="px-4 py-2 rounded-lg text-sm font-medium bg-quepia-cyan text-black hover:bg-quepia-cyan/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-            Crear Evento
+            Crear evento
           </button>
         </div>
       </div>

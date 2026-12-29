@@ -1,10 +1,12 @@
 "use client"
 
-import { useState, useMemo, useEffect } from "react"
+import { useState, useMemo, useEffect, useRef } from "react"
 import { ChevronLeft, ChevronRight, Calendar, Plus, X, Sparkles, Loader2, Trash2 } from "lucide-react"
 import { createClient } from "@/lib/sistema/supabase/client"
 import { cn } from "@/lib/sistema/utils"
-import { getTaskDeadlineDateKey } from "@/lib/sistema/task-deadlines"
+import { buildEventTimestamp, formatDateKey, getEventDateKey, getEventTime, getLocalDateKey, getTaskDeadlineDateKey } from "@/lib/sistema/task-deadlines"
+import { getErrorMessage } from "@/lib/sistema/error-message"
+import { useDialog } from "@/lib/sistema/hooks/useDialog"
 import type { TaskWithProject } from "@/lib/sistema/hooks/useAllTasks"
 import type { CalendarEvent } from "@/types/sistema"
 import { PRIORITY_COLORS, EVENT_TYPE_COLORS, EVENT_TYPE_LABELS } from "@/types/sistema"
@@ -32,28 +34,28 @@ interface CalendarViewProps {
   tasks: TaskWithProject[]
   events: (CalendarEvent & { project?: ProjectWithLogo })[]
   loading: boolean
+  error?: string | null
   tasksLoading?: boolean
   currentDate: Date
   onCurrentDateChange: (date: Date) => void
   onTaskClick: (task: TaskWithProject) => void
   userId?: string
+  userName?: string
   projects?: ProjectOption[]
   onRefresh?: () => void
 }
 
-export function CalendarView({ tasks, events, loading, tasksLoading = false, currentDate, onCurrentDateChange, onTaskClick, userId, projects = [], onRefresh }: CalendarViewProps) {
+export function CalendarView({ tasks, events, loading, error, tasksLoading = false, currentDate, onCurrentDateChange, onTaskClick, userId, userName, projects = [], onRefresh }: CalendarViewProps) {
   const { toast } = useToast()
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   const [showAIModal, setShowAIModal] = useState(false)
   const [showManualModal, setShowManualModal] = useState(false)
-  const [importing, setImporting] = useState(false)
-  const [showProjectPicker, setShowProjectPicker] = useState(false)
-  const [pendingImport, setPendingImport] = useState<ImportedEvent[] | null>(null)
+  const dayPanelRef = useRef<HTMLDivElement>(null)
   const [selectedEvent, setSelectedEvent] = useState<(CalendarEvent & { project?: ProjectWithLogo }) | null>(null)
   const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false)
   const [bulkDeleting, setBulkDeleting] = useState(false)
-  const [bulkDeleteProjectFilter, setBulkDeleteProjectFilter] = useState<string>("all")
-  const headerActionButtonClass = "flex min-h-10 items-center gap-1.5 rounded-xl px-3 py-2 text-xs transition-all duration-200"
+  const [bulkDeleteProjectFilter, setBulkDeleteProjectFilter] = useState<string>("")
+  const headerActionButtonClass = "flex min-h-10 items-center gap-1.5 rounded-lg px-3 py-2 text-xs transition-colors"
   const selectedEventId = selectedEvent?.id ?? null
 
   // Sync selectedEvent with events prop when it changes (e.g. after adding a comment or refresh)
@@ -73,13 +75,27 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
   const firstDayOfWeek = new Date(year, month, 1).getDay()
   const monthName = currentDate.toLocaleDateString("es-AR", { month: "long", year: "numeric" })
 
-  const prevMonth = () => onCurrentDateChange(new Date(year, month - 1, 1))
-  const nextMonth = () => onCurrentDateChange(new Date(year, month + 1, 1))
+  const monthPrefix = `${year}-${String(month + 1).padStart(2, "0")}-`
+  const todayStr = getLocalDateKey()
+
+  const changeMonth = (date: Date) => {
+    setSelectedDate(null)
+    onCurrentDateChange(date)
+  }
+  const prevMonth = () => changeMonth(new Date(year, month - 1, 1, 12))
+  const nextMonth = () => changeMonth(new Date(year, month + 1, 1, 12))
   const goToToday = () => {
-    onCurrentDateChange(new Date())
-    const todayStr = new Date().toISOString().split("T")[0]
+    onCurrentDateChange(new Date(`${todayStr}T12:00:00`))
     setSelectedDate(todayStr)
   }
+  const bulkDeleteRef = useDialog<HTMLDivElement>(showBulkDeleteModal, () => setShowBulkDeleteModal(false))
+
+  // En el celular el detalle del día queda debajo de la grilla.
+  useEffect(() => {
+    if (selectedDate && window.matchMedia("(max-width: 1023px)").matches) {
+      dayPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+    }
+  }, [selectedDate])
 
   // Build map of date -> items
   const dateItems = useMemo(() => {
@@ -94,7 +110,7 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
     }
 
     for (const event of events) {
-      const d = event.fecha_inicio.split("T")[0]
+      const d = getEventDateKey(event)
       if (!map.has(d)) map.set(d, { tasks: [], events: [] })
       map.get(d)!.events.push(event)
     }
@@ -102,40 +118,28 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
     return map
   }, [tasks, events])
 
-  const todayStr = new Date().toISOString().split("T")[0]
-
   const selectedItems = selectedDate ? dateItems.get(selectedDate) : null
-  const monthEvents = useMemo(() => {
-    return events.filter((event) => {
-      const date = new Date(event.fecha_inicio)
-      return date.getFullYear() === year && date.getMonth() === month
-    })
-  }, [events, month, year])
+  // Lo mismo que dibuja la grilla: los eventos propios cuyo día cae en este mes.
+  const monthEvents = useMemo(
+    () => events.filter((event) => event.source !== "efemeride" && getEventDateKey(event).startsWith(monthPrefix)),
+    [events, monthPrefix]
+  )
 
   const navigableEvents = useMemo(() => {
-    return events
-      .filter((event) => event.source !== "efemeride")
+    return monthEvents
       .slice()
       .sort((first, second) => {
-        const byDate = first.fecha_inicio.localeCompare(second.fecha_inicio)
+        const byDate = getEventDateKey(first).localeCompare(getEventDateKey(second))
+          || (getEventTime(first) || "").localeCompare(getEventTime(second) || "")
         if (byDate !== 0) return byDate
         return first.created_at.localeCompare(second.created_at)
       })
-  }, [events])
+  }, [monthEvents])
 
-  const filteredMonthEvents = useMemo(() => {
-    const deletableEvents = monthEvents.filter((event) => event.source !== "efemeride")
-    if (bulkDeleteProjectFilter === "all") return deletableEvents
-    return deletableEvents.filter((event) => event.project_id === bulkDeleteProjectFilter)
-  }, [bulkDeleteProjectFilter, monthEvents])
-
-  if (loading) {
-    return (
-      <div className="flex-1 flex items-center justify-center">
-        <div className="w-6 h-6 border-2 border-quepia-cyan border-t-transparent rounded-full animate-spin" />
-      </div>
-    )
-  }
+  const eventsToDelete = useMemo(() => {
+    if (!bulkDeleteProjectFilter) return []
+    return navigableEvents.filter((event) => bulkDeleteProjectFilter === "all" || event.project_id === bulkDeleteProjectFilter)
+  }, [bulkDeleteProjectFilter, navigableEvents])
 
   const weekDays = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"]
 
@@ -156,9 +160,9 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
           <div className="flex items-center gap-3">
             <Calendar className="h-5 w-5 text-quepia-cyan" />
             <h2 className="text-lg font-semibold text-white capitalize">{monthName}</h2>
-            {tasksLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-white/30" aria-label="Cargando tareas" />}
+            {(tasksLoading || loading) && <Loader2 className="h-3.5 w-3.5 animate-spin text-white/30" aria-label="Cargando" />}
           </div>
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] p-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               onClick={() => setShowManualModal(true)}
               className={cn(headerActionButtonClass, "bg-quepia-cyan font-medium text-black hover:bg-quepia-cyan/90")}
@@ -168,14 +172,15 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
             </button>
             <button
               onClick={() => setShowAIModal(true)}
-              className={cn(headerActionButtonClass, "bg-quepia-cyan/10 text-quepia-cyan hover:bg-quepia-cyan/20")}
+              className={cn(headerActionButtonClass, "bg-white/[0.05] text-white/70 hover:bg-white/[0.08] hover:text-white")}
             >
               <Sparkles className="h-3.5 w-3.5" />
-              IA Calendar
+              Planificar con IA
             </button>
             <button
-              onClick={() => { setBulkDeleteProjectFilter("all"); setShowBulkDeleteModal(true) }}
-              className={cn(headerActionButtonClass, "bg-red-500/10 text-red-400 hover:bg-red-500/20")}
+              onClick={() => { setBulkDeleteProjectFilter(""); setShowBulkDeleteModal(true) }}
+              disabled={loading || Boolean(error) || monthEvents.length === 0}
+              className={cn(headerActionButtonClass, "text-white/50 hover:bg-red-500/10 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40")}
             >
               <Trash2 className="h-3.5 w-3.5" />
               Limpiar mes
@@ -183,14 +188,21 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
             <button onClick={goToToday} className={cn(headerActionButtonClass, "bg-white/[0.05] text-white/60 hover:bg-white/[0.08] hover:text-white")}>
               Hoy
             </button>
-            <button onClick={prevMonth} className="min-h-10 rounded-xl p-2 transition-all duration-200 hover:bg-white/[0.06]">
+            <button onClick={prevMonth} aria-label="Mes anterior" className="flex h-10 w-10 items-center justify-center rounded-lg transition-colors hover:bg-white/[0.06]">
               <ChevronLeft className="h-4 w-4 text-white/40" />
             </button>
-            <button onClick={nextMonth} className="min-h-10 rounded-xl p-2 transition-all duration-200 hover:bg-white/[0.06]">
+            <button onClick={nextMonth} aria-label="Mes siguiente" className="flex h-10 w-10 items-center justify-center rounded-lg transition-colors hover:bg-white/[0.06]">
               <ChevronRight className="h-4 w-4 text-white/40" />
             </button>
           </div>
         </div>
+
+        {error && (
+          <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-red-500/20 px-3 py-2 text-sm text-red-300">
+            No se pudieron cargar los eventos de este mes.
+            <button onClick={onRefresh} className="shrink-0 rounded px-2 py-1 text-xs font-semibold hover:bg-white/[0.06]">Reintentar</button>
+          </div>
+        )}
 
         {/* Week headers */}
         <div className="grid grid-cols-7 gap-1 mb-2">
@@ -217,6 +229,8 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
               <button
                 key={cell.dateStr}
                 onClick={() => setSelectedDate(isSelected ? null : cell.dateStr)}
+                aria-pressed={isSelected}
+                aria-label={`${formatDateKey(cell.dateStr, { weekday: "long", day: "numeric", month: "long" })}${hasItems ? `, ${items.tasks.length} tareas y ${items.events.length} eventos` : ""}`}
                 className={cn(
                   "aspect-square rounded-lg flex flex-col items-start justify-start p-1 sm:p-1.5 transition-all relative group/cell overflow-hidden",
                   isSelected
@@ -329,12 +343,12 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
 
       {/* Side panel for selected date */}
       {selectedDate && (
-        <div className="w-full overflow-y-auto border-t border-white/[0.06] bg-white/[0.01] p-4 lg:w-80 lg:border-l lg:border-t-0">
+        <div ref={dayPanelRef} className="w-full overflow-y-auto border-t border-white/[0.06] bg-white/[0.01] p-4 lg:w-80 lg:border-l lg:border-t-0">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-sm font-semibold text-white">
-              {new Date(selectedDate + "T12:00:00").toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" })}
+              {formatDateKey(selectedDate, { weekday: "long", day: "numeric", month: "long" })}
             </h3>
-            <button onClick={() => setSelectedDate(null)} className="rounded-lg p-2 transition-all duration-200 hover:bg-white/[0.06]">
+            <button onClick={() => setSelectedDate(null)} aria-label="Cerrar el día" className="rounded-lg p-2 transition-all duration-200 hover:bg-white/[0.06]">
               <X className="h-3.5 w-3.5 text-white/30" />
             </button>
           </div>
@@ -347,11 +361,18 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
                 className="flex min-h-10 items-center gap-1.5 rounded-xl bg-white/[0.05] px-3 py-2 text-xs text-white/60 transition-all duration-200 hover:bg-white/[0.08] hover:text-white"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Crear Evento
+                Crear evento
               </button>
             </div>
           ) : (
             <div className="space-y-4">
+              <button
+                onClick={() => setShowManualModal(true)}
+                className="flex min-h-10 w-full items-center gap-1.5 rounded-lg px-2.5 text-xs text-white/50 transition-colors hover:bg-white/[0.04] hover:text-white"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Crear evento este día
+              </button>
               {selectedItems.tasks.length > 0 && (
                 <div>
                   <h4 className="text-[10px] font-semibold text-white/25 uppercase tracking-wider mb-2">
@@ -393,16 +414,15 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
                     {selectedItems.events.map(event => (
                       <button
                         key={event.id}
-                        onClick={() => {
-                          if (event.source !== "efemeride") setSelectedEvent(event)
-                        }}
-                        className="flex min-h-10 w-full items-center gap-2 rounded-xl bg-white/[0.02] p-2.5 text-left transition-all duration-200 hover:bg-white/[0.06]"
+                        disabled={event.source === "efemeride"}
+                        onClick={() => setSelectedEvent(event)}
+                        className="flex min-h-10 w-full items-center gap-2 rounded-lg p-2.5 text-left transition-colors enabled:hover:bg-white/[0.06]"
                       >
                         <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: event.color }} />
                         <div className="flex-1 min-w-0">
                           <span className="text-xs text-white/70 truncate block">{event.titulo}</span>
                           <span className="text-[9px] text-white/30">
-                            {event.source === "efemeride" ? "Efeméride compartida" : EVENT_TYPE_LABELS[event.tipo]}
+                            {event.source === "efemeride" ? "Efeméride compartida" : [getEventTime(event), EVENT_TYPE_LABELS[event.tipo]].filter(Boolean).join(" · ")}
                           </span>
                         </div>
                         {event.project && (
@@ -436,10 +456,11 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
           onRefresh?.()
         }}
         userId={userId}
+        userName={userName}
         navigationEvents={navigableEvents}
         onNavigate={(event) => {
           setSelectedEvent(event)
-          setSelectedDate(event.fecha_inicio.split("T")[0])
+          setSelectedDate(getEventDateKey(event))
         }}
       />
 
@@ -447,27 +468,7 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
         isOpen={showAIModal}
         onClose={() => setShowAIModal(false)}
         projects={projects}
-        onImport={(imported, selectedProjectId) => {
-          setShowAIModal(false)
-          if (selectedProjectId) {
-            handleImportToProject(imported, selectedProjectId)
-            return
-          }
-          // If only one hash project, import directly; otherwise show picker
-          const hashProjects = projects.filter(p => p.id) // all projects passed should be valid
-          if (hashProjects.length === 1) {
-            handleImportToProject(imported, hashProjects[0].id)
-          } else if (hashProjects.length > 1) {
-            setPendingImport(imported)
-            setShowProjectPicker(true)
-          } else {
-            toast({
-              title: "No hay clientes disponibles",
-              description: "Crea o habilita un proyecto para importar eventos.",
-              variant: "warning"
-            })
-          }
-        }}
+        onImport={handleImportToProject}
       />
 
       {/* Manual Event Modal */}
@@ -482,79 +483,53 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
         preselectedDate={selectedDate || undefined}
       />
 
-      {/* Project picker for import */}
-      {showProjectPicker && pendingImport && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm" onClick={() => { setShowProjectPicker(false); setPendingImport(null) }} />
-          <div className="relative z-50 h-[100svh] w-full overflow-y-auto rounded-t-2xl border-0 bg-[#1a1a1a]/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:h-auto sm:max-w-sm sm:rounded-2xl sm:border sm:border-white/10 sm:p-6">
-            <h3 className="text-white font-semibold mb-1">Seleccionar cliente</h3>
-            <p className="text-xs text-white/40 mb-4">Elegí en qué cliente importar los {pendingImport.length} eventos.</p>
-            <div className="space-y-1 max-h-60 overflow-y-auto">
-              {projects.map(p => (
-                <button
-                  key={p.id}
-                  onClick={() => {
-                    setShowProjectPicker(false)
-                    handleImportToProject(pendingImport!, p.id)
-                    setPendingImport(null)
-                  }}
-                  disabled={importing}
-                  className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-all duration-200 hover:bg-white/[0.06]"
-                >
-                  <div className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: p.color }} />
-                  <span className="text-sm text-white/80">{p.nombre}</span>
-                </button>
-              ))}
-            </div>
-            <button
-              onClick={() => { setShowProjectPicker(false); setPendingImport(null) }}
-              className="mt-4 min-h-11 w-full rounded-xl py-2 text-sm text-white/50 transition-all duration-200 hover:bg-white/[0.05] hover:text-white"
-            >
-              Cancelar
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Bulk delete confirmation modal */}
       {showBulkDeleteModal && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="fixed inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setShowBulkDeleteModal(false)} />
-          <div className="relative z-50 h-[100svh] w-full overflow-y-auto rounded-t-2xl border-0 bg-[#1a1a1a]/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:h-auto sm:max-w-sm sm:rounded-2xl sm:border sm:border-white/10 sm:p-6">
+          <div ref={bulkDeleteRef} role="alertdialog" aria-modal="true" aria-label="Limpiar mes" className="relative z-50 max-h-[90svh] w-full overflow-y-auto rounded-t-xl border border-white/10 bg-[#141414] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:max-w-md sm:rounded-xl sm:p-5">
             <h3 className="text-white font-semibold mb-1">Limpiar mes</h3>
             <p className="text-xs text-white/40 mb-4">
-              Eliminar eventos del calendario de <span className="text-white/60 capitalize">{monthName}</span>.
+              Elegí de quién borrar los eventos de {monthName}. Las tareas y las efemérides no se tocan.
             </p>
 
             {/* Project filter */}
-            {projects.length > 1 && (
-              <div className="mb-4">
-                <label className="text-[10px] font-semibold text-white/25 uppercase tracking-wider block mb-1.5">
-                  Filtrar por cliente
+            <div className="mb-4">
+                <label htmlFor="bulk-delete-project" className="mb-1.5 block text-xs text-white/50">
+                  Cliente
                 </label>
                 <select
+                  id="bulk-delete-project"
                   value={bulkDeleteProjectFilter}
                   onChange={(e) => setBulkDeleteProjectFilter(e.target.value)}
                   className="w-full rounded-xl border border-white/10 bg-white/[0.05] px-3 py-2 text-sm text-white/80 outline-none transition-all duration-200 focus:border-quepia-cyan/30"
                 >
-                  <option value="all">Todos los clientes</option>
-                  {projects.map(p => (
-                    <option key={p.id} value={p.id}>{p.nombre}</option>
-                  ))}
+                  <option value="">Elegir…</option>
+                  {projects
+                    .map(p => ({ ...p, count: monthEvents.filter((event) => event.project_id === p.id).length }))
+                    .filter(p => p.count > 0)
+                    .map(p => (
+                      <option key={p.id} value={p.id}>{p.nombre} ({p.count})</option>
+                    ))}
+                  <option value="all">Todos los clientes ({monthEvents.length})</option>
                 </select>
-              </div>
-            )}
-
-            <div className="mb-4 rounded-xl border border-white/[0.06] bg-white/[0.03] p-3">
-              <span className="text-sm text-white/70">
-                {filteredMonthEvents.length === 0
-                  ? "No hay eventos para eliminar."
-                  : <>Se eliminarán <span className="font-semibold text-red-400">{filteredMonthEvents.length}</span> evento{filteredMonthEvents.length !== 1 ? "s" : ""}.</>
-                }
-              </span>
             </div>
-            {filteredMonthEvents.length > 0 && (
-              <p className="mb-4 text-[10px] text-red-400/60">Esta acción no se puede deshacer.</p>
+
+            {eventsToDelete.length > 0 && (
+              <>
+                <ul className="mb-3 max-h-64 divide-y divide-white/[0.05] overflow-y-auto rounded-lg border border-white/[0.08]">
+                  {eventsToDelete.map((event) => (
+                    <li key={event.id} className="flex items-center gap-2 px-3 py-2 text-xs">
+                      <span className="w-12 shrink-0 tabular-nums text-white/40">{formatDateKey(getEventDateKey(event))}</span>
+                      <span className="min-w-0 flex-1 truncate text-white/80">{event.titulo}</span>
+                      {bulkDeleteProjectFilter === "all" && (
+                        <span className="max-w-28 shrink-0 truncate text-white/40">{event.project?.nombre}</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mb-4 text-xs text-red-300">No se puede deshacer. También se borran los comentarios de estos eventos.</p>
+              </>
             )}
             <div className="flex gap-2">
               <button
@@ -565,7 +540,7 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
               </button>
               <button
                 onClick={() => handleBulkDelete()}
-                disabled={bulkDeleting || filteredMonthEvents.length === 0}
+                disabled={bulkDeleting || eventsToDelete.length === 0}
                 className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-red-500/80 py-2 text-sm text-white transition-all duration-200 hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {bulkDeleting ? (
@@ -573,7 +548,7 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
                 ) : (
                   <>
                     <Trash2 className="h-3.5 w-3.5" />
-                    Eliminar
+                    {eventsToDelete.length === 0 ? "Eliminar" : eventsToDelete.length === 1 ? "Eliminar 1 evento" : `Eliminar ${eventsToDelete.length} eventos`}
                   </>
                 )}
               </button>
@@ -582,122 +557,80 @@ export function CalendarView({ tasks, events, loading, tasksLoading = false, cur
         </div>
       )}
 
-      {/* Importing overlay */}
-      {importing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="flex items-center gap-3 bg-[#1a1a1a] border border-white/10 rounded-xl px-6 py-4 shadow-2xl">
-            <Loader2 className="h-5 w-5 animate-spin text-quepia-cyan" />
-            <span className="text-sm text-white/80">Importando eventos al calendario...</span>
-          </div>
-        </div>
-      )}
     </div>
   )
 
   async function handleBulkDelete() {
+    // Se borra exactamente lo que está en la lista del aviso, ni más ni menos.
+    const ids = eventsToDelete.map((event) => event.id)
+    if (ids.length === 0) return
+
     setBulkDeleting(true)
     try {
-      if (filteredMonthEvents.length === 0) return
-
-      const ids = filteredMonthEvents.map((event) => event.id)
       const supabase = createClient()
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('sistema_calendar_events')
         .delete()
         .in('id', ids)
+        .select('id')
 
-      if (error) {
-        console.error("Error bulk deleting events:", error)
-        trackExperienceMetric("errors_shown")
+      if (error) throw error
+
+      const deleted = data?.length || 0
+      setShowBulkDeleteModal(false)
+      if (deleted < ids.length) {
         toast({
-          title: "No se pudieron eliminar eventos",
-          description: error.message,
-          variant: "error"
+          title: deleted === 0 ? "No se eliminó ningún evento" : `Se eliminaron ${deleted} de ${ids.length} eventos`,
+          description: "No tenés permiso sobre el resto o ya no existían.",
+          variant: deleted === 0 ? "error" : "warning"
         })
       } else {
-        onRefresh?.()
-        setShowBulkDeleteModal(false)
-        toast({
-          title: "Mes limpiado",
-          description: `Se eliminaron ${ids.length} eventos.`,
-          variant: "success"
-        })
+        toast({ title: deleted === 1 ? "Se eliminó 1 evento" : `Se eliminaron ${deleted} eventos`, variant: "success" })
       }
     } catch (err) {
       console.error("Error bulk deleting events:", err)
       trackExperienceMetric("errors_shown")
       toast({
-        title: "Error inesperado",
-        description: "No se pudieron eliminar los eventos.",
+        title: "No se pudieron eliminar los eventos",
+        description: getErrorMessage(err),
         variant: "error"
       })
     } finally {
       setBulkDeleting(false)
+      onRefresh?.()
     }
   }
 
-  async function handleImportToProject(imported: ImportedEvent[], projectId: string) {
-    if (!userId) {
-      trackExperienceMetric("errors_shown")
-      toast({
-        title: "Usuario no identificado",
-        description: "Vuelve a iniciar sesión para importar.",
-        variant: "error"
-      })
-      return
-    }
-
-    setImporting(true)
+  /** Devuelve si se importó todo: el asistente queda abierto cuando falla. */
+  async function handleImportToProject(imported: ImportedEvent[], projectId: string): Promise<boolean> {
     try {
-      const eventsJson = imported.map(ev => {
-        const fecha = ev.date.includes("T") ? ev.date : `${ev.date}T00:00:00`
-        return {
-          titulo: ev.topic,
-          descripcion: `**${ev.pillar}** — ${ev.format}\n\n${ev.copy_suggestion}`,
-          tipo: "publicacion",
-          fecha_inicio: fecha,
-          todo_el_dia: true,
-          color: "#22c55e",
-        }
-      })
-
-      console.log("Importing", eventsJson.length, "events via API route to project", projectId)
+      const eventsJson = imported.map(ev => ({
+        titulo: ev.topic,
+        descripcion: `**${ev.pillar}** — ${ev.format}\n\n${ev.copy_suggestion}`,
+        tipo: "publicacion",
+        fecha_inicio: buildEventTimestamp(ev.date.split("T")[0]),
+        todo_el_dia: true,
+        color: "#22c55e",
+      }))
 
       const res = await fetch("/api/calendar-import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ events: eventsJson, projectId }),
       })
+      const result = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(result.error || `El servidor respondió ${res.status}.`)
 
-      const result = await res.json()
-
-      if (!res.ok) {
-        console.error("Error importing events:", result.error)
-        trackExperienceMetric("errors_shown")
-        toast({
-          title: "No se pudieron importar eventos",
-          description: result.error || "Error desconocido",
-          variant: "error"
-        })
-      } else {
-        console.log("Successfully imported", result.count, "events")
-        onRefresh?.()
-        toast({
-          title: "Importación completada",
-          description: `Se importaron ${result.count} eventos.`,
-          variant: "success"
-        })
-      }
+      toast({ title: `Se importaron ${result.count} eventos`, variant: "success" })
+      const firstDate = eventsJson.map((ev) => ev.fecha_inicio).sort()[0]
+      if (firstDate) changeMonth(new Date(firstDate.slice(0, 10) + "T12:00:00"))
+      onRefresh?.()
+      return true
     } catch (err) {
       console.error("Error importing events:", err)
       trackExperienceMetric("errors_shown")
-      toast({
-        title: "Error inesperado",
-        description: "No se pudieron importar los eventos.",
-        variant: "error"
-      })
-    } finally {
-      setImporting(false)
+      toast({ title: "No se pudieron importar los eventos", description: getErrorMessage(err), variant: "error" })
+      return false
     }
   }
 }
