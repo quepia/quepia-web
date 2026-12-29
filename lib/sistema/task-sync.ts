@@ -87,9 +87,21 @@ export function rememberTasks(tasks: Task[]) {
   tasks.forEach((task) => knownTasks.set(task.id, task))
 }
 
+/**
+ * Las tarjetas traen la descripción recortada y casi nada de `type_metadata`:
+ * completan una tarea ya conocida, pero nunca la reemplazan. Así la ficha no
+ * abre con un texto incompleto que alguien pueda guardar encima del original.
+ */
 export function rememberColumns(columns: ColumnWithTasks[]) {
   columns.forEach((column) => {
-    rememberTasks(column.tasks)
+    column.tasks.forEach((task) => {
+      const known = knownTasks.get(task.id)
+      if (!known) return
+      const card: Partial<Task> = { ...task }
+      delete card.descripcion
+      delete card.type_metadata
+      knownTasks.set(task.id, { ...known, ...card })
+    })
     knownSiblings.set(column.id, column.tasks.map((task) => task.id))
   })
 }

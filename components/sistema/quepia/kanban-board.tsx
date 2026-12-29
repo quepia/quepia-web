@@ -1,51 +1,63 @@
 "use client"
 
-import React, { useState, useMemo, useEffect, useRef } from "react"
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import {
-    Plus,
-    MoreHorizontal,
-    Circle,
-    CheckCircle2,
-    Link2,
-    Loader2,
-    Pencil,
-    Trash2,
-    Check,
-    X,
-    Flag,
-    Calendar,
-    LayoutGrid,
-    GitBranch,
-    CloudUpload,
-    Paperclip,
-    GripVertical,
+    Archive,
     ArrowLeft,
     ArrowRight,
+    Check,
+    Flag,
+    GripVertical,
+    LayoutGrid,
+    Loader2,
+    MoreHorizontal,
+    Pencil,
+    Plus,
+    Trash2,
+    X,
 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
-import { UserAvatar } from "./user-avatar"
-import { getTaskDeadlineDateKey, toTaskDeadlineTimestamp } from "@/lib/sistema/task-deadlines"
-import { useTasks, useColumns } from "@/lib/sistema/hooks"
-import type { Task, ColumnWithTasks, SistemaUser, TaskType, Subtask } from "@/types/sistema"
-import { PRIORITY_COLORS, PRIORITY_LABELS, PRIORITY_ORDER, Priority, TASK_TYPE_LABELS, TASK_TYPE_COLORS } from "@/types/sistema"
-import { TaskContextMenu } from "@/components/sistema/quepia/task-context-menu"
+import { getLocalDateKey } from "@/lib/sistema/task-deadlines"
+import { useBoard } from "@/lib/sistema/hooks"
+import { describeError } from "@/lib/sistema/board-store"
+import { findMoveBlocker, openTasks, orderWithTaskAt, sortTasks, type TaskSortOrder } from "@/lib/sistema/board-rules"
+import type { ColumnWithTasks, Task } from "@/types/sistema"
+import { QuickEditCard, SubtaskPreviewCard, TaskCard, type QuickEditDraft } from "@/components/sistema/quepia/board-task-card"
+import { TaskContextMenu, type TaskMenuAnchor } from "@/components/sistema/quepia/task-context-menu"
 import { SendReviewModal } from "@/components/sistema/quepia/send-review-modal"
 import { ProjectResources } from "@/components/sistema/quepia/project-resources"
 import { ProjectWorkspaceHeader, type ProjectWorkspaceSection } from "@/components/sistema/quepia/project-workspace-header"
 import { ZernioProjectControl } from "@/components/sistema/quepia/zernio-project-control"
-import { descriptionPreview } from "@/components/sistema/quepia/task-description"
-import { uploadAssetFile, type UploadProgressUpdate } from "@/lib/sistema/asset-upload"
 import { useToast } from "@/components/ui/toast-provider"
 import { useConfirm } from "@/components/ui/confirm-provider"
 import { trackExperienceMetric } from "@/lib/sistema/experience-metrics"
 
 const StoriesBoard = dynamic(() => import("./stories-board").then(module => module.StoriesBoard), { loading: () => <div className="flex flex-1 items-center justify-center"><Loader2 className="animate-spin text-quepia-cyan" /></div> })
+const ArchivedTasksDialog = dynamic(() => import("./archived-tasks-dialog").then(module => module.ArchivedTasksDialog))
 
 // Re-export types for backward compatibility
 export type { Task, ColumnWithTasks as ColumnType }
 
-type TaskSortOrder = "deadline" | "priority"
+const SORT_LABELS: Record<TaskSortOrder, string> = {
+    deadline: "Fecha de vencimiento",
+    priority: "Prioridad",
+    manual: "Manual",
+}
+
+const HEADER_BUTTON =
+    "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 px-3 text-xs text-white/70 transition-colors hover:bg-white/5 disabled:cursor-not-allowed disabled:text-white/40"
+
+/** Funciones con identidad fija que siempre usan los datos del último render. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function useStableHandlers<T extends Record<string, (...args: any[]) => any>>(handlers: T): T {
+    const latest = useRef(handlers)
+    useLayoutEffect(() => { latest.current = handlers })
+    const [stable] = useState(() => Object.fromEntries(
+        Object.keys(handlers).map((name) => [name, (...args: unknown[]) => latest.current[name](...args)])
+    ) as T)
+    return stable
+}
 
 interface KanbanBoardProps {
     projectId?: string
@@ -69,19 +81,20 @@ export function KanbanBoard({
     const { toast } = useToast()
     const { confirm } = useConfirm()
     const [showCompletedTasks, setShowCompletedTasks] = useState(false)
+    const [boardView, setBoardView] = useState<"tasks" | "stories">("tasks")
     const [taskSortOrder, setTaskSortOrder] = useState<TaskSortOrder>("deadline")
     const sortStorageKey = `quepia:kanban:task-sort:${userId || "anonymous"}`
 
     useEffect(() => {
         try {
             const saved = window.localStorage.getItem(sortStorageKey)
-            setTaskSortOrder(saved === "priority" ? "priority" : "deadline")
+            setTaskSortOrder(saved === "priority" || saved === "manual" ? saved : "deadline")
         } catch {
             setTaskSortOrder("deadline")
         }
     }, [sortStorageKey])
 
-    const handleTaskSortChange = (order: TaskSortOrder) => {
+    const changeSortOrder = (order: TaskSortOrder) => {
         setTaskSortOrder(order)
         try {
             window.localStorage.setItem(sortStorageKey, order)
@@ -90,401 +103,325 @@ export function KanbanBoard({
         }
     }
 
-    const [boardView, setBoardView] = useState<"tasks" | "stories">("tasks")
-    const { columns, loading, error, createTask, updateTask, moveTask, reorderColumns, duplicateTask, deleteTask, clearCompletedTasks, silentRefresh } = useTasks(projectId, {
-        includeCompletedThumbnails: showCompletedTasks,
+    const { columns, loaded, completedLoaded, loadError, actions, refresh } = useBoard(projectId, {
+        userId,
+        // Historias necesita saber qué tareas ya se completaron.
+        includeCompleted: showCompletedTasks || boardView === "stories",
     })
 
-    // Expose silentRefresh to parent via ref
+    // Expose refresh to parent via ref
     useEffect(() => {
-        if (onRefreshRef) {
-            onRefreshRef.current = silentRefresh
-        }
-        return () => {
-            if (onRefreshRef) {
-                onRefreshRef.current = null
-            }
-        }
-    }, [onRefreshRef, silentRefresh])
-    const { updateColumn, updateColumnWipLimit, createColumn, deleteColumn } = useColumns(projectId, {
-        fetchOnMount: false,
-        initialColumns: columns,
-    })
+        if (!onRefreshRef) return
+        onRefreshRef.current = refresh
+        return () => { onRefreshRef.current = null }
+    }, [onRefreshRef, refresh])
 
-    const [addingTaskColumn, setAddingTaskColumn] = useState<string | null>(null)
-    const [newTaskTitle, setNewTaskTitle] = useState("")
-    const [creatingTaskColumn, setCreatingTaskColumn] = useState<string | null>(null)
-    const [draggedTask, setDraggedTask] = useState<Task | null>(null)
-    const [dragOverColumn, setDragOverColumn] = useState<string | null>(null)
+    const draggedTask = useRef<Task | null>(null)
     const [draggedColumnId, setDraggedColumnId] = useState<string | null>(null)
-    const [dragOverColumnOrderId, setDragOverColumnOrderId] = useState<string | null>(null)
-    const [editingColumnId, setEditingColumnId] = useState<string | null>(null)
-    const [editingColumnName, setEditingColumnName] = useState("")
+    const [dragOverColumnId, setDragOverColumnId] = useState<string | null>(null)
     const [isAddingColumn, setIsAddingColumn] = useState(false)
     const [newColumnName, setNewColumnName] = useState("")
-    const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
-    const [isClearingCompleted, setIsClearingCompleted] = useState(false)
-    const creatingTaskColumnRef = useRef<string | null>(null)
-
-    const completedTasksCount = useMemo(
-        () => columns.reduce((count, column) => count + column.tasks.filter((task) => task.completed).length, 0),
-        [columns]
-    )
-
-    // Review Modal State
+    const [isSavingColumn, setIsSavingColumn] = useState(false)
+    const [quickEdit, setQuickEdit] = useState<{ taskId: string; draft?: QuickEditDraft } | null>(null)
+    const [menu, setMenu] = useState<{ taskId: string; anchor: TaskMenuAnchor } | null>(null)
+    const [isArchiving, setIsArchiving] = useState(false)
+    const [showArchived, setShowArchived] = useState(false)
     const [reviewTask, setReviewTask] = useState<Task | null>(null)
     const [isReviewModalOpen, setIsReviewModalOpen] = useState(false)
 
-    const handleSendForReview = (task: Task) => {
-        setReviewTask(task)
-        setIsReviewModalOpen(true)
-    }
-
-    const handleAddTask = async (columnId: string) => {
-        const title = newTaskTitle.trim()
-
-        if (!title || !projectId || creatingTaskColumnRef.current === columnId) return
-
-        creatingTaskColumnRef.current = columnId
-        setCreatingTaskColumn(columnId)
-
-        try {
-            const createdTask = await createTask({
-                project_id: projectId,
-                column_id: columnId,
-                titulo: title,
-            })
-
-            if (createdTask) {
-                setNewTaskTitle("")
-                setAddingTaskColumn(null)
-            }
-        } finally {
-            if (creatingTaskColumnRef.current === columnId) {
-                creatingTaskColumnRef.current = null
-            }
-            setCreatingTaskColumn((current) => current === columnId ? null : current)
+    const findTask = (taskId: string) => {
+        for (const column of columns) {
+            const task = column.tasks.find((item) => item.id === taskId)
+            if (task) return task
         }
+        return undefined
     }
 
-    const handleDeleteTask = async (taskId: string) => {
-        const accepted = await confirm({
-            title: "Eliminar tarea",
-            description: "Esta acción no se puede deshacer.",
-            confirmText: "Eliminar",
-            cancelText: "Cancelar",
-            tone: "danger"
-        })
-
-        if (!accepted) return
-
-        await deleteTask(taskId)
-        trackExperienceMetric("task_deleted")
-        toast({
-            title: "Tarea eliminada",
-            variant: "success"
-        })
+    const showError = (title: string, description: string) => {
+        trackExperienceMetric("errors_shown")
+        toast({ title, description, variant: "error", duration: 6000 })
     }
 
-    const handleDragStart = (e: React.DragEvent, task: Task) => {
-        setDraggedTask(task)
-        e.dataTransfer.effectAllowed = "move"
+    const updateTask = async (task: Task, changes: Parameters<typeof actions.updateTask>[1], errorTitle: string) => {
+        const result = await actions.updateTask(task.id, changes)
+        if (!result.ok) showError(errorTitle, `${result.error} «${task.titulo}» quedó como estaba.`)
+        return result.ok
     }
 
-    const handleDragOver = (e: React.DragEvent, columnId: string) => {
-        e.preventDefault()
-        e.dataTransfer.dropEffect = "move"
-        setDragOverColumn(columnId)
-    }
-
-    const handleDragLeave = () => {
-        setDragOverColumn(null)
-    }
-
-    const handleDrop = async (e: React.DragEvent, columnId: string) => {
-        e.preventDefault()
-        setDragOverColumn(null)
-
-        if (!draggedTask || draggedTask.column_id === columnId) {
-            setDraggedTask(null)
-            return
-        }
-
-        const targetColumn = columns.find(c => c.id === columnId)
-        if (!targetColumn) {
-            setDraggedTask(null)
-            return
-        }
-
-        // Enforce WIP limit
-        if (targetColumn.wip_limit && targetColumn.tasks.length >= targetColumn.wip_limit) {
+    /** Mueve en el momento. `beforeId` solo cuenta con orden manual (null = al final). */
+    const moveTask = async (task: Task, columnId: string, beforeId: string | null, order: TaskSortOrder) => {
+        const target = columns.find((column) => column.id === columnId)
+        if (!target) return
+        const blocker = findMoveBlocker(task, target, columns)
+        if (blocker) {
             trackExperienceMetric("task_move_blocked")
-            toast({
-                title: "Límite WIP alcanzado",
-                description: `La columna "${targetColumn.nombre}" permite hasta ${targetColumn.wip_limit} tareas.`,
-                variant: "warning"
-            })
-            setDraggedTask(null)
+            toast({ ...blocker, variant: "warning", duration: 6000 })
+            // Si el bloqueo ya no corre porque alguien avanzó, se ve enseguida.
+            void refresh()
             return
         }
-
-        // Enforce blocking subtasks: cannot move to last column if incomplete subtasks exist
-        if (draggedTask.blocking_subtasks) {
-            const isLastColumn = columns.indexOf(targetColumn) === columns.length - 1
-            if (isLastColumn) {
-                try {
-                    const { createClient } = await import("@/lib/sistema/supabase/client")
-                    const supabase = createClient()
-                    const { data: subs } = await supabase
-                        .from("sistema_subtasks")
-                        .select("id, completed")
-                        .eq("task_id", draggedTask.id)
-                    const incomplete = subs?.filter(s => !s.completed) || []
-                    if (incomplete.length > 0) {
-                        trackExperienceMetric("task_move_blocked")
-                        toast({
-                            title: "Movimiento bloqueado por subtareas",
-                            description: `"${draggedTask.titulo}" tiene ${incomplete.length} subtarea(s) sin completar.`,
-                            variant: "warning"
-                        })
-                        setDraggedTask(null)
-                        return
-                    }
-                } catch (err) {
-                    console.error("Error checking subtasks:", err)
-                }
-            }
-        }
-
-        // Enforce task dependencies: cannot move if dependencies are not in last column
-        try {
-            const { createClient } = await import("@/lib/sistema/supabase/client")
-            const supabase = createClient()
-            const { data: deps } = await supabase
-                .from("sistema_task_dependencies")
-                .select("depends_on_id")
-                .eq("task_id", draggedTask.id)
-            if (deps && deps.length > 0) {
-                const depIds = deps.map(d => d.depends_on_id)
-                const allTasks = columns.flatMap(c => c.tasks)
-                const lastColId = columns[columns.length - 1]?.id
-                const blockedBy = depIds
-                    .map(id => allTasks.find(t => t.id === id))
-                    .filter(t => t && t.column_id !== lastColId)
-                if (blockedBy.length > 0) {
-                    const names = blockedBy.map(t => `"${t!.titulo}"`).join(", ")
-                    trackExperienceMetric("task_move_blocked")
-                    toast({
-                        title: "Movimiento bloqueado por dependencias",
-                        description: `"${draggedTask.titulo}" depende de ${names}.`,
-                        variant: "warning"
-                    })
-                    setDraggedTask(null)
-                    return
-                }
-            }
-        } catch (err) {
-            console.error("Error checking dependencies:", err)
-        }
-
-        const newOrden = targetColumn.tasks.length
-
-        await moveTask(draggedTask.id, columnId, newOrden)
-        setDraggedTask(null)
+        const result = order === "manual"
+            ? await actions.placeTask(task.id, columnId, orderWithTaskAt(sortTasks(target.tasks, "manual"), task.id, beforeId))
+            : await actions.moveTask(task.id, columnId)
+        if (!result.ok) showError("No se pudo mover la tarea", `${result.error} «${task.titulo}» volvió a su lugar.`)
     }
 
-    const handleDragEnd = () => {
-        setDraggedTask(null)
-        setDragOverColumn(null)
+    const reorderWithin = async (taskId: string, beforeId: string | null, from: TaskSortOrder) => {
+        const task = findTask(taskId)
+        const column = columns.find((item) => item.id === task?.column_id)
+        if (!task || !column) return
+        const result = await actions.placeTask(task.id, column.id, orderWithTaskAt(sortTasks(column.tasks, from), task.id, beforeId))
+        if (!result.ok) showError("No se pudo reordenar", `${result.error} «${task.titulo}» volvió a su lugar.`)
+    }
+
+    /** Vecinos visibles de una tarea, para «Subir» y «Bajar». */
+    const reorderOptions = (task: Task) => {
+        if (taskSortOrder !== "manual") return undefined
+        const column = columns.find((item) => item.id === task.column_id)
+        const list = sortTasks(column?.tasks.filter((item) => showCompletedTasks || !item.completed) || [], "manual")
+        const index = list.findIndex((item) => item.id === task.id)
+        return {
+            up: index > 0 ? () => { void reorderWithin(task.id, list[index - 1].id, "manual") } : undefined,
+            down: index >= 0 && index < list.length - 1
+                ? () => { void reorderWithin(task.id, list[index + 2]?.id ?? null, "manual") }
+                : undefined,
+        }
     }
 
     const persistColumnMove = async (columnId: string, targetIndex: number) => {
-        const sourceIndex = columns.findIndex((column) => column.id === columnId)
-        const boundedTargetIndex = Math.max(0, Math.min(targetIndex, columns.length - 1))
-        if (sourceIndex < 0 || sourceIndex === boundedTargetIndex) return true
+        const ids = columns.map((column) => column.id)
+        const sourceIndex = ids.indexOf(columnId)
+        const boundedIndex = Math.max(0, Math.min(targetIndex, ids.length - 1))
+        if (sourceIndex < 0 || sourceIndex === boundedIndex) return
+        ids.splice(boundedIndex, 0, ...ids.splice(sourceIndex, 1))
+        const result = await actions.reorderColumns(ids)
+        if (!result.ok) showError("No se pudo mover la columna", `${result.error} Se restauró el orden anterior.`)
+    }
 
-        const reordered = [...columns]
-        const [movedColumn] = reordered.splice(sourceIndex, 1)
-        reordered.splice(boundedTargetIndex, 0, movedColumn)
+    const handlers = useStableHandlers({
+        openTask: (task: Task) => onTaskClick?.(task),
+        openMenu: (task: Task, anchor: TaskMenuAnchor) => setMenu({ taskId: task.id, anchor }),
+        toggleComplete: async (task: Task) => {
+            const completed = !task.completed
+            const saved = await updateTask(task, { completed }, completed ? "No se pudo completar la tarea" : "No se pudo reabrir la tarea")
+            if (saved && completed) {
+                toast({
+                    title: "Tarea completada",
+                    description: task.titulo,
+                    variant: "success",
+                    duration: 6000,
+                    action: { label: "Deshacer", onClick: () => { void updateTask(task, { completed: false }, "No se pudo reabrir la tarea") } },
+                })
+            }
+        },
+        createTask: async (columnId: string, title: string) => {
+            const result = await actions.createTask(columnId, title)
+            if (!result.ok) showError("No se pudo crear la tarea", result.error)
+            return result.ok
+        },
+        saveQuickEdit: async (task: Task, draft: QuickEditDraft) => {
+            setQuickEdit(null)
+            if (Object.keys(draft).length === 0) return
+            const saved = await updateTask(task, draft, "No se pudo guardar la edición")
+            // Lo escrito no se pierde: el formulario vuelve a abrirse con eso.
+            if (!saved) setQuickEdit((current) => current ?? { taskId: task.id, draft })
+        },
+        cancelQuickEdit: () => setQuickEdit(null),
+        assetsUploaded: () => { void refresh() },
 
-        const didSave = await reorderColumns(reordered.map((column) => column.id))
-        if (!didSave) {
-            trackExperienceMetric("errors_shown")
+        startTaskDrag: (task: Task) => { draggedTask.current = task },
+        endTaskDrag: () => { draggedTask.current = null },
+        /** Tarea que se está arrastrando y si el lugar exacto importa en esa columna. */
+        dragInfo: (columnId: string) => {
+            const task = draggedTask.current
+            return task ? { taskId: task.id, exact: taskSortOrder === "manual" || task.column_id === columnId } : null
+        },
+        dropTask: (columnId: string, beforeId: string | null) => {
+            const dragged = draggedTask.current
+            draggedTask.current = null
+            const task = dragged && findTask(dragged.id)
+            if (!task) return
+            if (task.column_id !== columnId) {
+                void moveTask(task, columnId, beforeId, taskSortOrder)
+                return
+            }
+            const column = columns.find((item) => item.id === columnId)
+            const current = sortTasks(column?.tasks || [], taskSortOrder)
+            const next = orderWithTaskAt(current, task.id, beforeId)
+            if (next.every((id, index) => id === current[index].id)) return
+            if (taskSortOrder === "manual") {
+                void reorderWithin(task.id, beforeId, "manual")
+                return
+            }
+            const from = taskSortOrder
             toast({
-                title: "No se pudo mover la columna",
-                description: "El orden anterior fue restaurado. Intenta nuevamente.",
-                variant: "error",
+                title: `El tablero está ordenado por ${SORT_LABELS[from].toLowerCase()}`,
+                description: "Para acomodar las tareas a mano, pasá al orden manual.",
+                variant: "info",
+                action: {
+                    label: "Usar orden manual",
+                    onClick: () => {
+                        changeSortOrder("manual")
+                        handlers.reorderFrom(task.id, beforeId, from)
+                    },
+                },
             })
-        }
-        return didSave
-    }
+        },
+        reorderFrom: (taskId: string, beforeId: string | null, from: TaskSortOrder) => { void reorderWithin(taskId, beforeId, from) },
 
-    const handleColumnDragStart = (e: React.DragEvent, columnId: string) => {
-        setDraggedTask(null)
-        setDragOverColumn(null)
-        setDraggedColumnId(columnId)
-        e.dataTransfer.effectAllowed = "move"
-        e.dataTransfer.setData("application/x-quepia-kanban-column", columnId)
-        e.dataTransfer.setData("text/plain", columnId)
-    }
-
-    const handleColumnDragOver = (e: React.DragEvent, columnId: string) => {
-        if (!draggedColumnId || draggedColumnId === columnId) return
-        e.preventDefault()
-        e.dataTransfer.dropEffect = "move"
-        setDragOverColumnOrderId(columnId)
-    }
-
-    const handleColumnDrop = async (e: React.DragEvent, targetColumnId: string) => {
-        e.preventDefault()
-        const columnId = draggedColumnId || e.dataTransfer.getData("application/x-quepia-kanban-column")
-        const targetIndex = columns.findIndex((column) => column.id === targetColumnId)
-
-        setDraggedColumnId(null)
-        setDragOverColumnOrderId(null)
-
-        if (!columnId || targetIndex < 0 || columnId === targetColumnId) return
-        await persistColumnMove(columnId, targetIndex)
-    }
-
-    const handleColumnDragEnd = () => {
-        setDraggedColumnId(null)
-        setDragOverColumnOrderId(null)
-    }
-
-    const handleMoveColumnBy = async (columnId: string, offset: -1 | 1) => {
-        const currentIndex = columns.findIndex((column) => column.id === columnId)
-        if (currentIndex < 0) return
-        await persistColumnMove(columnId, currentIndex + offset)
-    }
-
-    const handleEditColumn = (column: ColumnWithTasks) => {
-        setEditingColumnId(column.id)
-        setEditingColumnName(column.nombre)
-    }
-
-    const handleSaveColumnEdit = async (columnId: string) => {
-        const nextName = editingColumnName.trim()
-        if (!nextName) return
-
-        const didSave = await updateColumn(columnId, nextName)
-        if (!didSave) {
-            trackExperienceMetric("errors_shown")
-            toast({
-                title: "No se pudo cambiar el nombre",
-                description: "La columna conserva su nombre anterior.",
-                variant: "error",
+        startColumnDrag: (event: React.DragEvent, columnId: string) => {
+            draggedTask.current = null
+            setDraggedColumnId(columnId)
+            event.dataTransfer.effectAllowed = "move"
+            event.dataTransfer.setData("text/plain", columnId)
+        },
+        overColumn: (columnId: string) => setDragOverColumnId(draggedColumnId === columnId ? null : columnId),
+        dropColumn: (targetId: string) => {
+            const columnId = draggedColumnId
+            setDraggedColumnId(null)
+            setDragOverColumnId(null)
+            if (columnId) void persistColumnMove(columnId, columns.findIndex((column) => column.id === targetId))
+        },
+        endColumnDrag: () => {
+            setDraggedColumnId(null)
+            setDragOverColumnId(null)
+        },
+        moveColumnBy: (columnId: string, offset: -1 | 1) => {
+            void persistColumnMove(columnId, columns.findIndex((column) => column.id === columnId) + offset)
+        },
+        renameColumn: async (columnId: string, name: string) => {
+            const result = await actions.renameColumn(columnId, name)
+            if (!result.ok) showError("No se pudo cambiar el nombre", `${result.error} La columna conserva el anterior.`)
+        },
+        setColumnLimit: async (columnId: string, limit: number | null) => {
+            const result = await actions.setColumnLimit(columnId, limit)
+            if (!result.ok) showError("No se pudo cambiar el límite", result.error)
+        },
+        deleteColumn: async (columnId: string) => {
+            const column = columns.find((item) => item.id === columnId)
+            if (!column) return
+            const openCount = openTasks(column).length
+            const warnOpen = (count: number) => toast({
+                title: "La columna tiene tareas",
+                description: `Mové o completá ${count === 1 ? "la tarea abierta" : `las ${count} tareas abiertas`} de «${column.nombre}» antes de eliminarla.`,
+                variant: "warning",
+                duration: 6000,
             })
+            if (openCount > 0) return warnOpen(openCount)
+            const accepted = await confirm({
+                title: `Eliminar la columna «${column.nombre}»`,
+                description: "No se elimina ninguna tarea.",
+                confirmText: "Eliminar columna",
+                tone: "danger",
+            })
+            if (!accepted) return
+
+            let result = await actions.deleteColumn(columnId)
+            if (result.ok && !result.value.deleted && result.value.open === 0) {
+                const { completed } = result.value
+                const target = columns.find((item) => item.id !== columnId)
+                const label = completed === 1 ? "1 tarea completada" : `${completed} tareas completadas`
+                if (!target) {
+                    toast({ title: "Es la única columna", description: `Guarda ${label}. Agregá otra columna para poder pasarlas.`, variant: "warning", duration: 6000 })
+                    return
+                }
+                const move = await confirm({
+                    title: `«${column.nombre}» guarda ${label}`,
+                    description: `Pasan a «${target.nombre}», con sus archivos y comentarios, y la columna se elimina.`,
+                    confirmText: "Pasar y eliminar",
+                    tone: "danger",
+                })
+                if (!move) return
+                result = await actions.deleteColumn(columnId, target.id)
+            }
+            if (!result.ok) showError("No se pudo eliminar la columna", result.error)
+            else if (!result.value.deleted) warnOpen(result.value.open)
+            else toast({ title: "Columna eliminada", variant: "success" })
+        },
+    })
+
+    const addColumn = async () => {
+        const name = newColumnName.trim()
+        if (!name || isSavingColumn) return
+        setIsSavingColumn(true)
+        const result = await actions.createColumn(name)
+        setIsSavingColumn(false)
+        if (!result.ok) {
+            showError("No se pudo agregar la columna", result.error)
             return
         }
-
-        setEditingColumnId(null)
-        setEditingColumnName("")
-        await silentRefresh()
-    }
-
-    const handleCancelColumnEdit = () => {
-        setEditingColumnId(null)
-        setEditingColumnName("")
-    }
-
-    const handleDeleteColumn = async (columnId: string) => {
-        const column = columns.find(c => c.id === columnId)
-        if (column && column.tasks.length > 0) {
-            trackExperienceMetric("errors_shown")
-            toast({
-                title: "No se puede eliminar la columna",
-                description: "Mueve o completa sus tareas primero.",
-                variant: "warning"
-            })
-            return
-        }
-        const accepted = await confirm({
-            title: "Eliminar columna",
-            description: "La columna se eliminará permanentemente.",
-            confirmText: "Eliminar",
-            cancelText: "Cancelar",
-            tone: "danger"
-        })
-        if (!accepted) return
-        await deleteColumn(columnId)
-        await silentRefresh()
-        toast({
-            title: "Columna eliminada",
-            variant: "success"
-        })
-    }
-
-    const handleAddColumn = async () => {
-        if (!newColumnName.trim()) return
-        await createColumn(newColumnName.trim())
         setNewColumnName("")
         setIsAddingColumn(false)
-        await silentRefresh()
     }
 
-    const handleToggleComplete = async (taskId: string) => {
-        const task = columns.flatMap(c => c.tasks).find(t => t.id === taskId)
-        if (!task) return
-        await updateTask(taskId, { completed: !task.completed })
-    }
-
-    const handleClearCompletedTasks = async () => {
-        if (completedTasksCount === 0 || isClearingCompleted) return
-
+    const deleteTask = async (task: Task) => {
         const accepted = await confirm({
-            title: "Limpiar tareas completadas",
-            description: "Esta acción eliminará permanentemente todas las tareas completadas del proyecto.",
-            confirmText: "Eliminar completadas",
-            cancelText: "Cancelar",
+            title: `Eliminar «${task.titulo}»`,
+            description: "Se borran también sus comentarios y archivos. No se puede deshacer.",
+            confirmText: "Eliminar",
             tone: "danger"
         })
         if (!accepted) return
-
-        setIsClearingCompleted(true)
-        const deletedCount = await clearCompletedTasks()
-        setIsClearingCompleted(false)
-
-        if (deletedCount === null) {
-            trackExperienceMetric("errors_shown")
-            toast({
-                title: "No se pudieron limpiar las tareas completadas",
-                variant: "error"
-            })
+        const result = await actions.deleteTask(task.id)
+        if (!result.ok) {
+            showError("No se pudo eliminar la tarea", `${result.error} «${task.titulo}» sigue en el tablero.`)
             return
         }
+        trackExperienceMetric("task_deleted")
+        toast({ title: "Tarea eliminada", variant: "success" })
+    }
 
-        if (deletedCount > 0) {
-            trackExperienceMetric("task_deleted")
-            toast({
-                title: `${deletedCount} tarea(s) completada(s) eliminada(s)`,
-                variant: "success"
+    const duplicateTask = async (task: Task) => {
+        toast({ title: "Duplicando la tarea…", duration: 1500 })
+        const result = await actions.duplicateTask(task)
+        if (result.ok) toast({ title: "Tarea duplicada", description: `${task.titulo} (copia)`, variant: "success" })
+        else showError("No se pudo duplicar la tarea", result.error)
+    }
+
+    const archiveCompleted = async () => {
+        if (isArchiving) return
+        setIsArchiving(true)
+        try {
+            const count = await actions.countCompleted()
+            if (count === 0) {
+                toast({ title: "No hay tareas completadas para archivar" })
+                return
+            }
+            const accepted = await confirm({
+                title: count === 1 ? "Archivar 1 tarea completada" : `Archivar ${count} tareas completadas`,
+                description: "Salen del tablero con sus comentarios y archivos. Podés recuperarlas desde «Archivadas».",
+                confirmText: "Archivar",
             })
+            if (!accepted) return
+            const result = await actions.archiveCompleted()
+            if (!result.ok) {
+                showError("No se pudieron archivar", result.error)
+                return
+            }
+            const { batch, count: archived } = result.value
+            toast({
+                title: archived === 1 ? "1 tarea archivada" : `${archived} tareas archivadas`,
+                variant: "success",
+                action: {
+                    label: "Deshacer",
+                    onClick: async () => {
+                        const undone = await actions.undoArchive(batch)
+                        if (undone.ok) toast({ title: "Volvieron al tablero", variant: "success" })
+                        else showError("No se pudo deshacer", undone.error)
+                    },
+                },
+            })
+        } catch (error) {
+            showError("No se pudieron archivar", describeError(error))
+        } finally {
+            setIsArchiving(false)
         }
     }
 
-    if (loading) {
-        return (
-            <div className="flex-1 flex items-center justify-center">
-                <Loader2 className="h-8 w-8 animate-spin text-quepia-cyan" />
-            </div>
-        )
-    }
-
-    if (error) {
-        return (
-            <div className="flex-1 flex flex-col items-center justify-center gap-4" role="alert">
-                <p className="text-red-400">{error}</p>
-                <button
-                    type="button"
-                    onClick={() => { void silentRefresh() }}
-                    className="rounded-lg border border-white/15 px-4 py-2 text-sm text-white hover:bg-white/10"
-                >
-                    Volver a intentar
-                </button>
-            </div>
-        )
-    }
+    const closeMenu = useCallback(() => setMenu(null), [])
+    const closeArchived = useCallback(() => setShowArchived(false), [])
+    const menuTask = menu ? findTask(menu.taskId) : undefined
+    const todayKey = getLocalDateKey()
 
     if (!projectId) {
         return (
@@ -494,7 +431,7 @@ export function KanbanBoard({
                         <LayoutGrid className="h-7 w-7 text-white/20" />
                     </div>
                     <p className="text-white/50 mb-1 font-medium">Sin proyecto seleccionado</p>
-                    <p className="text-sm text-white/25">Selecciona un proyecto desde la barra lateral para ver y gestionar sus tareas</p>
+                    <p className="text-sm text-white/25">Seleccioná un proyecto desde la barra lateral para ver y gestionar sus tareas</p>
                 </div>
             </div>
         )
@@ -512,163 +449,174 @@ export function KanbanBoard({
                         {(["tasks", "stories"] as const).map(view => <button key={view} aria-pressed={boardView === view} onClick={() => setBoardView(view)} className={cn("rounded-md px-3 py-1.5 text-xs", boardView === view ? "bg-quepia-cyan/10 text-quepia-cyan" : "text-white/50 hover:text-white")}>{view === "tasks" ? "Tareas" : "Historias"}</button>)}
                     </div>
                     {boardView === "tasks" && (
-                        <label className="flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-xs text-white/70">
+                        <label className="flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-white/10 px-3 text-xs text-white/70">
                             Ordenar por
                             <select
                                 value={taskSortOrder}
-                                onChange={(event) => handleTaskSortChange(event.target.value as TaskSortOrder)}
+                                onChange={(event) => changeSortOrder(event.target.value as TaskSortOrder)}
                                 className="min-w-0 rounded bg-[#0a0a0a] text-white outline-none focus-visible:ring-1 focus-visible:ring-quepia-cyan"
                             >
-                                <option value="deadline">Fecha de vencimiento</option>
-                                <option value="priority">Prioridad</option>
+                                {Object.entries(SORT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                             </select>
                         </label>
                     )}
                     <button
+                        type="button"
+                        aria-pressed={showCompletedTasks}
                         onClick={() => setShowCompletedTasks((prev) => !prev)}
-                        className={cn(
-                            "h-9 px-3 rounded-lg text-xs border transition-colors whitespace-nowrap",
-                            showCompletedTasks
-                                ? "border-[rgba(42,231,228,0.38)] bg-[rgba(42,231,228,0.1)] text-[#41efec]"
-                                : "border-white/10 text-white/70 hover:bg-white/5"
-                        )}
+                        className={cn(HEADER_BUTTON, showCompletedTasks && "border-[rgba(42,231,228,0.38)] bg-[rgba(42,231,228,0.1)] text-[#41efec]")}
                     >
+                        {showCompletedTasks && !completedLoaded && !loadError && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                         {showCompletedTasks ? "Ocultar completadas" : "Mostrar completadas"}
                     </button>
-                    <button
-                        onClick={handleClearCompletedTasks}
-                        disabled={completedTasksCount === 0 || isClearingCompleted}
-                        className={cn(
-                            "h-9 px-3 rounded-lg text-xs border transition-colors whitespace-nowrap flex items-center",
-                            completedTasksCount === 0 || isClearingCompleted
-                                ? "border-white/10 text-white/40 cursor-not-allowed"
-                                : "border-white/10 text-white/70 hover:bg-white/5"
-                        )}
-                    >
-                        {isClearingCompleted && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
-                        Limpiar completadas
-                        {completedTasksCount > 0 && (
-                            <span className="ml-2 rounded-full bg-white/10 px-1.5 py-0.5 text-[10px]">
-                                {completedTasksCount}
-                            </span>
-                        )}
+                    <button type="button" onClick={() => { void archiveCompleted() }} disabled={isArchiving} className={HEADER_BUTTON}>
+                        {isArchiving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        Archivar completadas
                     </button>
-                    {projectId && <ZernioProjectControl projectId={projectId} />}
-                    {projectId && <ProjectResources projectId={projectId} />}
+                    <button type="button" onClick={() => setShowArchived(true)} className={HEADER_BUTTON}>
+                        <Archive className="h-3.5 w-3.5" />
+                        Archivadas
+                    </button>
+                    <ZernioProjectControl projectId={projectId} />
+                    <ProjectResources projectId={projectId} />
                     </>
                 )}
             />
 
-            {boardView === "stories" ? <StoriesBoard key={projectId} projectId={projectId} columns={columns} onTaskClick={onTaskClick} onChanged={() => { void silentRefresh() }} /> : null}
-            {/* Keep the task board mounted while changing views. */}
-            <div className={cn("flex-1 overflow-x-auto p-3 sm:p-6", boardView === "stories" && "hidden")}>
-                <div className="flex gap-4 h-full min-w-max snap-x snap-mandatory">
-                    {columns.map((column, columnIndex) => (
-                        <KanbanColumn
-                            key={column.id}
-                            column={column}
-                            taskSortOrder={taskSortOrder}
-                            onTaskClick={onTaskClick}
-                            onToggleComplete={handleToggleComplete}
-                            onAddTaskClick={() => setAddingTaskColumn(column.id)}
-                            isAddingTask={addingTaskColumn === column.id}
-                            isCreatingTask={creatingTaskColumn === column.id}
-                            newTaskTitle={newTaskTitle}
-                            onNewTaskChange={setNewTaskTitle}
-                            onNewTaskSubmit={() => handleAddTask(column.id)}
-                            onNewTaskCancel={() => {
-                                setAddingTaskColumn(null)
-                                setNewTaskTitle("")
-                            }}
-                            onDragStart={handleDragStart}
-                            onDragOver={(e) => handleDragOver(e, column.id)}
-                            onDragLeave={handleDragLeave}
-                            onDrop={(e) => handleDrop(e, column.id)}
-                            onDragEnd={handleDragEnd}
-                            isDragOver={dragOverColumn === column.id}
-                            draggedTaskId={draggedTask?.id}
-                            isColumnReordering={Boolean(draggedColumnId)}
-                            isColumnDragging={draggedColumnId === column.id}
-                            isColumnDragTarget={dragOverColumnOrderId === column.id}
-                            onColumnDragStart={(e) => handleColumnDragStart(e, column.id)}
-                            onColumnDragOver={(e) => handleColumnDragOver(e, column.id)}
-                            onColumnDrop={(e) => handleColumnDrop(e, column.id)}
-                            onColumnDragEnd={handleColumnDragEnd}
-                            canMoveColumnLeft={columnIndex > 0}
-                            canMoveColumnRight={columnIndex < columns.length - 1}
-                            onMoveColumnLeft={() => handleMoveColumnBy(column.id, -1)}
-                            onMoveColumnRight={() => handleMoveColumnBy(column.id, 1)}
-                            isEditing={editingColumnId === column.id}
-                            editingName={editingColumnName}
-                            onEditingNameChange={setEditingColumnName}
-                            onEditClick={() => handleEditColumn(column)}
-                            onSaveEdit={() => handleSaveColumnEdit(column.id)}
-                            onCancelEdit={handleCancelColumnEdit}
-                            onDeleteClick={() => handleDeleteColumn(column.id)}
-                            onDeleteTask={handleDeleteTask}
-                            onDuplicateTask={duplicateTask}
-                            onUpdateTask={updateTask}
-                            onSendForReview={handleSendForReview}
-                            onUpdateColumnWip={async (colId, wip) => {
-                                await updateColumnWipLimit(colId, wip)
-                                await silentRefresh()
-                            }}
-                            editingTaskId={editingTaskId}
-                            onSetEditingTaskId={setEditingTaskId}
-                            userId={userId}
-                            onAssetsUploaded={() => silentRefresh()}
-                            showCompletedTasks={showCompletedTasks}
-                        />
-                    ))}
-
-                    {/* Add Column */}
-                    {isAddingColumn ? (
-                        <div className="w-[280px] sm:w-[320px] shrink-0 bg-white/5 border border-white/10 rounded-lg p-3 snap-start">
-                            <input
-                                type="text"
-                                placeholder="Nombre de la columna"
-                                value={newColumnName}
-                                onChange={(e) => setNewColumnName(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === "Enter") handleAddColumn()
-                                    if (e.key === "Escape") {
-                                        setIsAddingColumn(false)
-                                        setNewColumnName("")
-                                    }
-                                }}
-                                autoFocus
-                                className="w-full bg-transparent text-sm text-white placeholder:text-white/40 outline-none mb-2"
-                            />
-                            <div className="flex items-center gap-2">
-                                <button
-                                    onClick={handleAddColumn}
-                                    disabled={!newColumnName.trim()}
-                                    className="px-3 py-1 text-xs font-medium rounded bg-quepia-cyan text-black disabled:opacity-50"
-                                >
-                                    Agregar
-                                </button>
-                                <button
-                                    onClick={() => {
-                                        setIsAddingColumn(false)
-                                        setNewColumnName("")
-                                    }}
-                                    className="px-3 py-1 text-xs font-medium rounded text-white/60 hover:text-white"
-                                >
-                                    Cancelar
-                                </button>
-                            </div>
-                        </div>
-                    ) : (
-                        <button
-                            onClick={() => setIsAddingColumn(true)}
-                            className="w-[280px] sm:w-[320px] shrink-0 flex items-center justify-center gap-2 py-4 border-2 border-dashed border-white/10 rounded-lg text-white/40 hover:border-white/20 hover:text-white/60 transition-colors snap-start"
-                        >
-                            <Plus className="h-5 w-5" />
-                            <span>Agregar columna</span>
-                        </button>
-                    )}
+            {loaded && loadError && (
+                <div role="alert" className="flex items-center gap-3 border-b border-white/[0.06] px-4 py-2 text-xs text-white/60 sm:px-6">
+                    <span>No se pudo actualizar. {loadError} Estás viendo la última versión cargada.</span>
+                    <button type="button" onClick={() => { void refresh() }} className="rounded border border-white/15 px-2 py-1 text-white hover:bg-white/10">
+                        Reintentar
+                    </button>
                 </div>
-            </div>
+            )}
+
+            {!loaded ? (
+                loadError ? (
+                    <div className="flex-1 flex flex-col items-center justify-center gap-4 px-6 text-center" role="alert">
+                        <p className="text-sm text-red-400">No se pudo cargar el tablero. {loadError}</p>
+                        <button
+                            type="button"
+                            onClick={() => { void refresh() }}
+                            className="rounded-lg border border-white/15 px-4 py-2 text-sm text-white hover:bg-white/10"
+                        >
+                            Volver a intentar
+                        </button>
+                    </div>
+                ) : (
+                    <div className="flex-1 flex items-center justify-center">
+                        <Loader2 className="h-8 w-8 animate-spin text-quepia-cyan" aria-label="Cargando el tablero" />
+                    </div>
+                )
+            ) : (
+                <>
+                    {boardView === "stories" ? <StoriesBoard key={projectId} projectId={projectId} columns={columns} onTaskClick={onTaskClick} onChanged={() => { void refresh() }} /> : null}
+                    {/* Keep the task board mounted while changing views. */}
+                    <div className={cn("flex-1 snap-x snap-mandatory overflow-x-auto p-3 scroll-px-3 sm:snap-none sm:p-6", boardView === "stories" && "hidden")}>
+                        <div className="flex gap-4 h-full min-w-max">
+                            {columns.map((column, columnIndex) => (
+                                <KanbanColumn
+                                    key={column.id}
+                                    column={column}
+                                    actions={handlers}
+                                    taskSortOrder={taskSortOrder}
+                                    showCompletedTasks={showCompletedTasks}
+                                    todayKey={todayKey}
+                                    userId={userId}
+                                    quickEdit={quickEdit && column.tasks.some((task) => task.id === quickEdit.taskId) ? quickEdit : null}
+                                    isColumnReordering={Boolean(draggedColumnId)}
+                                    isColumnDragging={draggedColumnId === column.id}
+                                    isColumnDragTarget={dragOverColumnId === column.id}
+                                    canMoveColumnLeft={columnIndex > 0}
+                                    canMoveColumnRight={columnIndex < columns.length - 1}
+                                />
+                            ))}
+
+                            {/* Add Column */}
+                            {isAddingColumn ? (
+                                <form
+                                    className="h-fit w-[280px] sm:w-[320px] shrink-0 bg-white/5 border border-white/10 rounded-lg p-3 snap-start"
+                                    onSubmit={(event) => {
+                                        event.preventDefault()
+                                        void addColumn()
+                                    }}
+                                >
+                                    <input
+                                        type="text"
+                                        placeholder="Nombre de la columna"
+                                        aria-label="Nombre de la columna"
+                                        value={newColumnName}
+                                        onChange={(e) => setNewColumnName(e.target.value)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === "Escape") {
+                                                setIsAddingColumn(false)
+                                                setNewColumnName("")
+                                            }
+                                        }}
+                                        autoFocus
+                                        className="w-full bg-transparent text-sm text-white placeholder:text-white/40 outline-none mb-2"
+                                    />
+                                    <div className="flex items-center gap-2">
+                                        <button
+                                            type="submit"
+                                            disabled={!newColumnName.trim() || isSavingColumn}
+                                            className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded bg-quepia-cyan text-black disabled:opacity-50"
+                                        >
+                                            {isSavingColumn && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                                            {isSavingColumn ? "Agregando…" : "Agregar"}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsAddingColumn(false)
+                                                setNewColumnName("")
+                                            }}
+                                            className="px-3 py-1 text-xs font-medium rounded text-white/60 hover:text-white"
+                                        >
+                                            Cancelar
+                                        </button>
+                                    </div>
+                                </form>
+                            ) : (
+                                <button
+                                    type="button"
+                                    onClick={() => setIsAddingColumn(true)}
+                                    className="flex h-12 w-[280px] shrink-0 snap-start items-center justify-center gap-2 rounded-lg border border-dashed border-white/10 text-sm text-white/40 transition-colors hover:border-white/20 hover:text-white/60 sm:w-[320px]"
+                                >
+                                    <Plus className="h-4 w-4" />
+                                    <span>Agregar columna</span>
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                </>
+            )}
+
+            {menu && menuTask && (
+                <TaskContextMenu
+                    key={menu.taskId}
+                    task={menuTask}
+                    anchor={menu.anchor}
+                    columns={columns}
+                    onClose={closeMenu}
+                    onOpen={handlers.openTask}
+                    onQuickEdit={(task) => setQuickEdit({ taskId: task.id })}
+                    onMoveToColumn={(task, columnId) => { void moveTask(task, columnId, null, taskSortOrder) }}
+                    reorder={reorderOptions(menuTask)}
+                    onPriorityChange={(task, priority) => {
+                        if (priority !== task.priority) void updateTask(task, { priority }, "No se pudo cambiar la prioridad")
+                    }}
+                    onDuplicate={(task) => { void duplicateTask(task) }}
+                    onSendForReview={(task) => {
+                        setReviewTask(task)
+                        setIsReviewModalOpen(true)
+                    }}
+                    onDelete={(task) => { void deleteTask(task) }}
+                />
+            )}
+
+            {showArchived && <ArchivedTasksDialog actions={actions} onClose={closeArchived} />}
 
             <SendReviewModal
                 isOpen={isReviewModalOpen}
@@ -679,210 +627,199 @@ export function KanbanBoard({
     )
 }
 
+interface ColumnActions {
+    openTask: (task: Task) => void
+    openMenu: (task: Task, anchor: TaskMenuAnchor) => void
+    toggleComplete: (task: Task) => void
+    createTask: (columnId: string, title: string) => Promise<boolean>
+    saveQuickEdit: (task: Task, draft: QuickEditDraft) => void
+    cancelQuickEdit: () => void
+    assetsUploaded: () => void
+    startTaskDrag: (task: Task) => void
+    endTaskDrag: () => void
+    dragInfo: (columnId: string) => { taskId: string; exact: boolean } | null
+    dropTask: (columnId: string, beforeId: string | null) => void
+    startColumnDrag: (event: React.DragEvent, columnId: string) => void
+    overColumn: (columnId: string) => void
+    dropColumn: (columnId: string) => void
+    endColumnDrag: () => void
+    moveColumnBy: (columnId: string, offset: -1 | 1) => void
+    renameColumn: (columnId: string, name: string) => void
+    setColumnLimit: (columnId: string, limit: number | null) => void
+    deleteColumn: (columnId: string) => void
+}
+
 interface KanbanColumnProps {
     column: ColumnWithTasks
-    onTaskClick?: (task: Task) => void
-    onToggleComplete?: (taskId: string) => void
-    onAddTaskClick: () => void
-    isAddingTask: boolean
-    isCreatingTask: boolean
-    newTaskTitle: string
-    onNewTaskChange: (value: string) => void
-    onNewTaskSubmit: () => void
-    onNewTaskCancel: () => void
-    onDragStart: (e: React.DragEvent, task: Task) => void
-    onDragOver: (e: React.DragEvent) => void
-    onDragLeave: () => void
-    onDrop: (e: React.DragEvent) => void
-    onDragEnd: () => void
-    isDragOver: boolean
-    draggedTaskId?: string
+    actions: ColumnActions
+    taskSortOrder: TaskSortOrder
+    showCompletedTasks: boolean
+    todayKey: string
+    userId?: string
+    quickEdit: { taskId: string; draft?: QuickEditDraft } | null
     isColumnReordering: boolean
     isColumnDragging: boolean
     isColumnDragTarget: boolean
-    onColumnDragStart: (e: React.DragEvent) => void
-    onColumnDragOver: (e: React.DragEvent) => void
-    onColumnDrop: (e: React.DragEvent) => void
-    onColumnDragEnd: () => void
     canMoveColumnLeft: boolean
     canMoveColumnRight: boolean
-    onMoveColumnLeft: () => void
-    onMoveColumnRight: () => void
-    isEditing: boolean
-    editingName: string
-    onEditingNameChange: (value: string) => void
-    onEditClick: () => void
-    onSaveEdit: () => void
-    onCancelEdit: () => void
-    onDeleteClick: () => void
-    onDeleteTask: (taskId: string) => void
-    onDuplicateTask: (task: Task) => void
-    onUpdateTask: (taskId: string, updates: Partial<Task>) => void
-    onSendForReview: (task: Task) => void
-    onUpdateColumnWip?: (columnId: string, wipLimit: number | null) => void
-    editingTaskId: string | null
-    onSetEditingTaskId: (taskId: string | null) => void
-    userId?: string
-    onAssetsUploaded?: () => void
-    showCompletedTasks: boolean
-    taskSortOrder: TaskSortOrder
 }
 
-function KanbanColumn({
+const DropLine = () => <div aria-hidden className="h-0.5 rounded-full bg-quepia-cyan" />
+
+const KanbanColumn = React.memo(function KanbanColumn({
     column,
-    onTaskClick,
-    onToggleComplete,
-    onAddTaskClick,
-    isAddingTask,
-    isCreatingTask,
-    newTaskTitle,
-    onNewTaskChange,
-    onNewTaskSubmit,
-    onNewTaskCancel,
-    onDragStart,
-    onDragOver,
-    onDragLeave,
-    onDrop,
-    onDragEnd,
-    isDragOver,
+    actions,
+    taskSortOrder,
+    showCompletedTasks,
+    todayKey,
+    userId,
+    quickEdit,
     isColumnReordering,
     isColumnDragging,
     isColumnDragTarget,
-    onColumnDragStart,
-    onColumnDragOver,
-    onColumnDrop,
-    onColumnDragEnd,
     canMoveColumnLeft,
     canMoveColumnRight,
-    onMoveColumnLeft,
-    onMoveColumnRight,
-    isEditing,
-    editingName,
-    onEditingNameChange,
-    onEditClick,
-    onSaveEdit,
-    onCancelEdit,
-    onDeleteClick,
-    onDeleteTask,
-    onDuplicateTask,
-    onUpdateTask,
-    onSendForReview,
-    draggedTaskId,
-    onUpdateColumnWip,
-    editingTaskId,
-    onSetEditingTaskId,
-    userId,
-    onAssetsUploaded: onAssetsUploadedProp,
-    showCompletedTasks,
-    taskSortOrder,
 }: KanbanColumnProps) {
     const [showMenu, setShowMenu] = useState(false)
+    const [editingName, setEditingName] = useState<string | null>(null)
     const [editingWip, setEditingWip] = useState(false)
-    const [wipValue, setWipValue] = useState(column.wip_limit?.toString() || "")
-    const visibleTasks = useMemo(() => {
-        const filteredTasks = showCompletedTasks
-            ? column.tasks
-            : column.tasks.filter((task) => !task.completed)
+    const [wipValue, setWipValue] = useState("")
+    const [newTaskTitle, setNewTaskTitle] = useState<string | null>(null)
+    /** Destino del arrastre: `beforeId` null es el final; undefined, sin lugar exacto. */
+    const [drop, setDrop] = useState<{ beforeId: string | null | undefined } | null>(null)
+    const listRef = useRef<HTMLDivElement>(null)
+    const menuRef = useRef<HTMLDivElement>(null)
 
-        return [...filteredTasks].sort((a, b) => {
-            if (taskSortOrder === "deadline") {
-                const aDate = getTaskDeadlineDateKey(a)
-                const bDate = getTaskDeadlineDateKey(b)
-                if (!aDate && bDate) return 1
-                if (aDate && !bDate) return -1
-                const deadlineDiff = (aDate || "").localeCompare(bDate || "")
-                if (deadlineDiff !== 0) return deadlineDiff
-            }
-            const priorityDiff = PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority]
-            if (priorityDiff !== 0) return priorityDiff
-            return a.orden - b.orden
-        })
-    }, [column.tasks, showCompletedTasks, taskSortOrder])
-    const hiddenCompletedCount = column.tasks.length - visibleTasks.length
-
-    const isAtWipLimit = column.wip_limit !== null && column.wip_limit !== undefined && column.tasks.length >= column.wip_limit
-    const isNearWipLimit = column.wip_limit !== null && column.wip_limit !== undefined && column.tasks.length >= column.wip_limit - 1
-
-    // Reorganize tasks: group children under their parents
-    const organizedTasks = useMemo(() => {
-        const tasks = [...visibleTasks]
-        const taskMap = new Map(tasks.map(t => [t.id, t]))
-        const visited = new Set<string>()
-        const result: Array<{ task: Task; isChild: boolean; parentTask?: Task }> = []
-
-        const addTaskWithChildren = (task: Task) => {
-            if (visited.has(task.id)) return
-            visited.add(task.id)
-
-            // Add parent task
-            result.push({ task, isChild: false })
-
-            // Find and add all children immediately after
-            const children = tasks.filter(t => t.parent_task_id === task.id)
-            children.forEach(child => {
-                if (!visited.has(child.id)) {
-                    visited.add(child.id)
-                    result.push({ task: child, isChild: true, parentTask: task })
-                }
-            })
+    useEffect(() => {
+        if (!showMenu) return
+        const closeOutside = (event: PointerEvent) => {
+            if (!menuRef.current?.contains(event.target as Node)) setShowMenu(false)
         }
+        document.addEventListener("pointerdown", closeOutside, true)
+        return () => document.removeEventListener("pointerdown", closeOutside, true)
+    }, [showMenu])
 
-        // First add all parent tasks (tasks without parent_task_id or whose parent is not in this column)
-        tasks.forEach(task => {
-            if (!task.parent_task_id || !taskMap.has(task.parent_task_id)) {
-                addTaskWithChildren(task)
-            }
-        })
+    const openCount = openTasks(column).length
+    const limit = column.wip_limit
+    const isAtWipLimit = limit != null && openCount >= limit
+    const isNearWipLimit = limit != null && openCount >= limit - 1
 
-        // Add remaining tasks (orphaned children whose parent is not in this column)
-        tasks.forEach(task => {
-            if (!visited.has(task.id)) {
-                const parentTask = task.parent_task_id ? taskMap.get(task.parent_task_id) : undefined
-                result.push({ task, isChild: !!task.parent_task_id, parentTask })
-            }
-        })
+    // Cada tarea, seguida de sus hijas si están en la misma columna.
+    const organizedTasks = useMemo(() => {
+        const tasks = sortTasks(showCompletedTasks ? column.tasks : openTasks(column), taskSortOrder)
+        const byId = new Map(tasks.map((task) => [task.id, task]))
+        const children = new Map<string, Task[]>()
+        const roots: Task[] = []
+        for (const task of tasks) {
+            const parent = task.parent_task_id ? byId.get(task.parent_task_id) : undefined
+            // Una hija de otra hija se muestra suelta: el árbol tiene un solo nivel.
+            if (!parent || (parent.parent_task_id && byId.has(parent.parent_task_id))) roots.push(task)
+            else children.set(parent.id, [...(children.get(parent.id) || []), task])
+        }
+        return roots.flatMap((task) => [
+            { task, parentTitle: undefined as string | undefined },
+            ...(children.get(task.id) || []).map((child) => ({ task: child, parentTitle: task.titulo as string | undefined })),
+        ])
+    }, [column, showCompletedTasks, taskSortOrder])
 
-        return result
-    }, [visibleTasks])
+    const startEditing = () => setEditingName(column.nombre)
+    const saveName = () => {
+        const name = editingName?.trim()
+        if (!name) return
+        setEditingName(null)
+        if (name !== column.nombre) actions.renameColumn(column.id, name)
+    }
+    const saveWip = () => {
+        const value = parseInt(wipValue, 10)
+        setEditingWip(false)
+        actions.setColumnLimit(column.id, value > 0 ? value : null)
+    }
+    const submitNewTask = async () => {
+        const title = newTaskTitle?.trim()
+        if (!title) return
+        setNewTaskTitle(null)
+        // Si falla, el texto vuelve al formulario.
+        if (!await actions.createTask(column.id, title)) setNewTaskTitle((current) => current ?? title)
+    }
+
+    const beforeIdAt = (clientY: number, draggedId: string): string | null => {
+        for (const item of listRef.current?.querySelectorAll<HTMLElement>("[data-task-id]") || []) {
+            if (item.dataset.taskId === draggedId) continue
+            const rect = item.getBoundingClientRect()
+            if (clientY < rect.top + rect.height / 2) return item.dataset.taskId || null
+        }
+        return null
+    }
+
+    const handleDragOver = (event: React.DragEvent) => {
+        if (isColumnReordering) {
+            event.preventDefault()
+            actions.overColumn(column.id)
+            return
+        }
+        const info = actions.dragInfo(column.id)
+        if (!info) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = "move"
+        const beforeId = info.exact ? beforeIdAt(event.clientY, info.taskId) : undefined
+        setDrop((current) => (current && current.beforeId === beforeId ? current : { beforeId }))
+    }
+
+    const handleDrop = (event: React.DragEvent) => {
+        if (isColumnReordering) {
+            event.preventDefault()
+            actions.dropColumn(column.id)
+            return
+        }
+        const info = actions.dragInfo(column.id)
+        setDrop(null)
+        if (!info) return
+        event.preventDefault()
+        actions.dropTask(column.id, beforeIdAt(event.clientY, info.taskId))
+    }
 
     return (
-        <div
+        <section
+            aria-label={column.nombre}
             className={cn(
-                "w-[280px] sm:w-[320px] flex flex-col shrink-0 rounded-2xl border border-[#1f232b] bg-[linear-gradient(180deg,rgba(255,255,255,0.02),rgba(255,255,255,0.008))] p-3 sm:p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] transition-all snap-start",
-                isDragOver && !isAtWipLimit && "bg-[rgba(42,231,228,0.08)]",
-                isDragOver && isAtWipLimit && "bg-red-500/10",
-                isColumnDragging && "scale-[0.98] opacity-45",
-                isColumnDragTarget && "border-[#2ae7e4] bg-[rgba(42,231,228,0.06)] ring-1 ring-[rgba(42,231,228,0.22)]"
+                "w-[280px] sm:w-[320px] flex flex-col shrink-0 rounded-lg border border-white/[0.06] bg-white/[0.012] p-3 transition-colors snap-start",
+                drop && "border-[rgba(42,231,228,0.35)]",
+                isColumnDragging && "opacity-45",
+                isColumnDragTarget && "border-[#2ae7e4]"
             )}
-            onDragOver={(e) => isColumnReordering ? onColumnDragOver(e) : onDragOver(e)}
-            onDragLeave={() => {
-                if (!isColumnReordering) onDragLeave()
+            onDragOver={handleDragOver}
+            onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDrop(null)
             }}
-            onDrop={(e) => isColumnReordering ? onColumnDrop(e) : onDrop(e)}
+            onDrop={handleDrop}
         >
             {/* Column Header */}
             <div className="flex items-center justify-between mb-3 group">
-                {isEditing ? (
+                {editingName !== null ? (
                     <div className="flex items-center gap-2 flex-1">
                         <input
                             type="text"
                             value={editingName}
-                            onChange={(e) => onEditingNameChange(e.target.value)}
+                            onChange={(e) => setEditingName(e.target.value)}
                             onKeyDown={(e) => {
-                                if (e.key === "Enter") onSaveEdit()
-                                if (e.key === "Escape") onCancelEdit()
+                                if (e.key === "Enter") saveName()
+                                if (e.key === "Escape") setEditingName(null)
                             }}
                             autoFocus
                             className="flex-1 bg-white/10 text-sm font-semibold text-white/80 uppercase tracking-wide px-2 py-1 rounded outline-none focus:ring-1 focus:ring-quepia-cyan"
                         />
                         <button
-                            onClick={onSaveEdit}
+                            type="button"
+                            aria-label="Guardar nombre"
+                            onClick={saveName}
                             className="p-1 hover:bg-white/10 rounded transition-colors"
                         >
                             <Check className="h-4 w-4 text-green-500" />
                         </button>
                         <button
-                            onClick={onCancelEdit}
+                            type="button"
+                            aria-label="Cancelar"
+                            onClick={() => setEditingName(null)}
                             className="p-1 hover:bg-white/10 rounded transition-colors"
                         >
                             <X className="h-4 w-4 text-red-400" />
@@ -894,8 +831,8 @@ function KanbanColumn({
                             <button
                                 type="button"
                                 draggable
-                                onDragStart={onColumnDragStart}
-                                onDragEnd={onColumnDragEnd}
+                                onDragStart={(e) => actions.startColumnDrag(e, column.id)}
+                                onDragEnd={actions.endColumnDrag}
                                 aria-label={`Mover columna ${column.nombre}`}
                                 title="Arrastrar para mover la columna"
                                 className="-ml-1 flex h-7 w-6 shrink-0 cursor-grab items-center justify-center rounded-md text-white/25 transition-colors hover:bg-white/[0.06] hover:text-white/60 active:cursor-grabbing"
@@ -905,7 +842,7 @@ function KanbanColumn({
                             <h2 className="min-w-0 text-sm font-semibold text-white/60 uppercase tracking-wide">
                                 <button
                                     type="button"
-                                    onDoubleClick={onEditClick}
+                                    onDoubleClick={startEditing}
                                     title="Doble clic para cambiar el nombre"
                                     className="max-w-[150px] cursor-text truncate rounded px-0.5 text-left outline-none transition-colors hover:text-white/80 focus-visible:ring-1 focus-visible:ring-quepia-cyan"
                                 >
@@ -917,32 +854,29 @@ function KanbanColumn({
                                 isAtWipLimit ? "text-red-400 font-semibold" :
                                     isNearWipLimit ? "text-amber-400" : "text-white/40"
                             )}>
-                                {visibleTasks.length}
+                                {openCount}
                                 {column.wip_limit != null && (
                                     <span className="text-white/25">/{column.wip_limit}</span>
                                 )}
                             </span>
-                            {!showCompletedTasks && hiddenCompletedCount > 0 && (
-                                <span className="text-[10px] text-white/25">
-                                    -{hiddenCompletedCount} ocultas
-                                </span>
-                            )}
                         </div>
-                        <div className="relative">
+                        <div className="relative" ref={menuRef} onKeyDown={(event) => { if (event.key === "Escape" && showMenu) { event.stopPropagation(); setShowMenu(false) } }}>
                             <button
                                 type="button"
                                 onClick={() => setShowMenu(!showMenu)}
+                                aria-haspopup="menu"
+                                aria-expanded={showMenu}
                                 aria-label={`Opciones de la columna ${column.nombre}`}
-                                className="p-1 hover:bg-white/10 rounded transition-colors opacity-60 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+                                className="p-1 hover:bg-white/10 rounded transition-colors opacity-60 hover:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:p-2"
                             >
                                 <MoreHorizontal className="h-4 w-4 text-white/40" />
                             </button>
                             {showMenu && (
-                                <div className="absolute right-0 top-full mt-1 bg-[#1a1a1a] border border-white/10 rounded-lg shadow-xl py-1 z-10 min-w-[190px]">
+                                <div className="absolute right-0 top-full mt-1 bg-[#1a1a1a] border border-white/10 rounded-lg py-1 z-20 min-w-[190px]">
                                     <button
                                         onClick={() => {
                                             setShowMenu(false)
-                                            onEditClick()
+                                            startEditing()
                                         }}
                                         className="w-full flex items-center gap-2 px-3 py-2 text-sm text-white/80 hover:bg-white/5 transition-colors"
                                     >
@@ -954,7 +888,7 @@ function KanbanColumn({
                                         disabled={!canMoveColumnLeft}
                                         onClick={() => {
                                             setShowMenu(false)
-                                            onMoveColumnLeft()
+                                            actions.moveColumnBy(column.id, -1)
                                         }}
                                         className="w-full flex items-center gap-2 px-3 py-2 text-sm text-white/80 hover:bg-white/5 transition-colors disabled:cursor-not-allowed disabled:opacity-30"
                                     >
@@ -966,7 +900,7 @@ function KanbanColumn({
                                         disabled={!canMoveColumnRight}
                                         onClick={() => {
                                             setShowMenu(false)
-                                            onMoveColumnRight()
+                                            actions.moveColumnBy(column.id, 1)
                                         }}
                                         className="w-full flex items-center gap-2 px-3 py-2 text-sm text-white/80 hover:bg-white/5 transition-colors disabled:cursor-not-allowed disabled:opacity-30"
                                     >
@@ -982,13 +916,13 @@ function KanbanColumn({
                                         className="w-full flex items-center gap-2 px-3 py-2 text-sm text-white/80 hover:bg-white/5 transition-colors"
                                     >
                                         <Flag className="h-4 w-4" />
-                                        Límite WIP {column.wip_limit != null && `(${column.wip_limit})`}
+                                        Límite de tareas {column.wip_limit != null && `(${column.wip_limit})`}
                                     </button>
                                     <div className="border-t border-white/[0.06] my-1" />
                                     <button
                                         onClick={() => {
                                             setShowMenu(false)
-                                            onDeleteClick()
+                                            actions.deleteColumn(column.id)
                                         }}
                                         className="w-full flex items-center gap-2 px-3 py-2 text-sm text-red-400 hover:bg-white/5 transition-colors"
                                     >
@@ -1005,7 +939,7 @@ function KanbanColumn({
             {/* WIP Limit Editor */}
             {editingWip && (
                 <div className="mb-3 bg-white/[0.05] border border-white/10 rounded-lg p-3">
-                    <p className="text-xs text-white/50 mb-2">Límite de tareas en progreso (WIP)</p>
+                    <p className="text-xs text-white/50 mb-2">Límite de tareas abiertas</p>
                     <div className="flex items-center gap-2">
                         <input
                             type="number"
@@ -1016,20 +950,13 @@ function KanbanColumn({
                             autoFocus
                             className="flex-1 bg-white/10 text-sm text-white px-2 py-1.5 rounded outline-none focus:ring-1 focus:ring-quepia-cyan"
                             onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                    const val = wipValue.trim() === "" ? null : parseInt(wipValue)
-                                    onUpdateColumnWip?.(column.id, val && val > 0 ? val : null)
-                                    setEditingWip(false)
-                                }
+                                if (e.key === "Enter") saveWip()
                                 if (e.key === "Escape") setEditingWip(false)
                             }}
                         />
                         <button
-                            onClick={() => {
-                                const val = wipValue.trim() === "" ? null : parseInt(wipValue)
-                                onUpdateColumnWip?.(column.id, val && val > 0 ? val : null)
-                                setEditingWip(false)
-                            }}
+                            type="button"
+                            onClick={saveWip}
                             className="px-2 py-1.5 text-xs rounded bg-quepia-cyan text-black font-medium"
                         >
                             OK
@@ -1045,718 +972,93 @@ function KanbanColumn({
             )}
 
             {/* Tasks */}
-            <div className="flex-1 space-y-2 overflow-y-auto pb-4 pt-1">
-                {organizedTasks.length === 0 && !showCompletedTasks && hiddenCompletedCount > 0 && (
-                    <div className="rounded-lg border border-dashed border-white/10 bg-white/[0.02] px-3 py-2 text-xs text-white/40">
-                        Esta columna tiene solo tareas completadas.
-                    </div>
-                )}
-                {organizedTasks.map(({ task, isChild, parentTask }) => {
-                    // Find siblings to determine if this is the last child
-                    const siblings = organizedTasks.filter(t =>
-                        t.parentTask?.id === parentTask?.id
-                    )
-                    const isLastChild = isChild && siblings[siblings.length - 1]?.task.id === task.id
-                    // Check if there are more children after this one in the list
-                    const hasMoreSiblings = isChild && siblings.some((s, i) =>
-                        i > siblings.findIndex(sib => sib.task.id === task.id)
-                    )
-                    // Check if this task has children
-                    const hasChildren = organizedTasks.some(t => t.parentTask?.id === task.id)
-                    const taskSubtasks = Array.isArray(task.subtasks)
-                        ? [...task.subtasks].sort((a, b) => a.orden - b.orden)
-                        : []
-                    const visibleSubtasks = showCompletedTasks
-                        ? taskSubtasks
-                        : taskSubtasks.filter((subtask) => !subtask.completed)
-
+            <div ref={listRef} className="flex-1 space-y-2 overflow-y-auto pb-4 pt-1">
+                {organizedTasks.map(({ task, parentTitle }) => {
+                    const isChild = parentTitle !== undefined
+                    const subtasks = isChild ? [] : (task.subtasks || []).filter((subtask) => showCompletedTasks || !subtask.completed)
                     return (
-                        <div key={task.id} className="relative">
-
-                            <TaskContextMenu
-                                task={task}
-                                onDuplicate={(t) => onDuplicateTask(t)}
-                                onDelete={onDeleteTask}
-                                onUpdate={(id, updates) => onUpdateTask(id, updates)}
-                                onEdit={(t) => onTaskClick?.(t)}
-                                onQuickEdit={(t) => onSetEditingTaskId(t.id)}
-                                onSendForReview={onSendForReview}
-                            >
+                        // content-visibility: lo que está fuera de la vista no se dibuja.
+                        <div key={task.id} data-task-id={task.id} className="space-y-2 [contain-intrinsic-size:auto_88px] [content-visibility:auto]">
+                            {drop?.beforeId === task.id && <DropLine />}
+                            {quickEdit?.taskId === task.id ? (
+                                <QuickEditCard
+                                    task={task}
+                                    draft={quickEdit.draft}
+                                    onSave={actions.saveQuickEdit}
+                                    onCancel={actions.cancelQuickEdit}
+                                />
+                            ) : (
                                 <TaskCard
                                     task={task}
                                     isChild={isChild}
-                                    isLastChild={isLastChild}
-                                    hasMoreSiblings={hasMoreSiblings}
-                                    hasChildren={hasChildren}
-                                    parentTask={parentTask}
-                                    onClick={() => onTaskClick?.(task)}
-                                    onDragStart={(e) => onDragStart(e, task)}
-                                    onDragEnd={onDragEnd}
-                                    isDragging={draggedTaskId === task.id}
-                                    onToggleComplete={onToggleComplete}
-                                    isEditing={editingTaskId === task.id}
+                                    parentTitle={parentTitle}
+                                    todayKey={todayKey}
                                     userId={userId}
-                                    onAssetsUploaded={onAssetsUploadedProp}
-                                    onSaveEdit={async (updates) => {
-                                        await onUpdateTask(task.id, updates)
-                                        onSetEditingTaskId(null)
-                                    }}
-                                    onCancelEdit={() => onSetEditingTaskId(null)}
+                                    onOpen={actions.openTask}
+                                    onOpenMenu={actions.openMenu}
+                                    onToggleComplete={actions.toggleComplete}
+                                    onDragStart={actions.startTaskDrag}
+                                    onDragEnd={actions.endTaskDrag}
+                                    onAssetsUploaded={actions.assetsUploaded}
                                 />
-                            </TaskContextMenu>
-                            {!isChild && visibleSubtasks.length > 0 && (
-                                <div className="mt-2 space-y-1.5">
-                                    {visibleSubtasks.map((subtask) => (
-                                        <SubtaskPreviewCard
-                                            key={subtask.id}
-                                            subtask={subtask}
-                                            parentTitle={task.titulo}
-                                            parentDescription={task.descripcion}
-                                            onClick={() => onTaskClick?.(task)}
-                                        />
-                                    ))}
-                                </div>
                             )}
+                            {subtasks.map((subtask) => (
+                                <SubtaskPreviewCard key={subtask.id} subtask={subtask} parent={task} onOpen={actions.openTask} />
+                            ))}
                         </div>
                     )
                 })}
+                {drop?.beforeId === null && <DropLine />}
 
                 {/* Add Task Form */}
-                {isAddingTask ? (
-                    <div className="bg-white/5 border border-white/10 rounded-lg p-3">
+                {newTaskTitle !== null ? (
+                    <form
+                        className="bg-white/5 border border-white/10 rounded-lg p-3"
+                        onSubmit={(event) => {
+                            event.preventDefault()
+                            void submitNewTask()
+                        }}
+                    >
                         <input
                             type="text"
                             placeholder="Nombre de la tarea"
+                            aria-label="Nombre de la tarea"
                             value={newTaskTitle}
-                            onChange={(e) => onNewTaskChange(e.target.value)}
+                            onChange={(e) => setNewTaskTitle(e.target.value)}
                             onKeyDown={(e) => {
-                                if (e.key === "Enter") onNewTaskSubmit()
-                                if (e.key === "Escape") onNewTaskCancel()
+                                if (e.key === "Escape") setNewTaskTitle(null)
                             }}
-                            disabled={isCreatingTask}
                             autoFocus
-                            className="w-full bg-transparent text-sm text-white placeholder:text-white/40 outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                            className="w-full bg-transparent text-sm text-white placeholder:text-white/40 outline-none"
                         />
                         <div className="flex items-center gap-2 mt-2">
                             <button
-                                onClick={onNewTaskSubmit}
-                                disabled={!newTaskTitle.trim() || isCreatingTask}
-                                className="px-3 py-1 text-xs font-medium rounded bg-quepia-cyan text-black disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
+                                type="submit"
+                                disabled={!newTaskTitle.trim()}
+                                className="px-3 py-1 text-xs font-medium rounded bg-quepia-cyan text-black disabled:opacity-50 disabled:cursor-not-allowed"
                             >
-                                {isCreatingTask && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                                {isCreatingTask ? "Agregando..." : "Agregar"}
+                                Agregar
                             </button>
                             <button
-                                onClick={onNewTaskCancel}
-                                disabled={isCreatingTask}
+                                type="button"
+                                onClick={() => setNewTaskTitle(null)}
                                 className="px-3 py-1 text-xs font-medium rounded text-white/60 hover:text-white"
                             >
                                 Cancelar
                             </button>
                         </div>
-                    </div>
+                    </form>
                 ) : (
                     <button
-                        onClick={onAddTaskClick}
-                        className="w-full flex items-center gap-2 rounded-xl border border-dashed border-[#1f3d42] bg-[#0d1215] px-3 py-2.5 text-sm text-[#39e8e5] transition-colors hover:border-[#2c6a70] hover:bg-[#10181d]"
+                        type="button"
+                        onClick={() => setNewTaskTitle("")}
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm text-white/45 transition-colors hover:bg-white/[0.04] hover:text-white/80"
                     >
                         <Plus className="h-4 w-4" />
                         <span>Agregar tarea</span>
                     </button>
                 )}
             </div>
-        </div>
-    )
-}
-
-interface TaskCardProps {
-    task: Task & { assignee?: SistemaUser | null }
-    isChild?: boolean
-    isLastChild?: boolean
-    hasMoreSiblings?: boolean
-    hasChildren?: boolean
-    parentTask?: Task
-    onClick?: () => void
-    onDragStart: (e: React.DragEvent) => void
-    onDragEnd: () => void
-    isDragging: boolean
-    onToggleComplete?: (taskId: string) => void
-    isEditing?: boolean
-    onSaveEdit?: (updates: Partial<Task>) => void
-    onCancelEdit?: () => void
-    userId?: string
-    onAssetsUploaded?: () => void
-}
-
-interface SubtaskPreviewCardProps {
-    subtask: Subtask
-    parentTitle?: string
-    parentDescription?: string | null
-    onClick?: () => void
-}
-
-const DAY_IN_MS = 24 * 60 * 60 * 1000
-
-function parseTaskDate(value: string): Date {
-    // Date-only values from Postgres (YYYY-MM-DD) must stay in local day.
-    if (value.includes("T")) return new Date(value)
-    return new Date(`${value}T12:00:00`)
-}
-
-function startOfLocalDay(date: Date): Date {
-    return new Date(date.getFullYear(), date.getMonth(), date.getDate())
-}
-
-// --- Card design tokens -----------------------------------------------------
-// Flat surfaces, 1px borders and a hover that only shifts background/border.
-// No elevation or translate: cards must read as rows of a list, not floating chips.
-const CARD_BASE =
-    "group relative cursor-pointer rounded-lg border px-3 py-2.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[rgba(42,231,228,0.45)]"
-const CARD_SURFACE = "border-white/[0.07] bg-[#141619] hover:border-white/[0.14] hover:bg-[#191c21]"
-const CARD_SURFACE_NESTED = "border-white/[0.06] bg-[#111316] hover:border-white/[0.12] hover:bg-[#16191d]"
-// Tree rail for nested cards (children and subtasks).
-const CARD_NESTED_LAYOUT =
-    "ml-5 w-[calc(100%-20px)] before:absolute before:inset-y-0 before:-left-3 before:w-px before:bg-white/[0.09]"
-const META_ROW = "mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] leading-none text-white/40"
-const GHOST_ACTION =
-    "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-white/35 opacity-0 transition-all duration-150 hover:bg-white/[0.07] hover:text-quepia-cyan focus-visible:opacity-100 group-hover:opacity-100"
-
-const PRIORITY_LEVELS: Record<Priority, number> = { P1: 3, P2: 3, P3: 2, P4: 1 }
-
-/** Linear-style priority glyph: three bars filled up to the priority level. */
-function PriorityGlyph({ priority }: { priority: Priority }) {
-    const level = PRIORITY_LEVELS[priority] ?? 1
-    const color = PRIORITY_COLORS[priority]
-    return (
-        <span
-            className="inline-flex items-end gap-[2px]"
-            title={`Prioridad: ${PRIORITY_LABELS[priority]}`}
-            aria-label={`Prioridad ${PRIORITY_LABELS[priority]}`}
-        >
-            {[0, 1, 2].map((i) => (
-                <span
-                    key={i}
-                    className="w-[3px] rounded-[1px]"
-                    style={{
-                        height: `${4 + i * 2.5}px`,
-                        backgroundColor: i < level ? color : "rgba(255,255,255,0.16)"
-                    }}
-                />
-            ))}
-        </span>
-    )
-}
-
-/** Renders *emphasis* markers inside a task title. */
-function renderTaskTitle(title: string) {
-    return title.split(/(\*[^*]+\*)/).map((part, i) => {
-        if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
-            return (
-                <span key={i} className="font-semibold text-quepia-cyan">
-                    {part.slice(1, -1)}
-                </span>
-            )
-        }
-        return <span key={i}>{part}</span>
-    })
-}
-
-function SubtaskPreviewCard({ subtask, parentTitle, parentDescription, onClick }: SubtaskPreviewCardProps) {
-    const context = parentTitle || parentDescription
-
-    return (
-        <div
-            onClick={onClick}
-            className={cn(
-                CARD_BASE,
-                CARD_SURFACE_NESTED,
-                CARD_NESTED_LAYOUT,
-                subtask.completed && "opacity-55"
-            )}
-        >
-            <div className="flex items-start gap-2.5">
-                <div className="mt-[1px] shrink-0">
-                    {subtask.completed ? (
-                        <CheckCircle2 className="h-[15px] w-[15px] text-white/30" />
-                    ) : (
-                        <Circle className="h-[15px] w-[15px] text-white/25 transition-colors group-hover:text-quepia-cyan/60" />
-                    )}
-                </div>
-
-                <div className="min-w-0 flex-1">
-                    <p className={cn(
-                        "text-[13px] font-medium leading-[1.35]",
-                        subtask.completed ? "text-white/40 line-through decoration-white/20" : "text-white/85"
-                    )}>
-                        {subtask.titulo}
-                    </p>
-                    {context && (
-                        <p className="mt-0.5 truncate text-[11px] leading-none text-white/30">{context}</p>
-                    )}
-                    <div className={META_ROW}>
-                        <span className="inline-flex items-center gap-1 text-white/30">
-                            <GitBranch className="h-3 w-3" />
-                            Subtarea
-                        </span>
-                    </div>
-                </div>
-
-                <button
-                    onClick={(e) => {
-                        e.stopPropagation()
-                        onClick?.()
-                    }}
-                    className={GHOST_ACTION}
-                    title="Subir assets"
-                    aria-label="Subir assets"
-                >
-                    <CloudUpload className="h-3.5 w-3.5" />
-                </button>
-            </div>
-        </div>
-    )
-}
-
-const TaskCard = React.memo(function TaskCard({
-    task,
-    isChild,
-    isLastChild,
-    hasMoreSiblings,
-    hasChildren,
-    parentTask,
-    onClick,
-    onDragStart,
-    onDragEnd,
-    isDragging,
-    onToggleComplete,
-    isEditing,
-    onSaveEdit,
-    onCancelEdit,
-    userId,
-    onAssetsUploaded
-}: TaskCardProps) {
-    const [editTitle, setEditTitle] = useState(task.titulo)
-    const [editPriority, setEditPriority] = useState<Priority>(task.priority || "P4")
-    const [editDeadlineDate, setEditDeadlineDate] = useState(getTaskDeadlineDateKey(task) || "")
-    const [uploadQueue, setUploadQueue] = useState<UploadProgressUpdate[]>([])
-    const [isFileDragOver, setIsFileDragOver] = useState(false)
-    const fileInputRef = useRef<HTMLInputElement>(null)
-
-    const handleSave = (e: React.MouseEvent) => {
-        e.stopPropagation()
-        onSaveEdit?.({
-            titulo: editTitle,
-            priority: editPriority,
-            deadline: toTaskDeadlineTimestamp(editDeadlineDate)
-        })
-    }
-
-    const handleCancel = (e: React.MouseEvent) => {
-        e.stopPropagation()
-        onCancelEdit?.()
-        // Reset fields
-        setEditTitle(task.titulo)
-        setEditPriority(task.priority || "P4")
-        setEditDeadlineDate(getTaskDeadlineDateKey(task) || "")
-    }
-
-    const updateUploadQueue = (update: UploadProgressUpdate) => {
-        setUploadQueue((prev) => {
-            const idx = prev.findIndex((u) => u.id === update.id)
-            if (idx === -1) return [...prev, update]
-            const next = [...prev]
-            next[idx] = { ...next[idx], ...update }
-            return next
-        })
-    }
-
-    const handleFilesUpload = async (files: FileList | File[]) => {
-        if (!userId) return
-        const list = Array.from(files || [])
-        if (list.length === 0) return
-
-        for (const file of list) {
-            try {
-                await uploadAssetFile({
-                    file,
-                    taskId: task.id,
-                    projectId: task.project_id,
-                    userId,
-                    onProgress: updateUploadQueue,
-                })
-            } catch (err: unknown) {
-                updateUploadQueue({
-                    id: `${file.name}-${Date.now()}`,
-                    fileName: file.name,
-                    percent: 0,
-                    stage: "error",
-                    message: err instanceof Error ? err.message : "Error subiendo archivo",
-                })
-            }
-        }
-
-        onAssetsUploaded?.()
-    }
-
-    const priority = (task.priority as Priority) || "P4"
-
-    if (isEditing) {
-        return (
-            <div
-                className={cn(
-                    "w-full cursor-default rounded-lg border border-white/[0.12] bg-[#16191d] p-3 text-left ring-1 ring-[rgba(42,231,228,0.18)]",
-                    isChild && "ml-5 w-[calc(100%-20px)]"
-                )}
-                onClick={(e) => e.stopPropagation()}
-                onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                        e.stopPropagation()
-                        onCancelEdit?.()
-                    }
-                }}
-            >
-                <input
-                    type="text"
-                    value={editTitle}
-                    onChange={(e) => setEditTitle(e.target.value)}
-                    className="mb-3 w-full border-none bg-transparent p-0 text-[13.5px] font-medium leading-[1.35] text-white outline-none placeholder:text-white/25"
-                    placeholder="Nombre de la tarea"
-                    autoFocus
-                />
-
-                <div className="mb-3 flex items-center gap-2">
-                    <select
-                        value={editPriority}
-                        onChange={(e) => setEditPriority(e.target.value as Priority)}
-                        className="cursor-pointer appearance-none rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] text-white/75 outline-none transition-colors hover:bg-white/[0.08]"
-                    >
-                        {Object.entries(PRIORITY_LABELS).map(([key, label]) => (
-                            <option key={key} value={key} className="bg-[#16191d]">
-                                {label}
-                            </option>
-                        ))}
-                    </select>
-
-                    <input
-                        type="date"
-                        value={editDeadlineDate}
-                        onChange={(e) => setEditDeadlineDate(e.target.value)}
-                        className="cursor-pointer rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] text-white/75 outline-none transition-colors hover:bg-white/[0.08] [color-scheme:dark]"
-                    />
-                </div>
-
-                <div className="flex justify-end gap-2 border-t border-white/[0.06] pt-2.5">
-                    <button
-                        onClick={handleCancel}
-                        className="rounded-md px-2.5 py-1.5 text-[11px] text-white/50 transition-colors hover:bg-white/[0.06] hover:text-white/80"
-                    >
-                        Cancelar
-                    </button>
-                    <button
-                        onClick={handleSave}
-                        className="rounded-md bg-quepia-cyan px-3 py-1.5 text-[11px] font-medium text-black transition-opacity hover:opacity-90"
-                    >
-                        Guardar
-                    </button>
-                </div>
-            </div>
-        )
-    }
-
-    const todayStart = startOfLocalDay(new Date())
-    const deadlineDate = getTaskDeadlineDateKey(task)
-    const dueDayOffset = deadlineDate
-        ? Math.round((startOfLocalDay(parseTaskDate(deadlineDate)).getTime() - todayStart.getTime()) / DAY_IN_MS)
-        : null
-    const isOverdue = dueDayOffset !== null && dueDayOffset < 0 && !task.completed
-    const isDueSoon = dueDayOffset !== null && dueDayOffset >= 0 && dueDayOffset <= 2 && !task.completed
-
-    const formatDueDate = (offset: number, date: Date) => {
-        if (offset === 0) return "Hoy"
-        if (offset === 1) return "Mañana"
-        if (offset === -1) return "Ayer"
-        return date.toLocaleDateString("es-AR", { day: "numeric", month: "short" })
-    }
-
-    // Structured briefs start with an uppercase heading; show the first real lines instead.
-    const descriptionSummary = task.descripcion ? descriptionPreview(task.descripcion) : ""
-
-    const assets = Array.isArray(task.assets) ? task.assets : []
-    const assetThumbs = assets.map(a => a.thumbnail_url).filter(Boolean).slice(0, 4) as string[]
-    const pendingAssets = assets.filter(a => a.approval_status === "pending_review").length
-    const changesRequestedAssets = assets.filter(a => a.approval_status === "changes_requested").length
-    const approvedAssets = assets.filter(a => ["approved_internal", "approved_final", "published"].includes(a.approval_status)).length
-    const hasCarousel = assets.some(a => a.asset_type === "carousel")
-    const hasReel = assets.some(a => a.asset_type === "reel")
-
-    const taskTypeMetadata = task.type_metadata && typeof task.type_metadata === "object"
-        ? (task.type_metadata as Record<string, unknown>)
-        : null
-    const youtubeMeta = taskTypeMetadata?.youtube && typeof taskTypeMetadata.youtube === "object"
-        ? (taskTypeMetadata.youtube as Record<string, unknown>)
-        : null
-    const youtubeThumbUrl = youtubeMeta && typeof youtubeMeta.thumbnail_url === "string" ? youtubeMeta.thumbnail_url : null
-    const youtubePublishedUrl = youtubeMeta && typeof youtubeMeta.published_url === "string" ? youtubeMeta.published_url : null
-    const youtubeSourceUrl = youtubeMeta && typeof youtubeMeta.source_url === "string" ? youtubeMeta.source_url : null
-
-    // Breadcrumb shown above the title when the task hangs from a parent.
-    const parentLabel = task.parent_task?.titulo || parentTask?.titulo || (task.parent_task_id ? "Subtarea" : null)
-    const visibleLabels = task.labels?.slice(0, 2) ?? []
-    const extraLabels = (task.labels?.length ?? 0) - visibleLabels.length
-
-    return (
-        <div
-            draggable
-            onDragStart={onDragStart}
-            onDragEnd={onDragEnd}
-            onClick={onClick}
-            onDragOver={(e) => {
-                if (!userId) return
-                const hasFiles = Array.from(e.dataTransfer?.types || []).includes("Files")
-                if (hasFiles) {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    setIsFileDragOver(true)
-                }
-            }}
-            onDragLeave={() => setIsFileDragOver(false)}
-            onDrop={(e) => {
-                if (!userId) return
-                const hasFiles = Array.from(e.dataTransfer?.types || []).includes("Files")
-                if (!hasFiles) return
-                e.preventDefault()
-                e.stopPropagation()
-                setIsFileDragOver(false)
-                handleFilesUpload(e.dataTransfer.files)
-            }}
-            className={cn(
-                CARD_BASE,
-                isChild ? cn(CARD_SURFACE_NESTED, CARD_NESTED_LAYOUT) : CARD_SURFACE,
-                isDragging && "opacity-40 border-[rgba(42,231,228,0.45)]",
-                task.completed && "opacity-55",
-                // Overdue is the only state that earns a full-height accent rail.
-                isOverdue && "after:absolute after:inset-y-2 after:left-0 after:w-[2px] after:rounded-r-full after:bg-red-500/70",
-                isFileDragOver && "border-[#2ae7e4] bg-[rgba(42,231,228,0.08)]"
-            )}
-        >
-            {isFileDragOver && (
-                <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg border border-dashed border-[rgba(42,231,228,0.6)] bg-[#0a0a0a]/80">
-                    <div className="flex items-center gap-1.5 text-[11px] text-white/75">
-                        <CloudUpload className="h-3.5 w-3.5 text-quepia-cyan" />
-                        Soltá para subir assets
-                    </div>
-                </div>
-            )}
-
-            <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
-                className="hidden"
-                onChange={(e) => {
-                    if (e.target.files) handleFilesUpload(e.target.files)
-                }}
-            />
-
-            <div className="flex items-start gap-2.5">
-                {/* Complete toggle — neutral by default so it never competes with the title. */}
-                <button
-                    onClick={(e) => {
-                        e.stopPropagation()
-                        onToggleComplete?.(task.id)
-                    }}
-                    className="group/check mt-[1px] shrink-0"
-                    title={task.completed ? "Marcar como pendiente" : "Marcar como completada"}
-                    aria-label={task.completed ? "Marcar como pendiente" : "Marcar como completada"}
-                >
-                    {task.completed ? (
-                        <div className="flex h-[15px] w-[15px] items-center justify-center rounded-full bg-white/20">
-                            <Check className="h-2.5 w-2.5 text-white/80" />
-                        </div>
-                    ) : (
-                        <div className="flex h-[15px] w-[15px] items-center justify-center rounded-full border border-white/25 transition-colors group-hover/check:border-quepia-cyan group-hover/check:bg-[rgba(42,231,228,0.12)]">
-                            <Check className="h-2 w-2 text-quepia-cyan opacity-0 transition-opacity group-hover/check:opacity-100" />
-                        </div>
-                    )}
-                </button>
-
-                <div className="min-w-0 flex-1">
-                    {parentLabel && (
-                        <div className="mb-1 flex items-center gap-1 text-[11px] leading-none text-white/30">
-                            <GitBranch className="h-3 w-3 shrink-0" />
-                            <span className="truncate" title={parentLabel}>{parentLabel}</span>
-                        </div>
-                    )}
-
-                    <p className={cn(
-                        "text-[13.5px] font-medium leading-[1.35]",
-                        task.completed ? "text-white/40 line-through decoration-white/20" : "text-white/90"
-                    )}>
-                        {renderTaskTitle(task.titulo)}
-                    </p>
-
-                    {descriptionSummary && (
-                        <p className="mt-1 line-clamp-2 text-[12px] font-normal leading-[1.45] text-white/40">
-                            {descriptionSummary}
-                        </p>
-                    )}
-
-                    {/* Media preview: YouTube frame wins over the asset strip. */}
-                    {youtubeThumbUrl ? (
-                        <div className="mt-2 overflow-hidden rounded-md border border-white/[0.07] bg-black/30">
-                            <img
-                                src={youtubeThumbUrl}
-                                alt=""
-                                className="h-20 w-full object-cover"
-                                loading="lazy"
-                            />
-                        </div>
-                    ) : assetThumbs.length > 0 && (
-                        <div className="mt-2 flex items-center gap-1">
-                            {assetThumbs.map((url, idx) => (
-                                <div
-                                    key={`${url}-${idx}`}
-                                    className="relative h-7 w-7 overflow-hidden rounded-[5px] border border-white/[0.08] bg-white/[0.04]"
-                                >
-                                    <img src={url} alt="" className="h-full w-full object-cover" loading="lazy" />
-                                    {idx === 0 && (hasCarousel || hasReel) && (
-                                        <span className="absolute bottom-0 right-0 flex h-3 w-3 items-center justify-center rounded-tl-[4px] bg-black/70">
-                                            {hasCarousel
-                                                ? <LayoutGrid className="h-2 w-2 text-white/70" />
-                                                : <GitBranch className="h-2 w-2 text-white/70" />}
-                                        </span>
-                                    )}
-                                </div>
-                            ))}
-                            {assets.length > assetThumbs.length && (
-                                <span className="ml-0.5 text-[10px] text-white/30">+{assets.length - assetThumbs.length}</span>
-                            )}
-                        </div>
-                    )}
-
-                    {/* Metadata: one flat row, colour reserved for what needs action. */}
-                    <div className={META_ROW}>
-                        {priority !== "P4" && <PriorityGlyph priority={priority} />}
-
-                        {deadlineDate && dueDayOffset !== null && (
-                            <span
-                                className={cn(
-                                    "inline-flex items-center gap-1",
-                                    isOverdue ? "font-medium text-red-400" : isDueSoon ? "text-amber-400" : "text-white/40"
-                                )}
-                                title={parseTaskDate(deadlineDate).toLocaleDateString("es-AR", { day: "numeric", month: "long", year: "numeric" })}
-                            >
-                                <Calendar className="h-3 w-3" />
-                                {formatDueDate(dueDayOffset, parseTaskDate(deadlineDate))}
-                            </span>
-                        )}
-
-                        {task.task_type && (
-                            <span className="inline-flex items-center gap-1.5 text-white/45">
-                                <span
-                                    className="h-1.5 w-1.5 rounded-full"
-                                    style={{ backgroundColor: TASK_TYPE_COLORS[task.task_type as TaskType] }}
-                                />
-                                {TASK_TYPE_LABELS[task.task_type as TaskType]}
-                            </span>
-                        )}
-
-                        {assets.length > 0 && (
-                            <span className="inline-flex items-center gap-1 text-white/40" title={`${assets.length} asset(s) · ${approvedAssets} aprobado(s)`}>
-                                <Paperclip className="h-3 w-3" />
-                                {assets.length}
-                            </span>
-                        )}
-
-                        {/* A single review signal: blockers first, then pending. */}
-                        {changesRequestedAssets > 0 ? (
-                            <span className="inline-flex items-center gap-1 text-red-400/85" title="Assets con cambios pedidos">
-                                <span className="h-1.5 w-1.5 rounded-full bg-red-400/85" />
-                                {changesRequestedAssets}
-                            </span>
-                        ) : pendingAssets > 0 ? (
-                            <span className="inline-flex items-center gap-1 text-amber-400/85" title="Assets esperando revisión">
-                                <span className="h-1.5 w-1.5 rounded-full bg-amber-400/85" />
-                                {pendingAssets}
-                            </span>
-                        ) : assets.length > 0 && approvedAssets === assets.length ? (
-                            <Check className="h-3 w-3 text-emerald-400/80" aria-label="Assets aprobados" />
-                        ) : null}
-
-                        {visibleLabels.map((label, i) => (
-                            <span key={i} className="rounded border border-white/[0.09] px-1.5 py-px text-[10px] leading-[14px] text-white/45">
-                                {label}
-                            </span>
-                        ))}
-                        {extraLabels > 0 && (
-                            <span className="text-[10px] text-white/30">+{extraLabels}</span>
-                        )}
-
-                        {task.estimated_hours && (
-                            <span className="font-mono text-[10px] text-white/30">{task.estimated_hours}h</span>
-                        )}
-
-                        {task.link && <Link2 className="h-3 w-3 text-white/30" aria-label="Tiene enlace" />}
-
-                        {(youtubePublishedUrl || youtubeSourceUrl) && (
-                            <span className="text-[10px] font-medium text-red-400/70">YouTube</span>
-                        )}
-                    </div>
-
-                    {uploadQueue.length > 0 && (
-                        <div className="mt-2 space-y-1.5">
-                            {uploadQueue.slice(0, 2).map((u) => (
-                                <div key={u.id}>
-                                    <div className="mb-1 flex items-center justify-between text-[10px] leading-none text-white/40">
-                                        <span className="max-w-[150px] truncate">{u.fileName || u.id}</span>
-                                        <span>{u.stage === "error" ? "Error" : `${u.percent}%`}</span>
-                                    </div>
-                                    <div className="h-[3px] w-full overflow-hidden rounded-full bg-white/[0.07]">
-                                        <div
-                                            className={cn(
-                                                "h-full transition-all",
-                                                u.stage === "error" ? "bg-red-400/70" : "bg-quepia-cyan"
-                                            )}
-                                            style={{ width: `${Math.min(100, Math.max(0, u.percent))}%` }}
-                                        />
-                                    </div>
-                                </div>
-                            ))}
-                            {uploadQueue.length > 2 && (
-                                <div className="text-[10px] text-white/30">+{uploadQueue.length - 2} más</div>
-                            )}
-                        </div>
-                    )}
-                </div>
-
-                {/* Trailing rail: hover-only actions, then the persistent assignee. */}
-                <div className="flex shrink-0 items-center gap-1">
-                    {userId && (
-                        <button
-                            onClick={(e) => {
-                                e.stopPropagation()
-                                fileInputRef.current?.click()
-                            }}
-                            className={GHOST_ACTION}
-                            title="Subir assets"
-                            aria-label="Subir assets"
-                        >
-                            <CloudUpload className="h-3.5 w-3.5" />
-                        </button>
-                    )}
-
-                    {task.assignee && (
-                        <UserAvatar
-                            name={task.assignee.nombre}
-                            avatarUrl={task.assignee.avatar_url}
-                            size={20}
-                            fontSize={9}
-                            className="border border-black/30"
-                        />
-                    )}
-                </div>
-            </div>
-        </div>
+        </section>
     )
 })

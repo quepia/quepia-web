@@ -1,172 +1,279 @@
 "use client"
 
-import { useState, useRef, useEffect } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import {
-    MoreHorizontal,
-    Copy,
-    Trash2,
-    Calendar,
-    Flag,
-    ArrowUp,
     ArrowDown,
-    Link2,
+    ArrowUp,
+    Check,
+    ChevronLeft,
+    ChevronRight,
+    Columns3,
+    Copy,
     CornerUpRight,
-    Edit3
+    Edit3,
+    Flag,
+    Link2,
+    Maximize2,
+    Trash2,
 } from "lucide-react"
-import type { Task, Priority } from "@/types/sistema"
+import type { Column, Priority, Task } from "@/types/sistema"
 import { PRIORITY_COLORS, PRIORITY_LABELS } from "@/types/sistema"
+import { cn } from "@/lib/sistema/utils"
+import { useToast } from "@/components/ui/toast-provider"
+
+export interface TaskMenuAnchor {
+    x: number
+    y: number
+    /** Elemento que recupera el foco al cerrar. */
+    trigger?: HTMLElement | null
+}
 
 interface TaskContextMenuProps {
     task: Task
-    children: React.ReactNode
+    anchor: TaskMenuAnchor
+    columns: Pick<Column, "id" | "nombre">[]
+    onClose: () => void
+    onOpen: (task: Task) => void
+    onQuickEdit: (task: Task) => void
+    onMoveToColumn: (task: Task, columnId: string) => void
+    /** Solo con orden manual. Sin función, la opción aparece deshabilitada. */
+    reorder?: { up?: () => void; down?: () => void }
+    onPriorityChange: (task: Task, priority: Priority) => void
     onDuplicate: (task: Task) => void
-    onDelete: (taskId: string) => void
-    onUpdate: (taskId: string, updates: Partial<Task>) => void
-    onEdit: (task: Task) => void
-    onQuickEdit?: (task: Task) => void
     onSendForReview?: (task: Task) => void
+    onDelete: (task: Task) => void
 }
+
+const EDGE = 8
+const ITEM =
+    "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-white/85 outline-none transition-colors hover:bg-white/10 focus-visible:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35 [@media(pointer:coarse)]:py-2.5"
+const ICON = "h-4 w-4 shrink-0 text-white/50"
 
 export function TaskContextMenu({
     task,
-    children,
-    onDuplicate,
-    onDelete,
-    onUpdate,
-    onEdit,
+    anchor,
+    columns,
+    onClose,
+    onOpen,
     onQuickEdit,
-    onSendForReview
+    onMoveToColumn,
+    reorder,
+    onPriorityChange,
+    onDuplicate,
+    onSendForReview,
+    onDelete,
 }: TaskContextMenuProps) {
-    const [isOpen, setIsOpen] = useState(false)
-    const [position, setPosition] = useState({ x: 0, y: 0 })
+    const { toast } = useToast()
     const menuRef = useRef<HTMLDivElement>(null)
+    const [page, setPage] = useState<"main" | "columns">("main")
+    const [position, setPosition] = useState<{ left: number; top: number } | null>(null)
 
-    const handleContextMenu = (e: React.MouseEvent) => {
-        e.preventDefault()
-        e.stopPropagation()
-        setPosition({ x: e.clientX, y: e.clientY })
-        setIsOpen(true)
-    }
+    const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") || [])
 
-    // Close on click outside
+    // Medir antes de pintar: el menú nunca queda cortado por el borde de la pantalla.
+    useLayoutEffect(() => {
+        const menu = menuRef.current
+        if (!menu) return
+        const { width, height } = menu.getBoundingClientRect()
+        setPosition({
+            left: Math.max(EDGE, Math.min(anchor.x, window.innerWidth - width - EDGE)),
+            top: Math.max(EDGE, Math.min(anchor.y, window.innerHeight - height - EDGE)),
+        })
+    }, [anchor, page])
+
+    // Recién con posición deja de estar oculto: antes no puede recibir el foco.
+    const isPlaced = position !== null
     useEffect(() => {
-        const handleClick = (e: MouseEvent) => {
-            if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-                setIsOpen(false)
-            }
-        }
-        if (isOpen) {
-            document.addEventListener("click", handleClick)
-        }
-        return () => document.removeEventListener("click", handleClick)
-    }, [isOpen])
+        if (isPlaced) items()[0]?.focus({ preventScroll: true })
+    }, [page, isPlaced])
 
-    const handlePriorityChange = (priority: Priority) => {
-        onUpdate(task.id, { priority })
-        setIsOpen(false)
+    useEffect(() => {
+        const closeOutside = (event: Event) => {
+            if (!menuRef.current?.contains(event.target as Node)) onClose()
+        }
+        document.addEventListener("pointerdown", closeOutside, true)
+        document.addEventListener("scroll", closeOutside, true)
+        window.addEventListener("resize", onClose)
+        return () => {
+            document.removeEventListener("pointerdown", closeOutside, true)
+            document.removeEventListener("scroll", closeOutside, true)
+            window.removeEventListener("resize", onClose)
+        }
+    }, [onClose])
+
+    const closeAndRestoreFocus = () => {
+        onClose()
+        anchor.trigger?.focus({ preventScroll: true })
     }
 
-    const copyLink = () => {
-        // Assuming there will be a route like /sistema/task/[id] or just a query param
-        const url = `${window.location.origin}/sistema?taskId=${task.id}`
-        navigator.clipboard.writeText(url)
-        setIsOpen(false)
-        // You might want to add a toast here
+    const run = (action: () => void) => () => {
+        closeAndRestoreFocus()
+        action()
     }
 
-    return (
-        <div onContextMenu={handleContextMenu}>
-            {children}
-            {isOpen && (
-                <div
-                    ref={menuRef}
-                    className="fixed z-50 w-56 rounded-lg border border-white/10 bg-[#1a1a1a] p-1 shadow-xl text-white"
-                    style={{ top: position.y, left: position.x }}
-                    onClick={(e) => e.stopPropagation()}
-                >
-                    <div className="flex flex-col gap-0.5">
-                        <button
-                            onClick={() => { onEdit(task); setIsOpen(false) }}
-                            className="flex items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-white/10 text-left"
-                        >
-                            <Edit3 className="h-4 w-4 text-white/50" />
-                            Editar tarea
-                            <span className="ml-auto text-xs text-white/30">⌘E</span>
-                        </button>
+    const handleKeyDown = (event: React.KeyboardEvent) => {
+        event.stopPropagation()
+        if (event.key === "Escape") {
+            event.preventDefault()
+            if (page === "columns") setPage("main")
+            else closeAndRestoreFocus()
+            return
+        }
+        if (event.key === "Tab") {
+            event.preventDefault()
+            closeAndRestoreFocus()
+            return
+        }
+        const list = items()
+        const current = list.indexOf(document.activeElement as HTMLButtonElement)
+        const target = event.key === "ArrowDown" ? (current + 1) % list.length
+            : event.key === "ArrowUp" ? (current - 1 + list.length) % list.length
+                : event.key === "Home" ? 0
+                    : event.key === "End" ? list.length - 1
+                        : null
+        if (target === null) return
+        event.preventDefault()
+        list[target]?.focus()
+    }
 
-                        {onQuickEdit && (
+    const copyLink = async () => {
+        try {
+            await navigator.clipboard.writeText(`${window.location.origin}/sistema?taskId=${task.id}`)
+            toast({ title: "Enlace copiado", variant: "success" })
+        } catch {
+            toast({ title: "No se pudo copiar el enlace", description: "El navegador bloqueó el portapapeles.", variant: "error" })
+        }
+    }
+
+    return createPortal(
+        <div
+            ref={menuRef}
+            role="menu"
+            aria-label={`Acciones de ${task.titulo}`}
+            onKeyDown={handleKeyDown}
+            onContextMenu={(event) => event.preventDefault()}
+            className="fixed z-50 max-h-[calc(100dvh-16px)] w-60 overflow-y-auto rounded-lg border border-white/10 bg-[#1a1a1a] p-1 text-white"
+            style={position ?? { left: 0, top: 0, visibility: "hidden" }}
+        >
+            {page === "columns" ? (
+                <>
+                    <button type="button" role="menuitem" className={cn(ITEM, "text-white/60")} onClick={() => setPage("main")}>
+                        <ChevronLeft className={ICON} />
+                        Mover a columna
+                    </button>
+                    <div className="my-1 h-px bg-white/10" />
+                    {columns.map((column) => {
+                        const isCurrent = column.id === task.column_id
+                        return (
                             <button
-                                onClick={() => { onQuickEdit(task); setIsOpen(false) }}
-                                className="flex items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-white/10 text-left"
+                                key={column.id}
+                                type="button"
+                                role="menuitem"
+                                disabled={isCurrent}
+                                className={ITEM}
+                                onClick={run(() => onMoveToColumn(task, column.id))}
                             >
-                                <Edit3 className="h-4 w-4 text-quepia-cyan/50" />
-                                Edición Rápida
+                                <span className="min-w-0 flex-1 truncate">{column.nombre}</span>
+                                {isCurrent && <Check className="h-4 w-4 shrink-0" aria-label="Columna actual" />}
                             </button>
-                        )}
+                        )
+                    })}
+                </>
+            ) : (
+                <>
+                    <button type="button" role="menuitem" className={ITEM} onClick={run(() => onOpen(task))}>
+                        <Maximize2 className={ICON} />
+                        Abrir tarea
+                    </button>
+                    <button
+                        type="button"
+                        role="menuitem"
+                        className={ITEM}
+                        onClick={() => {
+                            // El foco pasa al formulario, no vuelve al botón.
+                            onClose()
+                            onQuickEdit(task)
+                        }}
+                    >
+                        <Edit3 className={ICON} />
+                        Edición rápida
+                    </button>
 
-                        <div className="my-1 h-px bg-white/10" />
+                    <div className="my-1 h-px bg-white/10" />
 
-                        <div className="px-2 py-1.5">
-                            <div className="mb-1 text-xs text-white/40 font-medium">Prioridad</div>
-                            <div className="flex gap-1">
-                                {(['P1', 'P2', 'P3', 'P4'] as Priority[]).map((p) => (
-                                    <button
-                                        key={p}
-                                        onClick={() => handlePriorityChange(p)}
-                                        className={`flex h-6 w-6 items-center justify-center rounded hover:bg-white/10 ${task.priority === p ? 'bg-white/10 ring-1 ring-white/20' : ''
-                                            }`}
-                                        title={PRIORITY_LABELS[p]}
-                                    >
-                                        <Flag
-                                            className="h-3.5 w-3.5"
-                                            style={{ color: PRIORITY_COLORS[p] }}
-                                        />
-                                    </button>
-                                ))}
-                            </div>
+                    <button type="button" role="menuitem" aria-haspopup="menu" className={ITEM} onClick={() => setPage("columns")}>
+                        <Columns3 className={ICON} />
+                        <span className="flex-1">Mover a columna</span>
+                        <ChevronRight className={ICON} />
+                    </button>
+                    {reorder && (
+                        <>
+                            <button type="button" role="menuitem" className={ITEM} disabled={!reorder.up} onClick={reorder.up && run(reorder.up)}>
+                                <ArrowUp className={ICON} />
+                                Subir
+                            </button>
+                            <button type="button" role="menuitem" className={ITEM} disabled={!reorder.down} onClick={reorder.down && run(reorder.down)}>
+                                <ArrowDown className={ICON} />
+                                Bajar
+                            </button>
+                        </>
+                    )}
+
+                    <div className="px-2 py-1.5">
+                        <div className="mb-1 text-xs font-medium text-white/40">Prioridad</div>
+                        <div className="flex gap-1">
+                            {(["P1", "P2", "P3", "P4"] as Priority[]).map((priority) => (
+                                <button
+                                    key={priority}
+                                    type="button"
+                                    role="menuitemradio"
+                                    aria-checked={task.priority === priority}
+                                    aria-label={`Prioridad ${PRIORITY_LABELS[priority]}`}
+                                    title={PRIORITY_LABELS[priority]}
+                                    onClick={run(() => onPriorityChange(task, priority))}
+                                    className={cn(
+                                        "flex h-7 w-7 items-center justify-center rounded outline-none hover:bg-white/10 focus-visible:bg-white/10 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10",
+                                        task.priority === priority && "bg-white/10 ring-1 ring-white/20"
+                                    )}
+                                >
+                                    <Flag className="h-3.5 w-3.5" style={{ color: PRIORITY_COLORS[priority] }} />
+                                </button>
+                            ))}
                         </div>
+                    </div>
 
-                        <div className="my-1 h-px bg-white/10" />
+                    <div className="my-1 h-px bg-white/10" />
 
-                        <button
-                            onClick={() => onDuplicate(task)}
-                            className="flex items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-white/10 text-left"
-                        >
-                            <Copy className="h-4 w-4 text-white/50" />
-                            Duplicar
-                        </button>
-
-                        <button
-                            onClick={copyLink}
-                            className="flex items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-white/10 text-left"
-                        >
-                            <Link2 className="h-4 w-4 text-white/50" />
-                            Copiar enlace
-                        </button>
-
-                        <div className="my-1 h-px bg-white/10" />
-
-                        <button
-                            onClick={() => { onSendForReview?.(task); setIsOpen(false) }}
-                            className="flex items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-white/10 text-left text-quepia-cyan/90 hover:text-quepia-cyan"
-                        >
-                            <CornerUpRight className="h-4 w-4" />
+                    <button type="button" role="menuitem" className={ITEM} onClick={run(() => onDuplicate(task))}>
+                        <Copy className={ICON} />
+                        Duplicar
+                    </button>
+                    <button type="button" role="menuitem" className={ITEM} onClick={run(() => { void copyLink() })}>
+                        <Link2 className={ICON} />
+                        Copiar enlace
+                    </button>
+                    {onSendForReview && (
+                        <button type="button" role="menuitem" className={ITEM} onClick={run(() => onSendForReview(task))}>
+                            <CornerUpRight className={ICON} />
                             Enviar a revisión
                         </button>
+                    )}
 
-                        <div className="my-1 h-px bg-white/10" />
+                    <div className="my-1 h-px bg-white/10" />
 
-                        <button
-                            onClick={() => { onDelete(task.id); setIsOpen(false) }}
-                            className="flex items-center gap-2 rounded px-2 py-1.5 text-sm text-red-400 hover:bg-red-500/10 text-left"
-                        >
-                            <Trash2 className="h-4 w-4" />
-                            Eliminar
-                            <span className="ml-auto text-xs text-red-400/50">⌘⌫</span>
-                        </button>
-                    </div>
-                </div>
+                    <button
+                        type="button"
+                        role="menuitem"
+                        className={cn(ITEM, "text-red-400 hover:bg-red-500/10 focus-visible:bg-red-500/10")}
+                        onClick={run(() => onDelete(task))}
+                    >
+                        <Trash2 className="h-4 w-4 shrink-0" />
+                        Eliminar
+                    </button>
+                </>
             )}
-        </div>
+        </div>,
+        document.body
     )
 }

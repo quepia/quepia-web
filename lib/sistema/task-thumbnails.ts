@@ -1,50 +1,77 @@
-import type { ColumnWithTasks, Task } from '@/types/sistema';
+import type { Task } from '@/types/sistema';
 
-type UrlMap = Record<string, string | null>;
+/**
+ * Miniaturas del tablero. Regla: a un cuadro de 28 px nunca va el archivo
+ * original ni un video. Si no hay miniatura generada, la tarjeta muestra un
+ * ícono según el tipo.
+ */
 
-const publicUrl = (value: unknown): string | null =>
-  typeof value === 'string' && /^https?:\/\//i.test(value) ? value : null;
+type TaskAsset = NonNullable<Task['assets']>[number];
 
-/** Keep private paths out of img src while signing, then patch only unchanged previews. */
-export function prepareTaskThumbnails(tasks: Task[]) {
-  const references = new WeakMap<object, string>();
-  const preparedTasks = tasks.map((task) => {
-    const assets = (task.assets || []).map((asset) => {
-      const path = asset.thumbnail_url;
-      const preview = { ...asset, thumbnail_url: publicUrl(path) };
-      if (typeof path === 'string' && path && !publicUrl(path)) references.set(preview, path);
-      return preview;
+const IMAGE_FILE = /\.(webp|jpe?g|png|gif|avif)$/i;
+export const MAX_CARD_THUMBNAILS = 4;
+
+/** Las firmas duran 48 h; se reutilizan 24 h para que el navegador aproveche su caché. */
+const SIGNED_URL_REUSE_MS = 24 * 60 * 60 * 1000;
+const signedUrls = new Map<string, { url: string; expiresAt: number }>();
+
+const isPublicUrl = (value: string) => /^https?:\/\//i.test(value);
+
+/** Devuelve la ruta de una miniatura generada, o null si lo que hay es un original o un video. */
+export function safeThumbnailPath(value: unknown): string | null {
+  if (typeof value !== 'string' || !value) return null;
+  return IMAGE_FILE.test(value.split(/[?#]/)[0]) ? value : null;
+}
+
+function resolvedUrl(path: string | null | undefined, now: number): string | null {
+  if (!path) return null;
+  if (isPublicUrl(path)) return path;
+  const cached = signedUrls.get(path);
+  return cached && cached.expiresAt > now ? cached.url : null;
+}
+
+const youtubePath = (task: Task) => safeThumbnailPath(task.type_metadata?.youtube?.thumbnail_path);
+
+/** Completa las miniaturas ya firmadas. Conserva la referencia si nada cambió. */
+export function applyThumbnailUrls(tasks: Task[], now = Date.now()): Task[] {
+  let anyChange = false;
+  const next = tasks.map((task) => {
+    let changed = false;
+    const assets = task.assets?.map((asset): TaskAsset => {
+      const url = resolvedUrl(asset.thumbnail_path, now);
+      if (!url || url === asset.thumbnail_url) return asset;
+      changed = true;
+      return { ...asset, thumbnail_url: url };
     });
-    const metadata = task.type_metadata;
-    const youtube = metadata?.youtube;
-    if (!youtube || typeof youtube !== 'object') return { ...task, assets };
-    const path = youtube.thumbnail_path || youtube.thumbnail_url;
-    const preview = { ...youtube, thumbnail_url: publicUrl(path) };
-    if (typeof path === 'string' && path && !publicUrl(path)) references.set(preview, path);
-    return { ...task, assets, type_metadata: { ...metadata, youtube: preview } };
+    let metadata = task.type_metadata;
+    const youtubeUrl = resolvedUrl(youtubePath(task), now);
+    if (youtubeUrl && metadata?.youtube?.thumbnail_url !== youtubeUrl) {
+      metadata = { ...metadata, youtube: { ...metadata?.youtube, thumbnail_url: youtubeUrl } };
+      changed = true;
+    }
+    if (!changed) return task;
+    anyChange = true;
+    return { ...task, assets, type_metadata: metadata };
   });
+  return anyChange ? next : tasks;
+}
 
-  function hydrate(columns: ColumnWithTasks[], urls: UrlMap): ColumnWithTasks[] {
-    return columns.map((column) => ({
-      ...column,
-      tasks: column.tasks.map((task) => {
-        const assets = (task.assets || []).map((asset) => {
-          const path = references.get(asset);
-          const url = path ? publicUrl(urls[path]) : null;
-          return url ? { ...asset, thumbnail_url: url } : asset;
-        });
-        const metadata = task.type_metadata;
-        const youtube = metadata?.youtube;
-        const path = youtube && typeof youtube === 'object' ? references.get(youtube) : undefined;
-        const url = path ? publicUrl(urls[path]) : null;
-        return {
-          ...task,
-          assets,
-          ...(url ? { type_metadata: { ...metadata, youtube: { ...youtube, thumbnail_url: url } } } : {}),
-        };
-      }),
-    }));
+/** Rutas privadas que la tarjeta va a mostrar y todavía no tienen una firma vigente. */
+export function pendingThumbnailPaths(tasks: Task[], now = Date.now()): string[] {
+  const paths = new Set<string>();
+  for (const task of tasks) {
+    const visible = (task.assets || []).slice(0, MAX_CARD_THUMBNAILS).map((asset) => asset.thumbnail_path);
+    for (const path of [...visible, youtubePath(task)]) {
+      if (path && !isPublicUrl(path) && !resolvedUrl(path, now)) paths.add(path);
+    }
   }
+  return [...paths];
+}
 
-  return { tasks: preparedTasks, hydrate };
+export function rememberSignedUrls(urls: Record<string, string | null>, now = Date.now()) {
+  for (const [path, url] of Object.entries(urls)) {
+    if (typeof url === 'string' && isPublicUrl(url)) {
+      signedUrls.set(path, { url, expiresAt: now + SIGNED_URL_REUSE_MS });
+    }
+  }
 }

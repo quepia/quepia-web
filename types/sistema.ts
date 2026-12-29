@@ -154,7 +154,10 @@ export interface Task {
   parent_task_id: string | null;
   parent_task?: { id: string; titulo: string } | null;
   subtasks?: Subtask[];
-  assets?: { id: string; approval_status: ApprovalStatus; asset_type?: AssetType; group_id?: string | null; group_order?: number; thumbnail_url?: string | null }[] | null;
+  assets?: { id: string; approval_status: ApprovalStatus; asset_type?: AssetType; group_id?: string | null; group_order?: number; thumbnail_url?: string | null; thumbnail_path?: string | null; file_type?: string | null }[] | null;
+  /** Solo en el tablero: tareas de las que depende. */
+  dependency_ids?: string[];
+  archived_at?: string | null;
   created_at: string;
   updated_at: string;
 }

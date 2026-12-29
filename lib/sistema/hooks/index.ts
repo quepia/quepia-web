@@ -1,9 +1,6 @@
 export { useAuth, useSistemaUsers } from './useAuth';
 export { useProjects, useArchivedProjects, useFavorites } from './useProjects';
-export {
-  useColumns,
-  useTasks,
-} from './useTasks';
+export { useBoard } from './useBoard';
 export {
   useCalendarEvents,
   useClientAccess,
