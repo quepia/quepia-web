@@ -312,7 +312,7 @@ export default function DashboardPage({
         return toWindow(today, shiftDateKey(today, 7))
     }, [activeView, calendarDate])
 
-    const { projects, deleteProject, createProject, updateProject, refresh: refreshProjects, loading: projectsLoading } = useProjects(user?.id)
+    const { projects, setProjectArchived, createProject, updateProject, refresh: refreshProjects, loading: projectsLoading } = useProjects(user?.id)
     const { tasks: allTasks, loading: allTasksLoading, error: allTasksError, refresh: refreshAllTasks, updateTask } = useAllTasks(user?.id)
     const calendarMonth = `${calendarDate.getFullYear()}-${String(calendarDate.getMonth() + 1).padStart(2, "0")}`
     const calendarTaskIds = useMemo(() => allTasks
@@ -538,11 +538,15 @@ export default function DashboardPage({
         })
     }, [updateDashboardUrl])
 
-    const handleDeleteProject = async (projectId: string) => {
-        await deleteProject(projectId)
-        if (activeProjectId === projectId) {
+    const handleArchiveProject = async (projectId: string, archived: boolean) => {
+        const error = await setProjectArchived(projectId, archived)
+        if (error) return error
+        void refreshAllTasks()
+        void refreshAllEvents()
+        if (archived && activeProjectId === projectId) {
             handleViewChange("dashboard")
         }
+        return null
     }
 
     const handleEditProject = (projectId: string) => {
@@ -1281,7 +1285,7 @@ export default function DashboardPage({
                 onProjectChange={handleSidebarProjectChange}
                 onAddProject={handleAddProjectFromSidebar}
                 onEditProject={handleEditProject}
-                onDeleteProject={handleDeleteProject}
+                onArchiveProject={handleArchiveProject}
                 onManageMembers={(projectId) => setMembersProjectId(projectId)}
                 onSignOut={signOut}
                 onOpenSettings={handleOpenSettings}

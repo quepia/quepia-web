@@ -161,6 +161,7 @@ export async function handleProyectos(): Promise<string> {
     .from('sistema_projects')
     .select('id, nombre, color')
     .neq('icon', 'folder')
+    .is('archived_at', null)
     .order('nombre', { ascending: true })
 
   if (error) return `❌ Error al cargar proyectos: ${error.message}`
@@ -181,6 +182,7 @@ export async function handleTareas(args: string): Promise<string> {
     .from('sistema_projects')
     .select('id, nombre')
     .neq('icon', 'folder')
+    .is('archived_at', null)
     .ilike('nombre', `%${args.trim()}%`)
     .limit(5)
 
@@ -278,6 +280,7 @@ export async function handleNuevaTarea(
       .from('sistema_projects')
       .select('id, nombre')
       .neq('icon', 'folder')
+      .is('archived_at', null)
       .order('nombre', { ascending: true })
 
     if (!projects?.length) return '❌ No hay proyectos activos.'
@@ -297,6 +300,7 @@ export async function handleNuevaTarea(
       .from('sistema_projects')
       .select('id, nombre')
       .neq('icon', 'folder')
+      .is('archived_at', null)
       .ilike('nombre', `%${proyectoQ}%`)
       .limit(1)
 
@@ -321,6 +325,7 @@ export async function handleNuevaTarea(
     .from('sistema_projects')
     .select('id, nombre')
     .neq('icon', 'folder')
+    .is('archived_at', null)
     .ilike('nombre', `%${proyectoQ}%`)
     .limit(1)
 
@@ -1178,7 +1183,8 @@ export async function handleCalendario(): Promise<string> {
 
   const { data, error } = await supabase
     .from('sistema_calendar_events')
-    .select('id, titulo, fecha_inicio, todo_el_dia, project:sistema_projects(nombre)')
+    .select('id, titulo, fecha_inicio, todo_el_dia, project:sistema_projects!inner(nombre)')
+    .is('project.archived_at', null)
     .gte('fecha_inicio', now.toISOString())
     .lte('fecha_inicio', in4weeks.toISOString())
     .order('fecha_inicio', { ascending: true })

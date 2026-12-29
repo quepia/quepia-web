@@ -338,6 +338,7 @@ export async function checkEfemeridesNotificaciones() {
     const { data: projectRows, error: projectsError } = await admin
       .from('sistema_projects')
       .select('id, nombre, icon, parent_id')
+      .is('archived_at', null)
 
     if (projectsError) throw projectsError
 

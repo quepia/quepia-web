@@ -20,7 +20,11 @@ function loadRoute({ profile = activeProfile, authUser = { id: 'requester', emai
         select(columns) { query.columns = columns; return builder },
         eq(key, value) { query.filters.push([key, value]); return builder },
         in(key, value) { query.filters.push([key, value]); return builder },
+        is(key, value) { query.filters.push([key, value]); return builder },
         order() { return builder },
+        not() { return builder },
+        gte() { return builder },
+        lte() { return builder },
         limit() { return builder },
         single() { return builder },
         then(accept, reject) {
@@ -89,7 +93,23 @@ test('admin querying another user resolves target role and restricts tasks to ta
   })
   assert.equal((await route.get('type=tasks&userId=target&force=true')).status, 200)
   assert.equal(route.calls.filter(q => q.table === 'sistema_users').length, 2)
-  assert.deepEqual(route.calls.find(q => q.table === 'sistema_tasks').filters, [['project_id', ['target-project']]])
+  assert.deepEqual(route.calls.find(q => q.table === 'sistema_tasks').filters, [
+    ['project_id', ['target-project']],
+    ['project.archived_at', null],
+  ])
+})
+
+test('archived projects stay out of the project, task and event lists', async () => {
+  for (const [type, table, key] of [
+    ['projects', 'sistema_projects', 'archived_at'],
+    ['tasks', 'sistema_tasks', 'project.archived_at'],
+    ['events', 'sistema_calendar_events', 'project.archived_at'],
+  ]) {
+    const route = loadRoute({ resolve: (query) => query.columns === 'id' ? { data: [{ id: 'p' }], error: null } : undefined })
+    await route.get(`type=${type}&force=true`)
+    const list = route.calls.find((query) => query.table === table && query.columns !== 'id')
+    assert.ok(list.filters.some(([name, value]) => name === key && value === null), type)
+  }
 })
 
 test('admin requesting a different profile returns target instead of requester', async () => {

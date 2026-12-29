@@ -20,7 +20,7 @@ import {
     Loader2,
     MoreHorizontal,
     Pencil,
-    Trash2,
+    ArchiveRestore,
     LogOut,
     Settings,
     Book,
@@ -48,8 +48,9 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 import { VIEW_LABELS, type SistemaView } from "@/lib/sistema/navigation"
-import { useFavorites } from "@/lib/sistema/hooks"
+import { useArchivedProjects, useFavorites } from "@/lib/sistema/hooks"
 import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
+import { useConfirm } from "@/components/ui/confirm-provider"
 import { useToast } from "@/components/ui/toast-provider"
 import type { ProjectWithChildren } from "@/types/sistema"
 
@@ -134,6 +135,15 @@ const ADMIN_GROUP: NavGroup = {
     ],
 }
 
+function projectNameById(projects: ProjectWithChildren[], id: string): string {
+    for (const project of projects) {
+        if (project.id === id) return project.nombre
+        const nested = projectNameById(project.children || [], id)
+        if (nested) return nested
+    }
+    return ""
+}
+
 interface AppSidebarProps {
     userId?: string
     userName?: string
@@ -146,7 +156,8 @@ interface AppSidebarProps {
     onProjectChange?: (projectId: string) => void
     onAddProject?: () => void
     onEditProject?: (projectId: string) => void
-    onDeleteProject?: (projectId: string) => void
+    /** Archiva o restaura. Devuelve el motivo si no se pudo. */
+    onArchiveProject?: (projectId: string, archived: boolean) => Promise<string | null>
     onManageMembers?: (projectId: string) => void
     onSignOut?: () => void
     onOpenSettings?: () => void
@@ -172,7 +183,7 @@ export function AppSidebar({
     onProjectChange,
     onAddProject,
     onEditProject,
-    onDeleteProject,
+    onArchiveProject,
     onManageMembers,
     onSignOut,
     onOpenSettings,
@@ -185,7 +196,12 @@ export function AppSidebar({
     collapsed = false,
     onToggleCollapse,
 }: AppSidebarProps) {
-    const { favorites, isFavorite, addFavorite, removeFavorite } = useFavorites(userId)
+    const { favorites, isFavorite, addFavorite, removeFavorite, refresh: refreshFavorites } = useFavorites(userId)
+    const { confirm } = useConfirm()
+    const { toast } = useToast()
+    const [archivedOpen, setArchivedOpen] = useState(false)
+    const [archivingId, setArchivingId] = useState<string | null>(null)
+    const { archived, loading: archivedLoading, error: archivedError, refresh: refreshArchived } = useArchivedProjects(archivedOpen)
     const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set())
     const [contextMenu, setContextMenu] = useState<{ x: number; y: number; projectId: string } | null>(null)
     const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
@@ -342,6 +358,29 @@ export function AppSidebar({
         if (!saved) {
             toast({ title: remove ? "No se pudo quitar de favoritos" : "No se pudo agregar a favoritos", description: "Probá de nuevo en un momento.", variant: "error" })
         }
+    }
+
+    const handleArchive = async (projectId: string, nombre: string, archive: boolean) => {
+        if (!onArchiveProject || archivingId) return
+        if (archive) {
+            const accepted = await confirm({
+                title: `¿Archivar «${nombre}»?`,
+                description:
+                    "Sale de las listas, el calendario y los avisos, pero no se borra nada: lo recuperás desde «Archivados». El acceso del cliente y las publicaciones ya programadas siguen activos.",
+                confirmText: "Archivar",
+            })
+            if (!accepted) return
+        }
+
+        setArchivingId(projectId)
+        const error = await onArchiveProject(projectId, archive)
+        await Promise.all([refreshFavorites(), archivedOpen ? refreshArchived() : undefined])
+        setArchivingId(null)
+        toast(
+            error
+                ? { title: archive ? "No se pudo archivar el proyecto" : "No se pudo restaurar el proyecto", description: error, variant: "error" }
+                : { title: archive ? `«${nombre}» quedó archivado` : `«${nombre}» volvió a tus proyectos`, variant: "success" }
+        )
     }
 
     const handleGroupClick = (group: NavGroup) => {
@@ -551,6 +590,54 @@ export function AppSidebar({
             </div>
         )
     }
+
+    const renderArchived = () => (
+        <div className="mt-2">
+            <button
+                type="button"
+                onClick={() => setArchivedOpen((open) => !open)}
+                aria-expanded={archivedOpen}
+                className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-xs text-white/35 transition-colors duration-150 hover:bg-white/[0.04] hover:text-white/60 md:h-8"
+            >
+                <Archive className="h-3.5 w-3.5 shrink-0" />
+                <span className="flex-1 text-left">Archivados</span>
+                <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 transition-transform duration-200", archivedOpen && "rotate-90")} />
+            </button>
+            {archivedOpen && (
+                archivedLoading ? (
+                    <Loader2 className="mx-auto my-2 h-3.5 w-3.5 animate-spin text-white/30" />
+                ) : archivedError ? (
+                    <div className="px-2.5 py-2 text-xs text-white/45">
+                        {archivedError}{" "}
+                        <button type="button" onClick={() => void refreshArchived()} className="text-quepia-cyan hover:underline">
+                            Reintentar
+                        </button>
+                    </div>
+                ) : archived.length === 0 ? (
+                    <p className="px-2.5 py-2 text-xs text-white/30">No hay proyectos archivados.</p>
+                ) : (
+                    archived.map((project) => (
+                        <div key={project.id} className="flex h-9 items-center gap-2 rounded-lg pl-2.5 pr-1.5 text-[13px] text-white/45 md:h-8">
+                            <span className="h-2 w-2 shrink-0 rounded-full opacity-60" style={{ backgroundColor: project.color }} />
+                            <span className="min-w-0 flex-1 truncate" title={project.nombre}>{project.nombre}</span>
+                            <button
+                                type="button"
+                                onClick={() => void handleArchive(project.id, project.nombre, false)}
+                                disabled={archivingId !== null}
+                                title="Restaurar"
+                                aria-label={`Restaurar ${project.nombre}`}
+                                className="shrink-0 rounded p-1.5 text-white/40 transition-colors hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
+                            >
+                                {archivingId === project.id
+                                    ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    : <ArchiveRestore className="h-3.5 w-3.5" />}
+                            </button>
+                        </div>
+                    ))
+                )
+            )}
+        </div>
+    )
 
     const renderCollapsedProject = (project: ProjectWithChildren) => {
         const isSelected = activeProject === project.id
@@ -762,6 +849,7 @@ export function AppSidebar({
                             ) : (
                                 <div className="space-y-0.5">{projects.map((project) => renderProject(project))}</div>
                             )}
+                            {onArchiveProject && renderArchived()}
                         </>
                     )}
                 </div>
@@ -858,15 +946,13 @@ export function AppSidebar({
                     <div className="my-1 border-t border-white/[0.06]" />
                     <button
                         onClick={() => {
-                            if (confirm("¿Eliminar este proyecto y todas sus tareas?")) {
-                                onDeleteProject?.(contextMenu.projectId)
-                            }
+                            void handleArchive(contextMenu.projectId, projectNameById(projects, contextMenu.projectId), true)
                             setContextMenu(null)
                         }}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-sm text-red-400 transition-colors hover:bg-red-500/10"
+                        className="flex w-full items-center gap-2 px-3 py-2 text-sm text-white/70 transition-colors hover:bg-white/[0.06]"
                     >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Eliminar proyecto
+                        <Archive className="h-3.5 w-3.5" />
+                        Archivar proyecto
                     </button>
                 </div>
             )}

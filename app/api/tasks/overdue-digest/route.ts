@@ -109,10 +109,11 @@ export async function GET(request: Request) {
         deadline,
         due_date,
         assignee_id,
-        project:sistema_projects(id, nombre, color),
+        project:sistema_projects!inner(id, nombre, color),
         assignee:sistema_users(id, nombre, email, is_active, deleted_at)
       `)
       .eq("completed", false)
+      .is("project.archived_at", null)
       .not("assignee_id", "is", null)
       .or("deadline.not.is.null,due_date.not.is.null")
       .order("deadline", { ascending: true, nullsFirst: false })

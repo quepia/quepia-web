@@ -1,5 +1,5 @@
 export { useAuth, useSistemaUsers } from './useAuth';
-export { useProjects, useFavorites } from './useProjects';
+export { useProjects, useArchivedProjects, useFavorites } from './useProjects';
 export {
   useColumns,
   useTasks,

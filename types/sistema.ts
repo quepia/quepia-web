@@ -61,6 +61,7 @@ export interface Project {
   logo_url?: string | null;
   timezone?: string;
   resources: ProjectResource[];
+  archived_at?: string | null;
   created_at: string;
   updated_at: string;
 }

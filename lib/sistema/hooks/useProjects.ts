@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/sistema/supabase/client';
+import { describeError, UserError } from '@/lib/sistema/describe-error';
 import type {
   Project,
   ProjectInsert,
@@ -122,22 +123,30 @@ export function useProjects(userId?: string) {
     }
   };
 
-  const deleteProject = async (id: string): Promise<boolean> => {
+  /** Archiva o restaura. No borra nada. Devuelve el motivo si falla. */
+  const setProjectArchived = async (id: string, archived: boolean): Promise<string | null> => {
+    const previous = projects;
+    if (archived) setProjects((current) => withoutProject(current, id));
     try {
-      const supabase = createClient();
-      const { error: deleteError } = await supabase
+      const { data, error: updateError } = await createClient()
         .from('sistema_projects')
-        .delete()
-        .eq('id', id);
+        .update({
+          archived_at: archived ? new Date().toISOString() : null,
+          archived_by: archived ? userId : null,
+        })
+        .eq('id', id)
+        .select('id');
 
-      if (deleteError) throw deleteError;
+      if (updateError) throw updateError;
+      // La base filtra en silencio lo que el usuario no puede administrar.
+      if (!data?.length) throw new UserError('No tenés permiso para administrar este proyecto.');
 
       await fetchProjects(true);
-      return true;
+      return null;
     } catch (err) {
-      console.error('Error deleting project:', err);
-      setError(err instanceof Error ? err.message : 'Error deleting project');
-      return false;
+      console.error('Error archiving project:', err);
+      if (archived) setProjects(previous);
+      return describeError(err);
     }
   };
 
@@ -148,8 +157,42 @@ export function useProjects(userId?: string) {
     refresh: fetchProjects,
     createProject,
     updateProject,
-    deleteProject,
+    setProjectArchived,
   };
+}
+
+// Los subproyectos del que se quita pasan al primer nivel, igual que al recargar.
+function withoutProject(projects: ProjectWithChildren[], id: string): ProjectWithChildren[] {
+  return projects.flatMap((project) =>
+    project.id === id
+      ? project.children || []
+      : [{ ...project, children: withoutProject(project.children || [], id) }]
+  );
+}
+
+export type ArchivedProject = Pick<Project, 'id' | 'nombre' | 'color' | 'archived_at'>;
+
+export function useArchivedProjects(enabled: boolean) {
+  const [archived, setArchived] = useState<ArchivedProject[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    const { data, error: loadError } = await createClient()
+      .from('sistema_projects')
+      .select('id, nombre, color, archived_at')
+      .not('archived_at', 'is', null)
+      .order('archived_at', { ascending: false });
+    setError(loadError ? describeError(loadError) : null);
+    if (!loadError) setArchived(data || []);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (enabled) void refresh();
+  }, [enabled, refresh]);
+
+  return { archived, loading, error, refresh };
 }
 
 // Helper function to build tree structure
@@ -228,7 +271,7 @@ export function useFavorites(userId?: string) {
       const favProjects = (data || [])
         .map((f): ProjectWithChildren | null => {
           const project = normalizeFavoriteProject((f as FavoriteProjectRow).project);
-          if (!project) return null;
+          if (!project || project.archived_at) return null;
           return {
             ...project,
             task_count: normalizeTaskCount(project.task_count),

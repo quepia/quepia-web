@@ -267,11 +267,12 @@ async function handleGet(request: Request) {
           estimated_hours,
           task_type,
           social_copy,
-          project:sistema_projects(id, nombre, color, logo_url),
+          project:sistema_projects!inner(id, nombre, color, logo_url),
           assignee:sistema_users(id, nombre, avatar_url),
           column:sistema_columns(id, nombre)
         `)
         .in("project_id", projectIds)
+        .is("project.archived_at", null)
 
       if (from) tasksQuery = tasksQuery.gte("deadline", from)
       if (to) tasksQuery = tasksQuery.lte("deadline", to)
@@ -303,6 +304,7 @@ async function handleGet(request: Request) {
           task_count:sistema_tasks(count)
         `)
         .in("id", projectIds)
+        .is("archived_at", null)
         .order("orden", { ascending: true })
 
       if (error) {
@@ -369,9 +371,10 @@ async function handleGet(request: Request) {
           created_by,
           created_at,
           updated_at,
-          project:sistema_projects(id, nombre, color, logo_url)
+          project:sistema_projects!inner(id, nombre, color, logo_url)
         `)
         .in("project_id", projectIds)
+        .is("project.archived_at", null)
 
       if (from) {
         eventsQuery = eventsQuery.gte("fecha_inicio", from)
