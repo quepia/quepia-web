@@ -1,7 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import {
-    isDirectFirstPartySessionClaims,
     isFirstPartyProtectedPath,
     isVerifiedAdminSession,
 } from '@/lib/mcp/session-boundary';
@@ -14,6 +13,7 @@ import {
     isAuthorizedSistemaUser,
     type SistemaAccessProfile,
 } from '@/lib/sistema/auth/authorization';
+import { readVerifiedSession } from '@/lib/sistema/auth/verified-session';
 import { requiresAdminMfa } from '@/lib/sistema/auth/mfa-policy';
 import { isSameOriginMutation } from '@/lib/social/policy';
 
@@ -64,12 +64,18 @@ export async function updateSession(request: NextRequest) {
     // Refresh and verify the direct first-party session. Supabase OAuth access
     // tokens are valid user JWTs too, so privileged web/API routes must reject
     // any session that carries client_id even when getUser() succeeds.
-    const { data: claimsData } = await supabase.auth.getClaims();
-    const {
-        data: { user },
-    } = await supabase.auth.getUser();
     const pathname = request.nextUrl.pathname;
     const isProtectedPath = isFirstPartyProtectedPath(pathname);
+    const { user, claims, isDirect, profile } = await readVerifiedSession<SistemaAccessProfile & { role: string }>(
+        supabase.auth,
+        isProtectedPath
+            ? (userId) => supabase
+                .from('sistema_users')
+                .select('id, email, role, is_authorized, is_active, deleted_at')
+                .eq('id', userId)
+                .maybeSingle()
+            : null,
+    );
 
     const withSessionCookies = (response: NextResponse) => {
         supabaseResponse.cookies.getAll().forEach((cookie) => {
@@ -88,7 +94,7 @@ export async function updateSession(request: NextRequest) {
     if (
         user &&
         isProtectedPath &&
-        !isDirectFirstPartySessionClaims(claimsData?.claims)
+        !isDirect
     ) {
         return withSessionCookies(NextResponse.json(
             { error: 'OAuth client tokens are not valid web sessions' },
@@ -104,17 +110,14 @@ export async function updateSession(request: NextRequest) {
     }
 
     if (user && isProtectedPath) {
-        const { data: accessProfile, error: accessError } = await supabase
-            .from('sistema_users')
-            .select('id, email, role, is_authorized, is_active, deleted_at')
-            .eq('id', user.id)
-            .maybeSingle();
+        const accessProfile = profile?.data ?? null;
 
         if (
-            accessError ||
+            !profile ||
+            profile.error ||
             !isAuthorizedSistemaUser(
                 user,
-                accessProfile as SistemaAccessProfile | null,
+                accessProfile,
             )
         ) {
             if (pathname === '/api' || pathname.startsWith('/api/')) {
@@ -137,7 +140,7 @@ export async function updateSession(request: NextRequest) {
         }
 
         if (accessProfile?.role === 'admin' && requiresAdminMfa(pathname)
-            && !isVerifiedAdminSession(claimsData?.claims)) {
+            && !isVerifiedAdminSession(claims)) {
             const redirectTo = pathname.startsWith('/api/') ? '/sistema' : pathname + request.nextUrl.search;
             const mfaUrl = `/auth/mfa?redirectTo=${encodeURIComponent(redirectTo)}`;
             if (pathname.startsWith('/api/')) {

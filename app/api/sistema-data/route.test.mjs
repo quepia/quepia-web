@@ -7,9 +7,10 @@ const compiled = ts.transpileModule(readFileSync(new URL('./route.ts', import.me
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 
-const activeProfile = { id: 'requester', nombre: 'Tester', role: 'user', is_active: true, is_authorized: true, deleted_at: null }
+const { projectModule } = await import('../../../scripts/lib/load-project-module.mjs')
+const activeProfile = { id: 'requester', email: 'tester@example.test', nombre: 'Tester', role: 'user', is_active: true, is_authorized: true, deleted_at: null }
 
-function loadRoute({ profile = activeProfile, authUser = { id: 'requester' }, authError = null, resolve } = {}) {
+function loadRoute({ profile = activeProfile, authUser = { id: 'requester', email: 'Tester@example.test' }, authError = null, claims = authUser && { sub: authUser.id, role: 'authenticated', aal: 'aal1' }, resolve } = {}) {
   const calls = []
   let authCalls = 0
   const client = {
@@ -39,9 +40,13 @@ function loadRoute({ profile = activeProfile, authUser = { id: 'requester' }, au
     'next/cache': { unstable_cache: (callback) => callback },
     '@/lib/sistema/email-config': { getEmailFromAddress: () => '' },
     '@/lib/sistema/supabase/server': { createClient: async () => ({
-      auth: { getUser: async () => { authCalls++; return { data: { user: authUser }, error: authError } } },
+      auth: { getClaims: async () => ({ data: claims ? { claims } : null, error: null }), getUser: async () => { authCalls++; return { data: { user: authUser }, error: authError } } },
     }) },
   }
+  modules['@/lib/sistema/auth/authorization'] = projectModule('lib/sistema/auth/authorization.ts', {})
+  modules['@/lib/sistema/auth/verified-session'] = projectModule('lib/sistema/auth/verified-session.ts', {
+    '@/lib/mcp/session-boundary': projectModule('lib/mcp/session-boundary.ts', {}),
+  })
   new Function('require', 'exports', 'console', compiled)((name) => {
     assert.ok(name in modules, name)
     return modules[name]
@@ -101,7 +106,12 @@ test('admin requesting a different profile returns target instead of requester',
 test('unauthenticated, inactive, revoked and cross-user non-admin requests are denied before data queries', async () => {
   for (const [options, query, status, count] of [
     [{ authUser: null }, 'type=user', 401, 0],
-    [{ authError: { message: 'expired' } }, 'type=user', 401, 0],
+    [{ authError: { message: 'expired' } }, 'type=user', 401, 1],
+    [{ claims: { sub: 'requester', role: 'authenticated', client_id: 'oauth-client' } }, 'type=user', 403, 0],
+    [{ claims: { sub: 'requester', role: 'mcp_authenticated' } }, 'type=tasks', 403, 0],
+    [{ claims: { sub: 'someone-else', role: 'authenticated' } }, 'type=user', 403, 1],
+    [{ claims: null }, 'type=user', 403, 0],
+    [{ profile: { ...activeProfile, email: 'other@example.test' } }, 'type=user', 403, 1],
     [{ profile: { ...activeProfile, is_active: false } }, 'type=user', 403, 1],
     [{ profile: { ...activeProfile, is_authorized: false } }, 'type=tasks', 403, 1],
     [{ profile: { ...activeProfile, deleted_at: '2026-01-01' } }, 'type=user', 403, 1],

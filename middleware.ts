@@ -24,7 +24,9 @@ export const config = {
         // happens to end with a public asset extension.
         '/api',
         // These two service handlers independently require CRON_SECRET.
-        '/api/((?!internal/social/process$|internal/monthly-backups$).*)',
+        // `sistema-data` y `admin/social/*` verifican por su cuenta sesión, OAuth,
+        // usuario activo y MFA junto a la base: repetirlo acá sumaba un viaje.
+        '/api/((?!internal/social/process$|internal/monthly-backups$|sistema-data$|admin/social/).*)',
         '/sistema/:path*',
         '/admin/:path*',
         '/auth/:path*',

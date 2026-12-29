@@ -50,7 +50,7 @@ export async function GET(request: Request) {
       : query.order("created_at", { ascending: false }))
       .order("id", { ascending: true }).range(page * 100, page * 100 + 99)
     if (publications.error) throw publications.error
-    return NextResponse.json({ publications: publications.data, accounts: accounts.data, total: publications.count, page, changes: sync.changes, unverified: sync.failed })
+    return NextResponse.json({ publications: publications.data, accounts: accounts.data, total: publications.count, page, changes: sync.changes, unverified: sync.failed }, { headers: { "Cache-Control": "private, no-store" } })
   } catch (error) {
     const result = errorBody(error)
     return NextResponse.json(result.body, { status: result.status })

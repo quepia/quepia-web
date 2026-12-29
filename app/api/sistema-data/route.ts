@@ -4,6 +4,8 @@ import { Resend } from "resend"
 import { unstable_cache } from "next/cache"
 import { getEmailFromAddress } from "@/lib/sistema/email-config"
 import { createClient as createServerClient } from "@/lib/sistema/supabase/server"
+import { isAuthorizedSistemaUser, type SistemaAccessProfile } from "@/lib/sistema/auth/authorization"
+import { readVerifiedSession } from "@/lib/sistema/auth/verified-session"
 
 let resendClient: Resend | null | undefined
 
@@ -21,18 +23,6 @@ type ProjectIdRow = { id: string }
 type MemberProjectIdRow = { project_id: string }
 const SISTEMA_ROLES = new Set(["admin", "user", "manager"])
 
-function isActiveAuthorizedUser(user: {
-  is_authorized?: boolean | null
-  is_active?: boolean | null
-  deleted_at?: string | null
-} | null): boolean {
-  return Boolean(
-    user?.is_authorized === true &&
-    user.is_active === true &&
-    user.deleted_at === null,
-  )
-}
-
 function escapeHtml(value: string): string {
   return value.replace(/[&<>'"]/g, (character) => ({
     "&": "&amp;",
@@ -41,6 +31,12 @@ function escapeHtml(value: string): string {
     "'": "&#39;",
     '"': "&quot;",
   })[character]!)
+}
+
+// Esta ruta no pasa por el middleware: la respuesta privada se marca acá.
+function withoutCache(response: Response) {
+  response.headers.set("Cache-Control", "private, no-store")
+  return response
 }
 
 function getAdminClient() {
@@ -85,6 +81,10 @@ function setCachedProjectIds(userId: string, projectIds: string[]) {
 
 // GET: Fetch tasks, projects, and calendar events for a user (bypasses RLS)
 export async function GET(request: Request) {
+  return withoutCache(await handleGet(request))
+}
+
+async function handleGet(request: Request) {
   try {
     const { searchParams } = new URL(request.url)
     let userId = searchParams.get("userId")
@@ -110,18 +110,22 @@ export async function GET(request: Request) {
 
     if (type !== "check-tables") {
       const authClient = await createServerClient()
-      const { data: authData, error: authError } = await authClient.auth.getUser()
-      if (authError || !authData.user) {
+      const { user, isDirect, profile } = await readVerifiedSession<SistemaAccessProfile & { role?: string; [key: string]: unknown }>(
+        authClient.auth,
+        (sessionUserId) => (type === "user" && (!userId || userId === sessionUserId)
+          ? supabase.from("sistema_users").select("*")
+          : supabase.from("sistema_users").select("id, email, role, is_authorized, is_active, deleted_at")
+        ).eq("id", sessionUserId).single(),
+      )
+      if (!user) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
       }
+      if (!isDirect || !profile) {
+        return NextResponse.json({ error: "OAuth client tokens are not valid web sessions" }, { status: 403 })
+      }
 
-      requesterId = authData.user.id
-      const requesterQuery = type === "user" && (!userId || userId === requesterId)
-        ? supabase.from("sistema_users").select("*")
-        : supabase.from("sistema_users").select("role, is_authorized, is_active, deleted_at")
-      const { data: requester, error: requesterError } = await requesterQuery
-        .eq("id", requesterId)
-        .single()
+      requesterId = user.id
+      const { data: requester, error: requesterError } = profile
       if (requesterError && requesterError.code !== "PGRST116") {
         if (type === "user" && requesterError.code === "42P01") {
           return NextResponse.json({ exists: false, user: null }, { headers: privateHeaders })
@@ -129,13 +133,13 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: "Unable to load user profile" }, { status: 500, headers: privateHeaders })
       }
       requesterProfile = requester
-      if (!isActiveAuthorizedUser(requester)) {
+      if (!isAuthorizedSistemaUser(user, requester)) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 })
       }
-      if (userId && userId !== authData.user.id && requester?.role !== "admin") {
+      if (userId && userId !== requesterId && requester?.role !== "admin") {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 })
       }
-      userId = userId || authData.user.id
+      userId = userId || requesterId
     }
 
     // Helper to get all project IDs accessible by user (owned + member)
@@ -474,25 +478,31 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  return withoutCache(await handlePost(request))
+}
+
+async function handlePost(request: Request) {
   try {
     const body = await request.json()
     const { action, targetUserId, newRole, email, nombre, role } = body
     const authClient = await createServerClient()
-    const { data: authData, error: authError } = await authClient.auth.getUser()
-    if (authError || !authData.user) {
+    const authorizationAdmin = getAdminClient()
+    const { user, isDirect, profile } = await readVerifiedSession<SistemaAccessProfile & { role: string }>(
+      authClient.auth,
+      (sessionUserId) => authorizationAdmin
+        .from("sistema_users")
+        .select("id, email, role, is_authorized, is_active, deleted_at")
+        .eq("id", sessionUserId)
+        .maybeSingle(),
+    )
+    if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
-    const userId = authData.user.id
-    const authorizationAdmin = getAdminClient()
-    const { data: authorizedRequester } = await authorizationAdmin
-      .from("sistema_users")
-      .select("role, is_authorized, is_active, deleted_at")
-      .eq("id", userId)
-      .maybeSingle()
-
-    if (!isActiveAuthorizedUser(authorizedRequester)) {
+    const authorizedRequester = profile?.data ?? null
+    if (!isDirect || profile?.error || !isAuthorizedSistemaUser(user, authorizedRequester)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
+    const userId = user.id
 
     if (action === "update-role") {
       const supabase = getAdminClient()
