@@ -1,7 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createClient } from '@/lib/sistema/supabase/client'
+import { useRefreshOnReturn } from './useRefreshOnReturn'
 
 export interface SistemaNotification {
   id: string
@@ -24,112 +25,118 @@ interface UseNotificationsOptions {
 
 export function useNotifications(userId?: string, options?: UseNotificationsOptions) {
   const enabled = options?.enabled ?? true
-  const limit = options?.limit ?? 24
+  const limit = options?.limit ?? 30
 
   const [notifications, setNotifications] = useState<SistemaNotification[]>([])
+  const [unreadCount, setUnreadCount] = useState(0)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const requestIdRef = useRef(0)
 
   const fetchNotifications = useCallback(async () => {
+    const requestId = ++requestIdRef.current
     if (!enabled || !userId) {
       setNotifications([])
+      setUnreadCount(0)
       setLoading(false)
       return
     }
 
-    setLoading(true)
     try {
       const supabase = createClient()
-      const { data, error } = await supabase
-        .from('sistema_notifications')
-        .select('id, user_id, actor_id, type, title, content, link, data, read, read_at, created_at')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(limit)
+      const [list, unread] = await Promise.all([
+        supabase
+          .from('sistema_notifications')
+          .select('id, user_id, actor_id, type, title, content, link, data, read, read_at, created_at')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(limit),
+        // El total sin leer se cuenta aparte: puede haber más de las que se listan.
+        supabase
+          .from('sistema_notifications')
+          .select('id', { count: 'exact', head: true })
+          .eq('user_id', userId)
+          .eq('read', false),
+      ])
 
-      if (error) {
-        throw error
-      }
+      if (list.error) throw list.error
+      if (unread.error) throw unread.error
+      // Si mientras tanto se marcó algo como leído, esta respuesta ya es vieja.
+      if (requestId !== requestIdRef.current) return
 
-      setNotifications((data || []) as SistemaNotification[])
-    } catch (error) {
-      console.error('Error fetching notifications:', error)
+      setNotifications((list.data || []) as SistemaNotification[])
+      setUnreadCount(unread.count || 0)
+      setError(null)
+    } catch (err) {
+      console.error('Error fetching notifications:', err)
+      if (requestId === requestIdRef.current) setError('No se pudieron cargar las notificaciones.')
     } finally {
-      setLoading(false)
+      if (requestId === requestIdRef.current) setLoading(false)
     }
   }, [enabled, limit, userId])
 
   useEffect(() => {
-    fetchNotifications()
+    void fetchNotifications()
   }, [fetchNotifications])
 
-  const markAsRead = useCallback(async (notificationId: string) => {
-    const now = new Date().toISOString()
+  useRefreshOnReturn(() => void fetchNotifications(), { enabled: enabled && Boolean(userId) })
 
+  const markAsRead = useCallback(async (notificationId: string): Promise<boolean> => {
+    requestIdRef.current++
+    setLoading(false)
+    const now = new Date().toISOString()
     setNotifications((current) =>
       current.map((notification) =>
-        notification.id === notificationId
-          ? { ...notification, read: true, read_at: now }
-          : notification
+        notification.id === notificationId ? { ...notification, read: true, read_at: now } : notification
       )
     )
+    setUnreadCount((count) => Math.max(0, count - 1))
 
-    try {
-      const supabase = createClient()
-      const { error } = await supabase
-        .from('sistema_notifications')
-        .update({ read: true, read_at: now })
-        .eq('id', notificationId)
+    const supabase = createClient()
+    const { error: updateError } = await supabase
+      .from('sistema_notifications')
+      .update({ read: true, read_at: now })
+      .eq('id', notificationId)
 
-      if (error) {
-        throw error
-      }
-    } catch (error) {
-      console.error('Error marking notification as read:', error)
-      fetchNotifications()
+    if (updateError) {
+      console.error('Error marking notification as read:', updateError)
+      await fetchNotifications()
+      return false
     }
+    return true
   }, [fetchNotifications])
 
-  const markAllAsRead = useCallback(async () => {
-    if (!userId) return
-    const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id)
-    if (unreadIds.length === 0) return
-
+  const markAllAsRead = useCallback(async (): Promise<boolean> => {
+    if (!userId) return false
+    requestIdRef.current++
+    setLoading(false)
     const now = new Date().toISOString()
     setNotifications((current) =>
       current.map((notification) =>
         notification.read ? notification : { ...notification, read: true, read_at: now }
       )
     )
+    setUnreadCount(0)
 
-    try {
-      const supabase = createClient()
-      const { error } = await supabase
-        .from('sistema_notifications')
-        .update({ read: true, read_at: now })
-        .eq('user_id', userId)
-        .eq('read', false)
+    const supabase = createClient()
+    const { error: updateError } = await supabase
+      .from('sistema_notifications')
+      .update({ read: true, read_at: now })
+      .eq('user_id', userId)
+      .eq('read', false)
 
-      if (error) {
-        throw error
-      }
-    } catch (error) {
-      console.error('Error marking all notifications as read:', error)
-      fetchNotifications()
-    }
-  }, [fetchNotifications, notifications, userId])
-
-  const unreadCount = useMemo(
-    () => notifications.reduce((total, notification) => total + (notification.read ? 0 : 1), 0),
-    [notifications]
-  )
+    if (updateError) console.error('Error marking all notifications as read:', updateError)
+    await fetchNotifications()
+    return !updateError
+  }, [fetchNotifications, userId])
 
   return {
     notifications,
     loading,
+    error,
     unreadCount,
     refresh: fetchNotifications,
     markAsRead,
     markAllAsRead,
   }
 }
-
