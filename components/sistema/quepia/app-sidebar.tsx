@@ -205,7 +205,6 @@ export function AppSidebar({
     const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set())
     const [contextMenu, setContextMenu] = useState<{ x: number; y: number; projectId: string } | null>(null)
     const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
-    const { toast } = useToast()
     const [avatarFailed, setAvatarFailed] = useState(false)
 
     // Una URL nueva merece otro intento aunque la anterior haya fallado.
