@@ -1,6 +1,10 @@
 "use client"
 
-import { refreshPublicSiteAfterSave } from "@/lib/revalidate-public-site-client"
+import { useAnnounceSaved } from "@/lib/revalidate-public-site-client"
+import { describeError, UserError } from "@/lib/sistema/describe-error"
+import { useToast } from "@/components/ui/toast-provider"
+import { useConfirm } from "@/components/ui/confirm-provider"
+import { LoadError } from "./load-error"
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -15,7 +19,10 @@ export function AdminTeamView() {
     const [modalOpen, setModalOpen] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
-    const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
+    const { toast } = useToast();
+    const { confirm } = useConfirm();
+    const announceSaved = useAnnounceSaved();
+    const [loadError, setLoadError] = useState<string | null>(null);
 
     const [form, setForm] = useState<EquipoInsert>({
         nombre: '',
@@ -31,16 +38,16 @@ export function AdminTeamView() {
 
     const fetchEquipo = useCallback(async () => {
         const supabase = createClient();
-        console.log('Fetching equipo...');
         const { data, error } = await supabase
             .from('equipo')
             .select('*')
             .order('orden', { ascending: true });
 
         if (error) {
-            console.error('Error fetching equipo:', error);
+            console.error('[equipo] cargar:', error);
+            setLoadError(describeError(error));
         } else {
-            console.log('Fetched equipo:', data);
+            setLoadError(null);
             setEquipo(data || []);
         }
         setLoading(false);
@@ -93,39 +100,40 @@ export function AdminTeamView() {
         try {
             const supabase = createClient();
 
-            if (editingId) {
-                const { error } = await supabase
-                    .from('equipo')
-                    .update(form)
-                    .eq('id', editingId);
-                if (error) throw error;
-            } else {
-                const { error } = await supabase
-                    .from('equipo')
-                    .insert([form]);
-                if (error) throw error;
-            }
+            const { data, error } = editingId
+                ? await supabase.from('equipo').update(form).eq('id', editingId).select('id')
+                : await supabase.from('equipo').insert([form]).select('id');
+            if (error) throw error;
+            if (!data?.length) throw new UserError('Ya no existe o no tenés permiso para cambiarlo.');
 
-            await refreshPublicSiteAfterSave();
             setModalOpen(false);
             resetForm();
-            fetchEquipo();
+            void fetchEquipo();
+            await announceSaved('Integrante guardado');
         } catch (error) {
-            console.error('Error saving:', error);
-            alert('Error al guardar');
+            console.error('[equipo] guardar:', error);
+            toast({ title: 'No se guardó', description: describeError(error), variant: 'error' });
         }
         setSaving(false);
     };
 
-    const handleDelete = async (id: string) => {
-        const supabase = createClient();
-        const { error } = await supabase.from('equipo').delete().eq('id', id);
-        if (error) {
-            console.error('Error deleting:', error);
-        } else {
-            await refreshPublicSiteAfterSave();
-            setDeleteConfirm(null);
-            fetchEquipo();
+    const handleDelete = async (item: Equipo) => {
+        const accepted = await confirm({
+            title: `¿Eliminar «${item.nombre}»?`,
+            description: 'Deja de verse en la web. No se puede deshacer.',
+            confirmText: 'Eliminar',
+            tone: 'danger',
+        });
+        if (!accepted) return;
+        try {
+            const { data, error } = await createClient().from('equipo').delete().eq('id', item.id).select('id');
+            if (error) throw error;
+            if (!data?.length) throw new UserError('Ya no existe o no tenés permiso para cambiarlo.');
+            setEquipo((current) => current.filter((other) => other.id !== item.id));
+            await announceSaved('Integrante eliminado');
+        } catch (error) {
+            console.error('[equipo] eliminar:', error);
+            toast({ title: 'No se eliminó', description: describeError(error), variant: 'error' });
         }
     };
 
@@ -155,6 +163,8 @@ export function AdminTeamView() {
                 </Button>
             </div>
 
+            {loadError && <LoadError message={`No se pudo cargar el equipo. ${loadError}`} onRetry={() => void fetchEquipo()} />}
+
             {/* Team Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {equipo.map(member => (
@@ -175,7 +185,7 @@ export function AdminTeamView() {
                             )}
 
                             {/* Actions overlay */}
-                            <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
+                            <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:bg-transparent transition-opacity flex items-center justify-center gap-2">
                                 <button
                                     onClick={() => openEditModal(member)}
                                     className="p-2 rounded-lg bg-white/20 hover:bg-quepia-cyan/30 text-white transition-colors"
@@ -183,7 +193,7 @@ export function AdminTeamView() {
                                     <Pencil size={18} />
                                 </button>
                                 <button
-                                    onClick={() => setDeleteConfirm(member.id)}
+                                    onClick={() => handleDelete(member)}
                                     className="p-2 rounded-lg bg-white/20 hover:bg-red-500/30 text-white transition-colors"
                                 >
                                     <Trash2 size={18} />
@@ -360,27 +370,6 @@ export function AdminTeamView() {
                 </div>
             )}
 
-            {/* Delete confirmation */}
-            {deleteConfirm && (
-                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-                     <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setDeleteConfirm(null)} />
-                    <div className="relative w-full h-[100svh] sm:h-auto sm:max-w-sm bg-[#1a1a1a] border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 shadow-2xl">
-                        <h3 className="text-lg font-bold text-white mb-2">¿Eliminar miembro?</h3>
-                        <p className="text-gray-400 text-sm mb-6">Esta acción no se puede deshacer.</p>
-                        <div className="flex gap-3">
-                            <Button variant="outline" onClick={() => setDeleteConfirm(null)} className="flex-1">
-                                Cancelar
-                            </Button>
-                            <button
-                                onClick={() => handleDelete(deleteConfirm)}
-                                className="flex-1 px-4 py-2 bg-red-500/20 text-red-400 border border-red-500/30 rounded-full hover:bg-red-500/30 transition-colors"
-                            >
-                                Eliminar
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
         </div>
     );
 }

@@ -1,6 +1,10 @@
 "use client"
 
-import { refreshPublicSiteAfterSave } from "@/lib/revalidate-public-site-client"
+import { useAnnounceSaved } from "@/lib/revalidate-public-site-client"
+import { describeError, UserError } from "@/lib/sistema/describe-error"
+import { useToast } from "@/components/ui/toast-provider"
+import { useConfirm } from "@/components/ui/confirm-provider"
+import { LoadError } from "./load-error"
 
 import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -15,7 +19,10 @@ export function AdminServicesView() {
     const [modalOpen, setModalOpen] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
-    const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
+    const { toast } = useToast();
+    const { confirm } = useConfirm();
+    const announceSaved = useAnnounceSaved();
+    const [loadError, setLoadError] = useState<string | null>(null);
 
     // Form state
     const [form, setForm] = useState<ServicioInsert>({
@@ -37,8 +44,10 @@ export function AdminServicesView() {
             .order('orden', { ascending: true });
 
         if (error) {
-            console.error('Error fetching servicios:', error);
+            console.error('[servicios] cargar:', error);
+            setLoadError(describeError(error));
         } else {
+            setLoadError(null);
             setServicios(data || []);
         }
         setLoading(false);
@@ -98,50 +107,41 @@ export function AdminServicesView() {
                 features,
             };
 
-            if (editingId) {
-                const { error } = await supabase
-                    .from('servicios')
-                    .update(data)
-                    .eq('id', editingId);
+            const { data: saved, error } = editingId
+                ? await supabase.from('servicios').update(data).eq('id', editingId).select('id')
+                : await supabase.from('servicios').insert(data).select('id');
+            if (error) throw error;
+            if (!saved?.length) throw new UserError('Ya no existe o no tenés permiso para cambiarlo.');
 
-                if (error) throw error;
-            } else {
-                const { error } = await supabase
-                    .from('servicios')
-                    .insert(data);
-
-                if (error) throw error;
-            }
-
-            await refreshPublicSiteAfterSave();
-            await fetchServicios();
             setModalOpen(false);
             resetForm();
+            void fetchServicios();
+            await announceSaved('Servicio guardado');
         } catch (error) {
-            console.error('Error saving servicio:', error);
-            alert('Error al guardar el servicio');
+            console.error('[servicios] guardar:', error);
+            toast({ title: 'No se guardó el servicio', description: describeError(error), variant: 'error' });
         } finally {
             setSaving(false);
         }
     };
 
-    const handleDelete = async (id: string) => {
+    const handleDelete = async (item: Servicio) => {
+        const accepted = await confirm({
+            title: `¿Eliminar «${item.titulo}»?`,
+            description: 'Deja de verse en la web. No se puede deshacer.',
+            confirmText: 'Eliminar',
+            tone: 'danger',
+        });
+        if (!accepted) return;
         try {
-            const supabase = createClient();
-
-            const { error } = await supabase
-                .from('servicios')
-                .delete()
-                .eq('id', id);
-
+            const { data, error } = await createClient().from('servicios').delete().eq('id', item.id).select('id');
             if (error) throw error;
-
-            await refreshPublicSiteAfterSave();
-            await fetchServicios();
-            setDeleteConfirm(null);
+            if (!data?.length) throw new UserError('Ya no existe o no tenés permiso para cambiarlo.');
+            setServicios((current) => current.filter((other) => other.id !== item.id));
+            await announceSaved('Servicio eliminado');
         } catch (error) {
-            console.error('Error deleting servicio:', error);
-            alert('Error al eliminar el servicio');
+            console.error('[servicios] eliminar:', error);
+            toast({ title: 'No se eliminó', description: describeError(error), variant: 'error' });
         }
     };
 
@@ -178,8 +178,10 @@ export function AdminServicesView() {
                 </Button>
             </div>
 
+            {loadError && <LoadError message={`No se pudieron cargar los servicios. ${loadError}`} onRetry={() => void fetchServicios()} />}
+
             {/* Grid */}
-            {servicios.length === 0 ? (
+            {servicios.length === 0 ? !loadError && (
                 <div className="admin-card p-12 text-center border border-white/[0.06] rounded-xl">
                     <p className="text-gray-400 mb-4">No hay servicios todavía</p>
                     <Button onClick={openNewModal} variant="outline">
@@ -202,7 +204,7 @@ export function AdminServicesView() {
                                         <Pencil size={16} />
                                     </button>
                                     <button
-                                        onClick={() => setDeleteConfirm(servicio.id)}
+                                        onClick={() => handleDelete(servicio)}
                                         className="p-2 rounded-lg text-gray-400 hover:text-red-400 hover:bg-red-400/10 transition-colors"
                                     >
                                         <Trash2 size={16} />
@@ -386,31 +388,6 @@ export function AdminServicesView() {
                 </div>
             )}
 
-            {/* Delete Confirmation */}
-            {deleteConfirm && (
-                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-                     <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setDeleteConfirm(null)} />
-                    <div className="relative w-full h-[100svh] sm:h-auto sm:max-w-sm bg-[#1a1a1a] border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 shadow-2xl">
-                        <h3 className="text-xl font-bold text-white mb-2">¿Eliminar servicio?</h3>
-                        <p className="text-gray-400 mb-6">Esta acción no se puede deshacer.</p>
-                        <div className="flex gap-3">
-                            <Button
-                                variant="outline"
-                                onClick={() => setDeleteConfirm(null)}
-                                className="flex-1"
-                            >
-                                Cancelar
-                            </Button>
-                            <button
-                                onClick={() => handleDelete(deleteConfirm)}
-                                className="flex-1 px-4 py-2 bg-red-500/20 text-red-400 rounded-lg hover:bg-red-500/30 transition-colors font-medium border border-red-500/30"
-                            >
-                                Eliminar
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
         </div>
     );
 }

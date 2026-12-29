@@ -656,6 +656,7 @@ async function handlePost(request: Request) {
       const actionLink = linkData.properties.action_link
 
       // 3. Send email via Resend
+      let inviteSent = false
       const resend = getResendClient()
       if (resend) {
         const { error: emailError } = await resend.emails.send({
@@ -676,8 +677,8 @@ async function handlePost(request: Request) {
 
         if (emailError) {
           console.error("Error sending invite email:", emailError)
-          // Continue anyway since user is created, but warn?
         }
+        inviteSent = !emailError
       } else {
         console.warn("RESEND_API_KEY not found, email not sent")
       }
@@ -703,7 +704,7 @@ async function handlePost(request: Request) {
         return NextResponse.json({ error: profileError.message }, { status: 500 })
       }
 
-      return NextResponse.json({ success: true, user: linkData.user })
+      return NextResponse.json({ success: true, user: linkData.user, inviteSent })
     }
 
     if (action === "set-user-authorization") {

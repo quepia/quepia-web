@@ -1,18 +1,23 @@
 "use client"
 
-import { refreshPublicSiteAfterSave } from "@/lib/revalidate-public-site-client"
+import { useAnnounceSaved } from "@/lib/revalidate-public-site-client"
+import { describeError, UserError } from "@/lib/sistema/describe-error"
+import { useToast } from "@/components/ui/toast-provider"
+import { LoadError } from "./load-error"
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Configuracion, CONFIG_CATEGORIES } from '@/types/database';
 import { Save, Loader2, Check, Settings as SettingsIcon } from 'lucide-react';
-import Button from '@/components/ui/Button';
 
 export function AdminConfigView() {
     const [config, setConfig] = useState<Configuracion[]>([]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState<string | null>(null);
     const [saved, setSaved] = useState<string | null>(null);
+    const { toast } = useToast();
+    const announceSaved = useAnnounceSaved();
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [editedValues, setEditedValues] = useState<Record<string, string>>({});
 
     const fetchConfig = useCallback(async () => {
@@ -24,9 +29,10 @@ export function AdminConfigView() {
             .order('orden', { ascending: true });
 
         if (error) {
-            console.error('Error fetching config:', error);
+            console.error('[configuración] cargar:', error);
+            setLoadError(describeError(error));
         } else {
-            console.log('Fetched config data:', data); // Debug
+            setLoadError(null);
             setConfig(data || []);
             // Initialize edited values
             const initial: Record<string, string> = {};
@@ -53,21 +59,26 @@ export function AdminConfigView() {
         setSaving(item.clave);
         const supabase = createClient();
 
-        const { error } = await supabase
-            .from('configuracion')
-            .update({ valor: newValue, fecha_actualizacion: new Date().toISOString() })
-            .eq('id', item.id);
+        try {
+            const { data, error } = await supabase
+                .from('configuracion')
+                .update({ valor: newValue, fecha_actualizacion: new Date().toISOString() })
+                .eq('id', item.id)
+                .select('id');
+            if (error) throw error;
+            if (!data?.length) throw new UserError('Ya no existe o no tenés permiso para cambiarlo.');
 
-        if (error) {
-            console.error('Error saving:', error);
-            alert('Error al guardar');
-        } else {
-            await refreshPublicSiteAfterSave();
+            // Solo cambia este dato: recargar todo borraba lo escrito en los otros.
+            setConfig((current) => current.map((other) => (other.id === item.id ? { ...other, valor: newValue } : other)));
             setSaved(item.clave);
             setTimeout(() => setSaved(null), 2000);
-            fetchConfig();
+            await announceSaved('Cambio guardado');
+        } catch (error) {
+            console.error('[configuración] guardar:', error);
+            toast({ title: 'No se guardó', description: describeError(error), variant: 'error' });
+        } finally {
+            setSaving(null);
         }
-        setSaving(null);
     };
 
     // Group items by category from types
@@ -110,6 +121,7 @@ export function AdminConfigView() {
             </div>
 
             <div className="space-y-8 max-w-4xl">
+                {loadError && <LoadError message={`No se pudo cargar la configuración. ${loadError}`} onRetry={() => void fetchConfig()} />}
                 {groupedConfig.map(category => (
                     <div key={category.id} className="admin-card p-6 border border-white/[0.06] rounded-xl bg-[#1a1a1a]">
                         <h2 className="text-lg font-bold text-white mb-6 pb-3 border-b border-white/10">
@@ -148,6 +160,8 @@ export function AdminConfigView() {
 
                                         <button
                                             onClick={() => handleSave(item)}
+                                            aria-label="Guardar"
+                                            title="Guardar"
                                             disabled={saving === item.clave || editedValues[item.clave] === item.valor}
                                             className={`px-3 py-2 rounded-lg transition-all shrink-0 flex items-center justify-center ${saved === item.clave
                                                 ? 'bg-green-500/20 text-green-400'
@@ -171,13 +185,10 @@ export function AdminConfigView() {
                     </div>
                 ))}
 
-                {config.length === 0 && (
+                {config.length === 0 && !loadError && (
                     <div className="admin-card p-8 text-center border border-white/[0.06] rounded-xl">
-                        <p className="text-gray-400 mb-4">
+                        <p className="text-gray-400">
                             No hay configuración cargada todavía.
-                        </p>
-                        <p className="text-sm text-gray-500">
-                            Ejecuta el archivo <code className="text-quepia-cyan">supabase-config.sql</code> en tu base de datos.
                         </p>
                     </div>
                 )}

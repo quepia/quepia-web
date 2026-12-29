@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/client';
+import { UserError } from '@/lib/sistema/describe-error';
 
 const BUCKET_NAME = 'project-images';
 const MAX_UPLOAD_RETRIES = 2;
@@ -140,7 +141,8 @@ export async function uploadImage(file: File, folder: string = 'proyectos'): Pro
         if (attempt < MAX_UPLOAD_RETRIES) await delay(400 * (attempt + 1));
     }
 
-    throw new Error(`Error uploading image: ${lastError}`);
+    console.error('[storage] subir imagen:', lastError);
+    throw new UserError('No se pudo subir una imagen. Revisá la conexión y probá de nuevo.');
 }
 
 /**
@@ -177,6 +179,7 @@ export async function deleteImage(url: string): Promise<void> {
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
         const detail = typeof payload?.error === 'string' ? payload.error : `HTTP ${response.status}`;
-        throw new Error(`Error deleting image: ${detail}`);
+        console.error('[storage] borrar imagen:', detail);
+        throw new UserError('No se pudo borrar una imagen.');
     }
 }

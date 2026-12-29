@@ -1,6 +1,10 @@
 "use client"
 
-import { refreshPublicSiteAfterSave } from "@/lib/revalidate-public-site-client"
+import { useAnnounceSaved } from "@/lib/revalidate-public-site-client"
+import { describeError, UserError } from "@/lib/sistema/describe-error"
+import { useToast } from "@/components/ui/toast-provider"
+import { useConfirm } from "@/components/ui/confirm-provider"
+import { LoadError } from "./load-error"
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -77,12 +81,15 @@ async function saveProyecto(
 ) {
     const persist = (payload: ProyectoInsert | Omit<ProyectoInsert, 'categorias'>) => (
         editingId
-            ? supabase.from('proyectos').update(payload).eq('id', editingId)
-            : supabase.from('proyectos').insert(payload)
+            ? supabase.from('proyectos').update(payload).eq('id', editingId).select('id')
+            : supabase.from('proyectos').insert(payload).select('id')
     );
 
-    const { error } = await persist(data);
-    if (!error) return;
+    const { data: saved, error } = await persist(data);
+    if (!error) {
+        if (!saved?.length) throw new UserError('Ya no existe o no tenés permiso para cambiarlo.');
+        return;
+    }
 
     if (data.categorias !== undefined && isMissingColumnError(error, 'categorias')) {
         const fallbackData = { ...data };
@@ -132,7 +139,10 @@ export function AdminProjectsView() {
     const [editingId, setEditingId] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [uploadProgress, setUploadProgress] = useState({ done: 0, total: 0 });
-    const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
+    const { toast } = useToast();
+    const { confirm } = useConfirm();
+    const announceSaved = useAnnounceSaved();
+    const [loadError, setLoadError] = useState<string | null>(null);
 
     // Form state
     const [form, setForm] = useState<ProyectoInsert>(INITIAL_FORM);
@@ -164,8 +174,10 @@ export function AdminProjectsView() {
             .order('fecha_creacion', { ascending: false });
 
         if (error) {
-            console.error('Error fetching proyectos:', error);
+            console.error('[proyectos] cargar:', error);
+            setLoadError(describeError(error));
         } else {
+            setLoadError(null);
             setProyectos(data || []);
         }
         setLoading(false);
@@ -277,14 +289,14 @@ export function AdminProjectsView() {
         const availableSlots = Math.max(0, MAX_GALLERY_IMAGES - currentlySelected);
 
         if (availableSlots <= 0) {
-            alert(`Máximo ${MAX_GALLERY_IMAGES} imágenes por proyecto.`);
+            toast({ title: `Máximo ${MAX_GALLERY_IMAGES} imágenes por trabajo`, variant: 'warning' });
             e.target.value = '';
             return;
         }
 
         const filesToAdd = files.slice(0, availableSlots);
         if (filesToAdd.length < files.length) {
-            alert(`Solo se agregaron ${filesToAdd.length} imágenes para respetar el máximo de ${MAX_GALLERY_IMAGES}.`);
+            toast({ title: `Se agregaron ${filesToAdd.length} imágenes`, description: `El máximo por trabajo es ${MAX_GALLERY_IMAGES}.`, variant: 'warning' });
         }
 
         const nextItems = filesToAdd.map((file) => {
@@ -344,62 +356,75 @@ export function AdminProjectsView() {
 
             await saveProyecto(supabase, data, editingId);
 
-            await refreshPublicSiteAfterSave();
-            await fetchProyectos();
             setModalOpen(false);
             resetForm();
+            void fetchProyectos();
+            await announceSaved('Trabajo guardado');
         } catch (error) {
-            console.error('Error saving proyecto:', error);
-            alert(`Error al guardar el proyecto: ${getErrorMessage(error)}`);
+            console.error('[proyectos] guardar:', error);
+            toast({ title: 'No se guardó el trabajo', description: describeError(error), variant: 'error' });
         } finally {
             setUploadProgress({ done: 0, total: 0 });
             setSaving(false);
         }
     };
 
-    const handleDelete = async (id: string) => {
+    const handleDelete = async (proyecto: Proyecto) => {
+        const accepted = await confirm({
+            title: `¿Eliminar «${proyecto.titulo}»?`,
+            description: 'Se quita de la web junto con sus imágenes. No se puede deshacer.',
+            confirmText: 'Eliminar',
+            tone: 'danger',
+        });
+        if (!accepted) return;
+
+        const supabase = createClient();
         try {
-            const supabase = createClient();
-            const proyecto = proyectos.find((project) => project.id === id);
-
-            if (proyecto) {
-                const urlsToDelete = dedupeUrls([proyecto.imagen_url, ...getProjectGalleryImages(proyecto)]);
-                for (const url of urlsToDelete) {
-                    try {
-                        await deleteImage(url);
-                    } catch (err) {
-                        console.warn('Could not delete image:', err);
-                    }
-                }
-            }
-
-            const { error } = await supabase
-                .from('proyectos')
-                .delete()
-                .eq('id', id);
-
+            const { data, error } = await supabase.from('proyectos').delete().eq('id', proyecto.id).select('id');
             if (error) throw error;
-
-            await refreshPublicSiteAfterSave();
-            await fetchProyectos();
-            setDeleteConfirm(null);
+            if (!data?.length) throw new UserError('Ya no existe o no tenés permiso para cambiarlo.');
         } catch (error) {
-            console.error('Error deleting proyecto:', error);
-            alert('Error al eliminar el proyecto');
+            console.error('[proyectos] eliminar:', error);
+            toast({ title: 'No se eliminó el trabajo', description: describeError(error), variant: 'error' });
+            return;
         }
+        setProyectos((current) => current.filter((other) => other.id !== proyecto.id));
+
+        // Las imágenes van después: si el borrado falla, el trabajo queda completo.
+        // Las que usa otro trabajo se conservan.
+        const { data: others, error: othersError } = await supabase.from('proyectos').select('*');
+        const inUse = new Set((others ?? []).flatMap((other: Proyecto) => [other.imagen_url, ...getProjectGalleryImages(other)]));
+        const urls = othersError
+            ? []
+            : dedupeUrls([proyecto.imagen_url, ...getProjectGalleryImages(proyecto)]).filter((url) => !inUse.has(url));
+        const results = await Promise.allSettled(urls.map((url) => deleteImage(url)));
+        const leftover = results.filter((result) => result.status === 'rejected');
+        if (othersError || leftover.length > 0) {
+            // No afecta a quien usa el sistema: solo ocupan espacio.
+            console.warn('[proyectos] imágenes sin borrar:', othersError ?? leftover);
+        }
+        await announceSaved('Trabajo eliminado');
     };
 
     const toggleDestacado = async (proyecto: Proyecto) => {
-        const supabase = createClient();
-        const { error } = await supabase
-            .from('proyectos')
-            .update({ destacado: !proyecto.destacado })
-            .eq('id', proyecto.id);
-
-        if (!error) {
-            await refreshPublicSiteAfterSave();
-            fetchProyectos();
+        const show = (destacado: boolean) =>
+            setProyectos((current) => current.map((other) => (other.id === proyecto.id ? { ...other, destacado } : other)));
+        show(!proyecto.destacado);
+        try {
+            const { data, error } = await createClient()
+                .from('proyectos')
+                .update({ destacado: !proyecto.destacado })
+                .eq('id', proyecto.id)
+                .select('id');
+            if (error) throw error;
+            if (!data?.length) throw new UserError('Ya no existe o no tenés permiso para cambiarlo.');
+        } catch (error) {
+            show(proyecto.destacado);
+            console.error('[proyectos] destacar:', error);
+            toast({ title: 'No se cambió el destacado', description: describeError(error), variant: 'error' });
+            return;
         }
+        await announceSaved(proyecto.destacado ? 'Ya no se muestra en la página principal' : 'Se muestra en la página principal');
     };
 
     if (loading) {
@@ -429,8 +454,10 @@ export function AdminProjectsView() {
                 </Button>
             </div>
 
+            {loadError && <LoadError message={`No se pudieron cargar los trabajos. ${loadError}`} onRetry={() => void fetchProyectos()} />}
+
             {/* Table */}
-            {proyectos.length === 0 ? (
+            {proyectos.length === 0 ? !loadError && (
                 <div className="admin-card p-12 text-center border border-white/[0.06] rounded-xl">
                     <p className="text-gray-400 mb-4">No hay proyectos todavía</p>
                     <Button onClick={openNewModal} variant="outline">
@@ -494,6 +521,9 @@ export function AdminProjectsView() {
                                         <td className="px-6 py-4">
                                             <button
                                                 onClick={() => toggleDestacado(proyecto)}
+                                                aria-pressed={proyecto.destacado}
+                                                aria-label="Mostrar en la página principal"
+                                                title="Mostrar en la página principal"
                                                 className={`p-2 rounded-lg transition-colors ${proyecto.destacado
                                                     ? 'bg-yellow-500/20 text-yellow-400'
                                                     : 'bg-white/5 text-gray-500 hover:text-yellow-400'
@@ -506,12 +536,16 @@ export function AdminProjectsView() {
                                             <div className="flex items-center gap-2">
                                                 <button
                                                     onClick={() => openEditModal(proyecto)}
+                                                    aria-label="Editar"
+                                                    title="Editar"
                                                     className="p-2 rounded-lg bg-white/5 text-gray-400 hover:text-white hover:bg-white/10 transition-colors"
                                                 >
                                                     <Pencil size={18} />
                                                 </button>
                                                 <button
-                                                    onClick={() => setDeleteConfirm(proyecto.id)}
+                                                    onClick={() => handleDelete(proyecto)}
+                                                    aria-label="Eliminar"
+                                                    title="Eliminar"
                                                     className="p-2 rounded-lg bg-white/5 text-gray-400 hover:text-red-400 hover:bg-red-400/10 transition-colors"
                                                 >
                                                     <Trash2 size={18} />
@@ -778,31 +812,6 @@ export function AdminProjectsView() {
                 </div>
             )}
 
-            {/* Delete Confirmation */}
-            {deleteConfirm && (
-                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-                    <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setDeleteConfirm(null)} />
-                    <div className="relative w-full h-[100svh] sm:h-auto sm:max-w-sm bg-[#1a1a1a] border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 shadow-2xl">
-                        <h3 className="text-xl font-bold text-white mb-2">¿Eliminar proyecto?</h3>
-                        <p className="text-gray-400 mb-6">Esta acción no se puede deshacer.</p>
-                        <div className="flex gap-3">
-                            <Button
-                                variant="outline"
-                                onClick={() => setDeleteConfirm(null)}
-                                className="flex-1"
-                            >
-                                Cancelar
-                            </Button>
-                            <button
-                                onClick={() => handleDelete(deleteConfirm)}
-                                className="flex-1 px-4 py-2 bg-red-500/20 text-red-400 rounded-lg hover:bg-red-500/30 transition-colors font-medium border border-red-500/30"
-                            >
-                                Eliminar
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
         </div>
     );
 }

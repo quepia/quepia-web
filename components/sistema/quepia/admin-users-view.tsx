@@ -1,10 +1,37 @@
 "use client"
 
 import { useState } from "react"
-import { AlertTriangle, Loader2, Search, Shield, ShieldCheck, ShieldOff, Trash2 } from "lucide-react"
+import { Loader2, Search, Shield, ShieldCheck, ShieldOff, Trash2 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 import type { SistemaUser } from "@/types/sistema"
+import { describeError, UserError } from "@/lib/sistema/describe-error"
+import { useToast } from "@/components/ui/toast-provider"
+import { useConfirm } from "@/components/ui/confirm-provider"
 import { UserAvatar } from "./user-avatar"
+
+const API_ERRORS: Record<string, string> = {
+    Unauthorized: "Tu usuario no tiene permiso para hacer esto.",
+    Forbidden: "Tu usuario no tiene permiso para hacer esto.",
+    "Invalid role": "Ese rol no es válido.",
+    "Invalid name or email": "Revisá el nombre y el correo.",
+    "Failed to generate invite link": "No se pudo crear la invitación.",
+    "Cannot revoke your own access": "No podés quitarte el acceso a vos.",
+    "Cannot delete yourself": "No podés desactivar tu propio usuario.",
+    "Active user not found": "Ese usuario ya no está activo.",
+    "User not found": "Ese usuario ya no existe.",
+}
+
+async function postAdminAction(body: Record<string, unknown>): Promise<{ inviteSent?: boolean }> {
+    const response = await fetch("/api/sistema-data", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+    })
+    const data = await response.json().catch(() => null)
+    if (response.ok) return data ?? {}
+    console.error("[usuarios]", body.action, response.status, data?.error)
+    throw new UserError(API_ERRORS[data?.error] ?? "El servidor no pudo completar el cambio. Probá de nuevo.")
+}
 
 interface AdminUsersViewProps {
     users: SistemaUser[]
@@ -13,56 +40,48 @@ interface AdminUsersViewProps {
 }
 
 export function AdminUsersView({ users, currentUserId, onRefresh }: AdminUsersViewProps) {
+    const { toast } = useToast()
+    const { confirm } = useConfirm()
     const [searchTerm, setSearchTerm] = useState("")
     const [updatingIds, setUpdatingIds] = useState<Set<string>>(new Set())
     const [authorizationIds, setAuthorizationIds] = useState<Set<string>>(new Set())
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
-    const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
-    const [userToDelete, setUserToDelete] = useState<SistemaUser | null>(null)
     const [newName, setNewName] = useState("")
     const [newEmail, setNewEmail] = useState("")
     const [newRole, setNewRole] = useState<'admin' | 'user' | 'manager'>("user")
     const [isCreating, setIsCreating] = useState(false)
-    const [isDeleting, setIsDeleting] = useState(false)
 
     const filteredUsers = users.filter(user =>
         user.nombre.toLowerCase().includes(searchTerm.toLowerCase()) ||
         user.email.toLowerCase().includes(searchTerm.toLowerCase())
     )
 
-    const handleRoleChange = async (targetUserId: string, newRole: 'admin' | 'user' | 'manager') => {
-        if (!currentUserId) return
+    const showError = (title: string, err: unknown) => {
+        toast({ title, description: describeError(err), variant: "error" })
+    }
 
-        // Don't allow changing own role
-        if (targetUserId === currentUserId) return
-
-        setUpdatingIds(prev => new Set(prev).add(targetUserId))
-
-        try {
-            const res = await fetch('/api/sistema-data', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    action: 'update-role',
-                    userId: currentUserId,
-                    targetUserId,
-                    newRole
-                })
+    const handleRoleChange = async (user: SistemaUser, newRole: SistemaUser["role"]) => {
+        if (!currentUserId || user.id === currentUserId) return
+        if (newRole === "admin") {
+            const accepted = await confirm({
+                title: `¿Hacer administrador a ${user.nombre}?`,
+                description: "Va a poder ver y cambiar la contabilidad, los usuarios y la web.",
+                confirmText: "Hacer administrador",
             })
+            if (!accepted) return
+        }
 
-            if (!res.ok) {
-                const data = await res.json()
-                alert(data.error || 'Error updating role')
-            } else {
-                onRefresh()
-            }
+        setUpdatingIds(prev => new Set(prev).add(user.id))
+        try {
+            await postAdminAction({ action: "update-role", userId: currentUserId, targetUserId: user.id, newRole })
+            toast({ title: `Cambió el rol de ${user.nombre}`, variant: "success" })
+            onRefresh()
         } catch (err) {
-            console.error(err)
-            alert('Error updating role')
+            showError("No se cambió el rol", err)
         } finally {
             setUpdatingIds(prev => {
                 const next = new Set(prev)
-                next.delete(targetUserId)
+                next.delete(user.id)
                 return next
             })
         }
@@ -73,106 +92,71 @@ export function AdminUsersView({ users, currentUserId, onRefresh }: AdminUsersVi
 
         setIsCreating(true)
         try {
-            const res = await fetch('/api/sistema-data', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    action: 'create-user',
-                    userId: currentUserId,
-                    email: newEmail.trim(),
-                    nombre: newName.trim(),
-                    role: newRole
-                })
+            const { inviteSent } = await postAdminAction({
+                action: "create-user",
+                userId: currentUserId,
+                email: newEmail.trim(),
+                nombre: newName.trim(),
+                role: newRole,
             })
-
-            const data = await res.json()
-
-            if (!res.ok) {
-                alert(data.error || 'Error creating user')
-            } else {
-                setIsCreateModalOpen(false)
-                setNewName("")
-                setNewEmail("")
-                setNewRole("user")
-                onRefresh()
-            }
+            toast(inviteSent === false
+                ? { title: "Usuario agregado, pero la invitación no salió", description: `Avisale a ${newEmail.trim()} por otro medio.`, variant: "warning" }
+                : { title: "Usuario agregado", description: inviteSent ? `Le mandamos la invitación a ${newEmail.trim()}.` : "Ya tenía cuenta: puede entrar al sistema.", variant: "success" })
+            setIsCreateModalOpen(false)
+            setNewName("")
+            setNewEmail("")
+            setNewRole("user")
+            onRefresh()
         } catch (err) {
-            console.error(err)
-            alert('Error creating user')
+            showError("No se agregó el usuario", err)
         } finally {
             setIsCreating(false)
         }
     }
 
-    const handleAuthorizationChange = async (targetUserId: string, authorized: boolean) => {
-        if (!currentUserId || (targetUserId === currentUserId && !authorized)) return
-
-        setAuthorizationIds(prev => new Set(prev).add(targetUserId))
-
-        try {
-            const res = await fetch('/api/sistema-data', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    action: 'set-user-authorization',
-                    targetUserId,
-                    authorized,
-                }),
+    const handleAuthorizationChange = async (user: SistemaUser, authorized: boolean) => {
+        if (!currentUserId || (user.id === currentUserId && !authorized)) return
+        if (!authorized) {
+            const accepted = await confirm({
+                title: `¿Bloquear a ${user.nombre}?`,
+                description: "Deja de poder entrar al sistema. Podés volver a autorizar el acceso cuando quieras.",
+                confirmText: "Bloquear",
+                tone: "danger",
             })
+            if (!accepted) return
+        }
 
-            const data = await res.json()
-            if (!res.ok) {
-                alert(data.error || 'Error updating access')
-                return
-            }
-
+        setAuthorizationIds(prev => new Set(prev).add(user.id))
+        try {
+            await postAdminAction({ action: "set-user-authorization", targetUserId: user.id, authorized })
+            toast({ title: authorized ? `${user.nombre} ya puede entrar` : `${user.nombre} ya no puede entrar`, variant: "success" })
             onRefresh()
         } catch (err) {
-            console.error(err)
-            alert('Error updating access')
+            showError("No se cambió el acceso", err)
         } finally {
             setAuthorizationIds(prev => {
                 const next = new Set(prev)
-                next.delete(targetUserId)
+                next.delete(user.id)
                 return next
             })
         }
     }
 
-    const handleDeleteClick = (user: SistemaUser) => {
-        setUserToDelete(user)
-        setIsDeleteModalOpen(true)
-    }
-
-    const handleConfirmDelete = async () => {
-        if (!userToDelete || !currentUserId) return
-
-        setIsDeleting(true)
+    const handleDeactivate = async (user: SistemaUser) => {
+        if (!currentUserId) return
+        const accepted = await confirm({
+            title: `¿Desactivar a ${user.nombre}?`,
+            description: "Pierde el acceso. Sus proyectos y registros quedan en el sistema.",
+            confirmText: "Desactivar",
+            tone: "danger",
+        })
+        if (!accepted) return
         try {
-            const res = await fetch('/api/sistema-data', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    action: 'delete-user',
-                    userId: currentUserId,
-                    targetUserId: userToDelete.id
-                })
-            })
-
-            const data = await res.json()
-
-            if (!res.ok) {
-                alert(data.error || 'Error deleting user')
-            } else {
-                setIsDeleteModalOpen(false)
-                setUserToDelete(null)
-                onRefresh()
-            }
+            await postAdminAction({ action: "delete-user", userId: currentUserId, targetUserId: user.id })
+            toast({ title: `${user.nombre} quedó sin acceso`, variant: "success" })
+            onRefresh()
         } catch (err) {
-            console.error(err)
-            alert('Error deleting user')
-        } finally {
-            setIsDeleting(false)
+            showError("No se desactivó el usuario", err)
         }
     }
 
@@ -239,7 +223,7 @@ export function AdminUsersView({ users, currentUserId, onRefresh }: AdminUsersVi
                                             />
                                             <span className="font-medium text-white/90">{user.nombre}</span>
                                             {user.id === currentUserId && (
-                                                <span className="text-[10px] bg-white/[0.1] px-2 py-0.5 rounded-full text-white/50">Tú</span>
+                                                <span className="text-[10px] bg-white/[0.1] px-2 py-0.5 rounded-full text-white/50">Vos</span>
                                             )}
                                         </div>
                                     </td>
@@ -251,7 +235,7 @@ export function AdminUsersView({ users, currentUserId, onRefresh }: AdminUsersVi
                                             ) : (
                                                 <select
                                                     value={user.role || 'user'}
-                                                    onChange={(e) => handleRoleChange(user.id, e.target.value as SistemaUser['role'])}
+                                                    onChange={(e) => handleRoleChange(user, e.target.value as SistemaUser['role'])}
                                                     disabled={user.id === currentUserId}
                                                     className={cn(
                                                         "bg-transparent border border-white/[0.1] rounded px-2 py-1 outline-none text-xs font-medium transition-colors cursor-pointer",
@@ -283,13 +267,13 @@ export function AdminUsersView({ users, currentUserId, onRefresh }: AdminUsersVi
                                         </span>
                                     </td>
                                     <td className="px-6 py-4 text-white/40 tabular-nums">
-                                        {new Date(user.created_at).toLocaleDateString()}
+                                        {new Date(user.created_at).toLocaleDateString("es-AR", { timeZone: "America/Argentina/Cordoba" })}
                                     </td>
                                     <td className="px-6 py-4 text-right">
                                         <div className="flex items-center justify-end gap-1">
                                             <button
                                                 type="button"
-                                                onClick={() => handleAuthorizationChange(user.id, !user.is_authorized)}
+                                                onClick={() => handleAuthorizationChange(user, !user.is_authorized)}
                                                 disabled={authorizationIds.has(user.id) || (user.id === currentUserId && user.is_authorized)}
                                                 title={user.is_authorized ? "Revocar acceso" : "Autorizar acceso"}
                                                 className={cn(
@@ -310,7 +294,7 @@ export function AdminUsersView({ users, currentUserId, onRefresh }: AdminUsersVi
                                             </button>
                                             {user.id !== currentUserId && (
                                                 <button
-                                                    onClick={() => handleDeleteClick(user)}
+                                                    onClick={() => handleDeactivate(user)}
                                                     title="Desactivar usuario"
                                                     className="p-2 text-white/40 hover:text-red-400 hover:bg-red-400/10 rounded-lg transition-colors"
                                                 >
@@ -379,7 +363,7 @@ export function AdminUsersView({ users, currentUserId, onRefresh }: AdminUsersVi
                                                     : "bg-white/5 border-white/10 text-white/60 hover:bg-white/10"
                                             )}
                                         >
-                                            {role === 'user' ? 'Miembro' : role}
+                                            {role === 'user' ? 'Miembro' : role === 'manager' ? 'Manager' : 'Admin'}
                                         </button>
                                     ))}
                                 </div>
@@ -394,49 +378,6 @@ export function AdminUsersView({ users, currentUserId, onRefresh }: AdminUsersVi
                                     <Loader2 className="h-5 w-5 animate-spin" />
                                 ) : (
                                     "Crear e Invitar"
-                                )}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Delete Confirmation Modal */}
-            {isDeleteModalOpen && userToDelete && (
-                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-                    <div
-                        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-                        onClick={() => setIsDeleteModalOpen(false)}
-                    />
-                    <div className="relative bg-[#1a1a1a] w-full h-[100svh] sm:h-auto sm:max-w-sm p-4 sm:p-6 border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl shadow-2xl">
-                        <div className="flex flex-col items-center text-center mb-6">
-                            <div className="w-12 h-12 bg-red-500/10 rounded-full flex items-center justify-center mb-4">
-                                <AlertTriangle className="h-6 w-6 text-red-500" />
-                            </div>
-                            <h2 className="text-xl font-bold text-white mb-2">¿Desactivar Usuario?</h2>
-                            <p className="text-white/60 text-sm">
-                                ¿Estás seguro que deseas desactivar a <span className="text-white font-medium">{userToDelete.nombre}</span>?
-                                <br />Perderá acceso, pero sus proyectos y registros permanecerán en el sistema.
-                            </p>
-                        </div>
-
-                        <div className="flex gap-3">
-                            <button
-                                onClick={() => setIsDeleteModalOpen(false)}
-                                disabled={isDeleting}
-                                className="flex-1 px-4 py-2 bg-white/5 border border-white/10 text-white font-medium rounded-lg hover:bg-white/10 transition-colors"
-                            >
-                                Cancelar
-                            </button>
-                            <button
-                                onClick={handleConfirmDelete}
-                                disabled={isDeleting}
-                                className="flex-1 px-4 py-2 bg-red-500/10 border border-red-500/20 text-red-400 font-medium rounded-lg hover:bg-red-500/20 transition-colors flex items-center justify-center"
-                            >
-                                {isDeleting ? (
-                                    <Loader2 className="h-4 w-4 animate-spin" />
-                                ) : (
-                                    "Desactivar"
                                 )}
                             </button>
                         </div>

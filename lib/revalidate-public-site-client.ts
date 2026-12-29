@@ -1,13 +1,22 @@
 "use client"
 
+import { useCallback } from "react"
 import { revalidatePublicSite } from "@/lib/actions/revalidate-public-site"
+import { useToast } from "@/components/ui/toast-provider"
 
-/** A cache failure must never make a successful database save look unsuccessful. */
-export async function refreshPublicSiteAfterSave() {
-  try {
-    await revalidatePublicSite()
-  } catch (error) {
-    console.error("[PublicSite] Saved, but revalidation failed", error)
-    alert("Los cambios se guardaron. La actualización de la web pública quedó pendiente; se renovará en la próxima revalidación automática.")
-  }
+/**
+ * Avisa que un cambio se guardó y actualiza la web pública. Si solo falla la
+ * actualización, el cambio igual quedó guardado y el aviso lo dice.
+ */
+export function useAnnounceSaved() {
+  const { toast } = useToast()
+  return useCallback(async (title: string) => {
+    try {
+      await revalidatePublicSite()
+      toast({ title, variant: "success" })
+    } catch (error) {
+      console.error("[PublicSite] Saved, but revalidation failed", error)
+      toast({ title, description: "La web pública todavía muestra lo anterior; se actualiza sola más tarde.", variant: "warning" })
+    }
+  }, [toast])
 }
