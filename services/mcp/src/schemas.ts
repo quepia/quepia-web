@@ -826,7 +826,16 @@ export const socialTimeseriesInputSchema = z
   .strict();
 export const socialComparePeriodsInputSchema = z
   .object({ ...socialScopeShape, compare_from: isoDateSchema.optional(), compare_to: isoDateSchema.optional() })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if ((value.compare_from === undefined) !== (value.compare_to === undefined)) {
+      context.addIssue({
+        code: "custom",
+        message: "compare_from and compare_to must be sent together",
+        path: [value.compare_from === undefined ? "compare_from" : "compare_to"],
+      });
+    }
+  });
 export const socialRankPostsInputSchema = z
   .object({
     ...socialScopeShape,
@@ -1107,6 +1116,7 @@ export const editorialGetCalendarInputSchema = z
     status: editorialStatusFilterSchema.optional(),
     date_scope: editorialDateScopeSchema.default("publication"),
     include_completed: z.boolean().default(true),
+    include_suggestions: z.boolean().default(false),
     page_size: z.number().int().min(1).max(100).default(50),
     cursor: cursorSchema.optional(),
   })
@@ -1126,7 +1136,9 @@ export const editorialListUndatedInputSchema = z
     assignee_query: selectorTextSchema.optional(),
     include_with_internal_deadline: z.boolean().default(true),
     include_completed: z.boolean().default(false),
+    include_excluded: z.boolean().default(false),
     page_size: z.number().int().min(1).max(100).default(50),
+    cursor: cursorSchema.optional(),
   })
   .strict()
   .superRefine((value, context) => {
@@ -1160,6 +1172,7 @@ export const editorialListEventsInputSchema = z
     include_live_upcoming: z.boolean().default(true),
     lookahead_hours: z.number().int().min(1).max(168).default(24),
     limit: z.number().int().min(1).max(100).default(50),
+    cursor: cursorSchema.optional(),
   })
   .strict()
   .superRefine((value, context) => {

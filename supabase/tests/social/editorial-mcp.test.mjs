@@ -382,7 +382,7 @@ test("Criterio 2 y 4: IG publicado / FB fallido, cobertura FB sin Zernio, webhoo
   assert.equal(retriedView.data.targets.find((t) => t.platform === "instagram").status, "published")
 })
 
-test("Criterio 3: 4 fechas, zonas horarias, 'desconocido' y vista separada de tarjetas sin fecha", async () => {
+test("Criterio 3: 4 fechas, zonas horarias y vista separada de tarjetas sin fecha", async () => {
   // Tarjeta sin fecha de publicación pero CON deadline interno -> aparece en editorial_list_undated
   const undatedTask = (await db.query(
     "INSERT INTO public.sistema_tasks(project_id, column_id, titulo, deadline, task_type) VALUES ($1, $2, 'Story sin fecha salida', '2026-12-20T18:00:00Z', 'story') RETURNING id",
@@ -392,9 +392,8 @@ test("Criterio 3: 4 fechas, zonas horarias, 'desconocido' y vista separada de ta
   const undated = await mcpRpc(db, "mcp_editorial_list_undated", { project_id: projA1.id })
   const foundUndated = undated.data.items.find((i) => i.task_id === undatedTask)
   assert.ok(foundUndated)
-  assert.equal(foundUndated.copy.value, "desconocido")
-  assert.equal(foundUndated.approval.status, "desconocido")
-  assert.equal(foundUndated.final_files.status, "desconocido")
+  assert.equal(foundUndated.dates.internal_due_local, "2026-12-20T15:00:00-03:00")
+  assert.equal("copy" in foundUndated, false, "Lo vacío se omite, no figura como desconocido")
 
   // Tarjeta en México (America/Mexico_City = UTC-6) a las 22:00 local = 04:00Z del día siguiente
   const mxTask = (await db.query(

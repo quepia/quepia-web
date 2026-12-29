@@ -258,6 +258,26 @@ test("el detalle de publicación respeta el alcance y marca métricas no soporta
   assert.equal(outside.error.code, "not_found")
 })
 
+test("el detalle de publicación no se muestra bajo otro proyecto del mismo cliente", async () => {
+  const { rows } = await db.query("SELECT id FROM public.sistema_social_posts WHERE platform_post_id = 'ig_1'")
+  const detail = (params) => rpc(db, "social_query", [IDS.admin, "post_performance", { post_id: rows[0].id, ...params }])
+  assert.equal((await detail({ project_ids: [camping.projectIds[0]] })).ok, true)
+  assert.equal((await detail({ project_ids: camping.projectIds })).ok, true)
+  assert.equal((await detail({ project_ids: [camping.projectIds[1]] })).error.code, "scope_mismatch")
+  // Por cuentas compartidas el proyecto sí la incluye, igual que el ranking.
+  assert.equal((await detail({ project_ids: [camping.projectIds[1]], project_mode: "accounts" })).ok, true)
+})
+
+test("comparar exige las dos fechas del período base", async () => {
+  const compare = (params) => rpc(db, "social_query", [IDS.admin, "compare_periods", { client_ids: [camping.clientId], ...params }])
+  assert.equal((await compare({ compare_from: "2026-01-01" })).error.code, "invalid_period")
+  assert.equal((await compare({ compare_to: "2026-01-31" })).error.code, "invalid_period")
+  assert.equal((await compare({ compare_from: "2026-01-01", compare_to: null })).error.code, "invalid_period")
+  assert.equal((await compare({ compare_from: null, compare_to: null })).ok, true)
+  const both = await compare({ compare_from: "2026-01-01", compare_to: "2026-01-31" })
+  assert.deepEqual(both.data.result.previous_period, { from: "2026-01-01", to: "2026-01-31" })
+})
+
 test("serie de seguidores: un día sin dato de una cuenta es hueco, no caída", async () => {
   const result = await rpc(db, "social_query", [IDS.admin, "timeseries", { metric: "followers", from: dateOnly(3 * DAY), to: dateOnly(0) }])
   assert.equal(result.ok, true, JSON.stringify(result))

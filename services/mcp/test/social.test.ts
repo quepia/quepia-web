@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/http-app.js";
 import {
+  socialComparePeriodsInputSchema,
   socialRankPostsInputSchema,
   socialScopeInputSchema,
 } from "../src/schemas.js";
@@ -95,6 +96,14 @@ describe("social analytics MCP tools", () => {
       ]);
       expect((result.structuredContent as { ok: boolean }).ok).toBe(true);
     });
+  });
+
+  it("requires both comparison dates or none", () => {
+    const base = { client_ids: [CLIENT_ID], from: "2026-09-01", to: "2026-09-17" };
+    expect(socialComparePeriodsInputSchema.safeParse(base).success).toBe(true);
+    expect(socialComparePeriodsInputSchema.safeParse({ ...base, compare_from: "2026-08-01" }).success).toBe(false);
+    expect(socialComparePeriodsInputSchema.safeParse({ ...base, compare_to: "2026-08-17" }).success).toBe(false);
+    expect(socialComparePeriodsInputSchema.safeParse({ ...base, compare_from: "2026-08-01", compare_to: "2026-08-17" }).success).toBe(true);
   });
 
   it("instructs hosts to separate facts from interpretations", () => {

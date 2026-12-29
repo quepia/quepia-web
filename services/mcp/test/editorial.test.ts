@@ -94,6 +94,15 @@ describe("editorial schemas", () => {
     ).toBe(24);
   });
 
+  it("pages undated pieces and events, and computes suggestions only on request", () => {
+    expect(editorialGetCalendarInputSchema.parse({}).include_suggestions).toBe(false);
+    const undated = editorialListUndatedInputSchema.parse({ cursor: "abc_-1" });
+    expect(undated.cursor).toBe("abc_-1");
+    expect(undated.include_excluded).toBe(false);
+    expect(editorialListEventsInputSchema.parse({ cursor: "abc" }).cursor).toBe("abc");
+    expect(editorialListEventsInputSchema.safeParse({ cursor: "no válido" }).success).toBe(false);
+  });
+
   it("rejects arbitrary status/url injection and enforces link modes", () => {
     const validRecordLink = editorialLinkPublicationInputSchema.safeParse({
       idempotency_key: IDEMPOTENCY_KEY,

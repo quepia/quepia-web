@@ -34,6 +34,7 @@ const EDITORIAL_MIGRATIONS = [
   "20261211231722_mcp_tasks_get_task_publications.sql",
   "20261229171500_mcp_editorial_timezone_cost.sql",
   "20261229171700_social_publish_reconcile_and_audit.sql",
+  "20261229180500_mcp_editorial_calendar_filters.sql",
 ]
 
 export async function createEditorialDb() {

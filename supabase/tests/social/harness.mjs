@@ -9,7 +9,7 @@ const root = resolve(import.meta.dirname, "../../..")
 const migrationsDir = join(root, "supabase/migrations")
 
 export const SOCIAL_MIGRATIONS = readdirSync(migrationsDir)
-  .filter((name) => /^2026(?:0918|0919|1001|1101)\d+_social_.*\.sql$/.test(name))
+  .filter((name) => /^2026(?:0918|0919|1001|1101)\d+_social_.*\.sql$|_social_metrics_scope_validation\.sql$/.test(name))
   .sort()
 
 const BASE_MIGRATIONS = [
