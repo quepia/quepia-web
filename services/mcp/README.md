@@ -191,8 +191,20 @@ input, or database output. `accounting_void_operation` and
 `tasks_void_operation` reverse one operation by id: the accounting one removes
 the row it created (or returns an income marked as paid to its previous state),
 and the task one replays that operation's undo trail, which
-can span several rows. Undo refuses to run when a person edited the task after
-the MCP wrote it, and it never touches work entered by a person.
+can span several rows. Undo refuses to run, changing nothing, when something was
+added or changed after the operation, and lists it in `details.blockers`.
+
+Task rules worth knowing:
+
+- A date without time means 12:00 in the project timezone. In search ranges it
+  covers the whole local day.
+- Repeating a write with the same `idempotency_key` returns the original result,
+  even if the batch token expired or the card changed since.
+- Moves follow the board rules of the web (`wip_limit`, blocking subtasks, open
+  dependencies) and fail with `move_blocked`. The preview reports them in
+  `can_apply` and `blockers`.
+- Changing `planned_publish_at` on a card already scheduled in Zernio adds
+  `warnings` to the result. It never reschedules the post.
 
 `tasks_create_tasks_batch` is the bulk creation tool in the surface. It is
 capped by `private.mcp_config.tasks_batch_max`, validates the whole batch before

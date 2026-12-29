@@ -592,7 +592,7 @@ export const TASK_TOOLS = [
     rpc: "mcp_tasks_search_tasks",
     title: "Search tasks",
     purpose:
-      "Searches tasks with bounded filters. Results are newest first and paginated by opaque cursor.",
+      "Searches tasks with bounded filters. Text ignores accents and case. deadline_from/deadline_to and planned_publish_from/planned_publish_to accept a date, which covers the whole local day of each project, or an instant. unassigned true keeps cards without an assignee. Each result has project, column and assignee names, local dates and task_path; descriptions come cut to 240 characters unless include_description is true. Results are newest first and paginated by opaque cursor.",
     inputSchema: searchTasksInputSchema,
     writes: false,
     destructive: false,
@@ -602,7 +602,7 @@ export const TASK_TOOLS = [
     rpc: "mcp_tasks_get_task",
     title: "Get a task",
     purpose:
-      "Returns one task with its subtasks, links, blocking tasks, latest comments and a publications summary of the posts Quepia has linked to it: network and account, status, scheduled time, actual time, URL and last verification. status unverifiable with reason no_linked_record ('sin verificar') means Quepia has no linked record, not that the piece is unscheduled; a null published_at or public_url means the provider did not report it. It reads stored data only.",
+      "Returns one task with its type, link, files (name, type, version and approval status), subtasks, links, blocking tasks, latest comments and a publications summary of the posts Quepia has linked to it: network and account, status, scheduled time, actual time, URL and last verification. status unverifiable with reason no_linked_record ('sin verificar') means Quepia has no linked record, not that the piece is unscheduled; a null published_at or public_url means the provider did not report it. It reads stored data only.",
     inputSchema: getTaskInputSchema,
     writes: false,
     destructive: false,
@@ -622,7 +622,7 @@ export const TASK_TOOLS = [
     rpc: "mcp_tasks_create_task",
     title: "Create a task",
     purpose:
-      "Creates one task at the end of its column. Without a column selector it lands in the first column of the project. For stories in a Historias column, supply story with publication-ready exact headline and cta (write the actual copy, never instructions such as adding a headline), plus kicker and supportingText when needed. Use story.request for objective and visual direction, story.rules for restrictions, story.format for dimensions, story.backgroundSource for bank or ai, and story.referenceAssetIds/referenceDriveFileIds for real photo IDs from project context. These attributes populate Editar historia directly and are preserved during generation. Keep title as an internal card name and description as the human-readable brief; social_copy is a caption, not text printed in the image. Read intelligence_get_project_context first, follow the client brief and approved strategy, and do not invent prices, promotions, contacts or reference IDs. If exact copy is supplied by the user, preserve it; otherwise compose concise finished copy from known facts. The brief reference_links entry with note Banco de imágenes identifies the photo folder. Legacy descriptions may use Objetivo:, Visual:, Titular exacto:, Texto secundario:, CTA: and Restricciones:.",
+      "Creates one task at the end of its column. Without a column selector it lands in the first column of the project. A date without time means 12:00 in the project timezone. task_type is optional and becomes story when story is supplied. For stories in a Historias column, supply story with publication-ready exact headline and cta (write the actual copy, never instructions such as adding a headline), plus kicker and supportingText when needed. Use story.request for objective and visual direction, story.rules for restrictions, story.format for dimensions, story.backgroundSource for bank or ai, and story.referenceAssetIds/referenceDriveFileIds for real photo IDs from project context. These attributes populate Editar historia directly and are preserved during generation. Keep title as an internal card name and description as the human-readable brief; social_copy is a caption, not text printed in the image. Read intelligence_get_project_context first, follow the client brief and approved strategy, and do not invent prices, promotions, contacts or reference IDs. If exact copy is supplied by the user, preserve it; otherwise compose concise finished copy from known facts. The brief reference_links entry with note Banco de imágenes identifies the photo folder. Legacy descriptions may use Objetivo:, Visual:, Titular exacto:, Texto secundario:, CTA: and Restricciones:.",
     inputSchema: createTaskInputSchema,
     writes: true,
     destructive: false,
@@ -632,7 +632,7 @@ export const TASK_TOOLS = [
     rpc: "mcp_tasks_create_tasks_batch",
     title: "Create many tasks at once",
     purpose:
-      `Creates up to ${TASK_BATCH_MAX} tasks in one project in a single write. Either every task is created or none is, and one operation_id undoes the whole batch. Use this to turn a plan into cards instead of calling tasks_create_task repeatedly. For stories in a Historias column, supply story with publication-ready exact headline and cta (write the actual copy, never instructions such as adding a headline), plus kicker and supportingText when needed. Use story.request for objective and visual direction, story.rules for restrictions, story.format for dimensions, story.backgroundSource for bank or ai, and story.referenceAssetIds/referenceDriveFileIds for real photo IDs from project context. These attributes populate Editar historia directly and are preserved during generation. Keep title as an internal card name and description as the human-readable brief; social_copy is a caption, not text printed in the image. Read intelligence_get_project_context first, follow the client brief and approved strategy, and do not invent prices, promotions, contacts or reference IDs. If exact copy is supplied by the user, preserve it; otherwise compose concise finished copy from known facts. The brief reference_links entry with note Banco de imágenes identifies the photo folder. Legacy descriptions may use Objetivo:, Visual:, Titular exacto:, Texto secundario:, CTA: and Restricciones:.`,
+      `Creates up to ${TASK_BATCH_MAX} tasks in one project in a single write. Either every task is created or none is, and one operation_id undoes the whole batch. Use this to turn a plan into cards instead of calling tasks_create_task repeatedly. A date without time means 12:00 in the project timezone. task_type is optional and becomes story when story is supplied. For stories in a Historias column, supply story with publication-ready exact headline and cta (write the actual copy, never instructions such as adding a headline), plus kicker and supportingText when needed. Use story.request for objective and visual direction, story.rules for restrictions, story.format for dimensions, story.backgroundSource for bank or ai, and story.referenceAssetIds/referenceDriveFileIds for real photo IDs from project context. These attributes populate Editar historia directly and are preserved during generation. Keep title as an internal card name and description as the human-readable brief; social_copy is a caption, not text printed in the image. Read intelligence_get_project_context first, follow the client brief and approved strategy, and do not invent prices, promotions, contacts or reference IDs. If exact copy is supplied by the user, preserve it; otherwise compose concise finished copy from known facts. The brief reference_links entry with note Banco de imágenes identifies the photo folder. Legacy descriptions may use Objetivo:, Visual:, Titular exacto:, Texto secundario:, CTA: and Restricciones:.`,
     inputSchema: createTasksBatchInputSchema,
     writes: true,
     destructive: false,
@@ -642,7 +642,7 @@ export const TASK_TOOLS = [
     rpc: "mcp_tasks_update_task",
     title: "Update a task",
     purpose:
-      "Changes fields, column or completion of one task. Send story to patch the story editor attributes (headline, cta, kicker, supportingText, request, rules, format, backgroundSource, reference IDs, includeLogo); omitted story fields keep their saved values and an empty string clears copy. Story changes invalidate the prepared image prompt so generation uses the new copy. Send null in a nullable task field to clear it; omitted fields stay as they are.",
+      "Changes fields, column or completion of one task. Send story to patch the story editor attributes (headline, cta, kicker, supportingText, request, rules, format, backgroundSource, reference IDs, includeLogo); omitted story fields keep their saved values and an empty string clears copy. Story changes invalidate the prepared image prompt so generation uses the new copy. Send null in a nullable task field to clear it; omitted fields stay as they are. A date without time means 12:00 in the project timezone. A move follows the board rules: it is refused with move_blocked when the column is full, when the card depends on unfinished cards, or when it goes to the last column with blocking subtasks pending; details.blockers says why. result.warnings appears when planned_publish_at changes on a card already scheduled in Zernio: the post is not rescheduled, so tell the user.",
     inputSchema: updateTaskInputSchema,
     writes: true,
     destructive: false,
@@ -719,7 +719,7 @@ export const TASK_TOOLS = [
     rpc: "mcp_tasks_void_operation",
     title: "Undo an MCP task write",
     purpose:
-      "Reverses a board write made by this MCP: it removes what that operation created and restores what it changed. It refuses when a person edited the task afterwards, and it cannot touch work entered by a person.",
+      "Reverses a board write made by this MCP: it removes what that operation created and restores what it changed. It refuses, changing nothing, when something was added or changed afterwards; details.blockers lists what prevents it.",
     inputSchema: voidOperationInputSchema,
     writes: true,
     destructive: true,
@@ -779,7 +779,7 @@ export const TASK_TOOLS = [
     rpc: "mcp_tasks_preview_batch_update",
     title: "Preview batch Kanban card updates",
     purpose:
-      "Performs a zero-write dry run for moving columns, assigning members, or updating deadline/planned_publish_at/priority/completion across multiple cards, returning a before/after diff and a signed preview_token valid for 15 minutes.",
+      "Performs a zero-write dry run for moving columns, assigning members, or updating deadline/planned_publish_at/priority/completion across multiple cards, returning a before/after diff and a signed preview_token valid for 15 minutes. can_apply false means the board rules forbid a move, with the reasons in blockers; each item has warnings when the card is already scheduled in Zernio.",
     inputSchema: tasksPreviewBatchUpdateInputSchema,
     writes: false,
     destructive: false,
@@ -789,7 +789,7 @@ export const TASK_TOOLS = [
     rpc: "mcp_tasks_apply_batch_update",
     title: "Apply previewed batch Kanban card updates",
     purpose:
-      "Atomically applies operations validated by tasks_preview_batch_update using its signed preview_token and idempotency_key. Rejects with zero writes if any card changed concurrently since preview.",
+      "Atomically applies operations validated by tasks_preview_batch_update using its signed preview_token and idempotency_key. Rejects with zero writes if any card changed concurrently since preview or a move breaks the board rules (move_blocked). Repeating the same request with the same idempotency_key returns the original result even after the token expires.",
     inputSchema: tasksApplyBatchUpdateInputSchema,
     writes: true,
     destructive: false,

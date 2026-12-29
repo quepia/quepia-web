@@ -564,6 +564,42 @@ const prioritySchema = z.enum(["P1", "P2", "P3", "P4"]);
 // Una fecha sola se ancla al mediodia del dia, que es la convencion de la
 // tabla; un instante ISO se respeta tal cual.
 const deadlineSchema = z.union([isoDateSchema, z.iso.datetime({ offset: true })]);
+const taskDateSchema = deadlineSchema.describe(
+  "A date without time means 12:00 in the project's timezone.",
+);
+const taskTypeSchema = z.enum([
+  "diseno",
+  "copy",
+  "video",
+  "reel",
+  "story",
+  "strategy",
+  "revision",
+  "otro",
+]);
+
+// Compara instantes. Con una fecha sola de un lado y una hora del otro decide
+// la base, que conoce la zona del proyecto.
+function isRangeReversed(from?: string, to?: string): boolean {
+  if (!from || !to) return false;
+  if (from.includes("T") !== to.includes("T")) return false;
+  return Date.parse(from) > Date.parse(to);
+}
+
+// null quita el responsable: junto con un nombre se contradicen.
+function rejectClearAndSetAssignee(
+  context: z.RefinementCtx,
+  value: { assignee_id?: string | null | undefined; assignee_query?: string | undefined },
+): void {
+  if (value.assignee_id === null && value.assignee_query !== undefined) {
+    context.addIssue({
+      code: "custom",
+      message:
+        "Supply assignee_id null to clear the assignee or assignee_query to set one, not both",
+      path: ["assignee_id"],
+    });
+  }
+}
 const labelsSchema = z.array(z.string().trim().min(1).max(60)).max(10);
 const estimatedHoursSchema = z.number().min(0).max(9_999.9);
 const linkUrlSchema = z
@@ -645,6 +681,13 @@ export const searchTasksInputSchema = z
     priority: prioritySchema.optional(),
     deadline_from: deadlineSchema.optional(),
     deadline_to: deadlineSchema.optional(),
+    planned_publish_from: deadlineSchema.optional(),
+    planned_publish_to: deadlineSchema.optional(),
+    unassigned: z.boolean().optional().describe("true keeps only cards without an assignee."),
+    include_description: z
+      .boolean()
+      .optional()
+      .describe("Descriptions come cut to 240 characters unless this is true."),
     query: selectorTextSchema.optional(),
     page_size: z.number().int().min(1).max(100).default(50),
     cursor: cursorSchema.optional(),
@@ -654,15 +697,25 @@ export const searchTasksInputSchema = z
     rejectBothSelectors(context, value, "project_id", "project_query");
     rejectBothSelectors(context, value, "column_id", "column_query");
     rejectBothSelectors(context, value, "assignee_id", "assignee_query");
-    if (
-      value.deadline_from &&
-      value.deadline_to &&
-      value.deadline_from > value.deadline_to
-    ) {
+    if (value.unassigned && (value.assignee_id || value.assignee_query)) {
+      context.addIssue({
+        code: "custom",
+        message: "Supply unassigned or an assignee selector, not both",
+        path: ["unassigned"],
+      });
+    }
+    if (isRangeReversed(value.deadline_from, value.deadline_to)) {
       context.addIssue({
         code: "custom",
         message: "deadline_from must not be after deadline_to",
         path: ["deadline_from"],
+      });
+    }
+    if (isRangeReversed(value.planned_publish_from, value.planned_publish_to)) {
+      context.addIssue({
+        code: "custom",
+        message: "planned_publish_from must not be after planned_publish_to",
+        path: ["planned_publish_from"],
       });
     }
   });
@@ -706,9 +759,10 @@ export const createTaskInputSchema = z
     description: z.string().trim().max(5_000).optional(),
     social_copy: z.string().trim().max(5_000).optional(),
     story: taskStoryInputSchema.optional(),
+    task_type: taskTypeSchema.optional(),
     priority: prioritySchema.optional(),
-    deadline: deadlineSchema.optional(),
-    planned_publish_at: deadlineSchema.optional(),
+    deadline: taskDateSchema.optional(),
+    planned_publish_at: taskDateSchema.optional(),
     labels: labelsSchema.optional(),
     assignee_id: uuidSchema.optional(),
     assignee_query: selectorTextSchema.optional(),
@@ -727,9 +781,10 @@ const batchTaskSchema = z
     description: z.string().trim().max(5_000).optional(),
     social_copy: z.string().trim().max(5_000).optional(),
     story: taskStoryInputSchema.optional(),
+    task_type: taskTypeSchema.optional(),
     priority: prioritySchema.optional(),
-    deadline: deadlineSchema.optional(),
-    planned_publish_at: deadlineSchema.optional(),
+    deadline: taskDateSchema.optional(),
+    planned_publish_at: taskDateSchema.optional(),
     labels: labelsSchema.optional(),
     assignee_id: uuidSchema.optional(),
     assignee_query: selectorTextSchema.optional(),
@@ -769,9 +824,10 @@ export const updateTaskInputSchema = z
     description: z.string().trim().max(5_000).nullable().optional(),
     social_copy: z.string().trim().max(5_000).nullable().optional(),
     story: taskStoryInputSchema.optional(),
+    task_type: taskTypeSchema.nullable().optional(),
     priority: prioritySchema.optional(),
-    deadline: deadlineSchema.nullable().optional(),
-    planned_publish_at: deadlineSchema.nullable().optional(),
+    deadline: taskDateSchema.nullable().optional(),
+    planned_publish_at: taskDateSchema.nullable().optional(),
     labels: labelsSchema.optional(),
     assignee_id: uuidSchema.nullable().optional(),
     assignee_query: selectorTextSchema.optional(),
@@ -784,6 +840,7 @@ export const updateTaskInputSchema = z
   .superRefine((value, context) => {
     requireOneSelector(context, value, "task_id", "task_query");
     rejectBothSelectors(context, value, "project_id", "project_query");
+    rejectClearAndSetAssignee(context, value);
     rejectBothSelectors(context, value, "assignee_id", "assignee_query");
     rejectBothSelectors(context, value, "column_id", "column_query");
 
@@ -792,6 +849,7 @@ export const updateTaskInputSchema = z
       "description",
       "social_copy",
       "story",
+      "task_type",
       "priority",
       "deadline",
       "planned_publish_at",
@@ -846,6 +904,7 @@ export const updateSubtaskInputSchema = z
   })
   .strict()
   .superRefine((value, context) => {
+    rejectClearAndSetAssignee(context, value);
     rejectBothSelectors(context, value, "assignee_id", "assignee_query");
     const changesSubtask = [
       "title",
@@ -1371,14 +1430,15 @@ const batchTaskChangesSchema = z
     column_query: selectorTextSchema.optional(),
     assignee_id: uuidSchema.nullable().optional(),
     assignee_query: selectorTextSchema.optional(),
-    deadline: deadlineSchema.nullable().optional(),
-    planned_publish_at: deadlineSchema.nullable().optional(),
+    deadline: taskDateSchema.nullable().optional(),
+    planned_publish_at: taskDateSchema.nullable().optional(),
     priority: prioritySchema.optional(),
     completed: z.boolean().optional(),
   })
   .strict()
   .superRefine((value, context) => {
     rejectBothSelectors(context, value, "column_id", "column_query");
+    rejectClearAndSetAssignee(context, value);
     rejectBothSelectors(context, value, "assignee_id", "assignee_query");
     if (Object.keys(value).length === 0) {
       context.addIssue({

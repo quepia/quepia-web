@@ -7,6 +7,8 @@ import {
   createTaskInputSchema,
   postTaskUpdateInputSchema,
   searchTasksInputSchema,
+  tasksPreviewBatchUpdateInputSchema,
+  updateSubtaskInputSchema,
   TASK_BATCH_MAX,
   updateTaskInputSchema,
 } from "../src/schemas.js";
@@ -76,6 +78,51 @@ async function listToolNames(
 }
 
 describe("task tool input schemas", () => {
+  it("compares date ranges as instants, not as text", () => {
+    const valid = (from: string, to: string) =>
+      searchTasksInputSchema.safeParse({ deadline_from: from, deadline_to: to }).success;
+    // Como texto el primero parece anterior; como instante es posterior.
+    expect(valid("2026-12-29T23:00:00-03:00", "2026-12-30T01:00:00Z")).toBe(false);
+    expect(valid("2026-12-30T01:00:00Z", "2026-12-29T23:00:00-03:00")).toBe(true);
+    expect(valid("2026-12-29", "2026-12-29")).toBe(true);
+    expect(valid("2026-12-30", "2026-12-29")).toBe(false);
+    expect(valid("2026-12-29T15:00:00Z", "2026-12-29")).toBe(true);
+  });
+
+  it("refuses clearing and setting the assignee at once", () => {
+    const base = { idempotency_key: IDEMPOTENCY_KEY, assignee_id: null };
+    const both = { ...base, assignee_query: "Cami" };
+    expect(updateTaskInputSchema.safeParse({ ...both, task_id: TASK_ID }).success).toBe(false);
+    expect(updateTaskInputSchema.safeParse({ ...base, task_id: TASK_ID }).success).toBe(true);
+    expect(updateSubtaskInputSchema.safeParse({ ...both, subtask_id: TASK_ID }).success).toBe(false);
+    expect(
+      tasksPreviewBatchUpdateInputSchema.safeParse({
+        operations: [{ task_id: TASK_ID, changes: { assignee_id: null, assignee_query: "Cami" } }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts the task types of the board and the new search filters", () => {
+    const create = (task_type: string) =>
+      createTaskInputSchema.safeParse({
+        idempotency_key: IDEMPOTENCY_KEY,
+        project_id: PROJECT_ID,
+        title: "Reel",
+        task_type,
+      }).success;
+    expect(create("reel")).toBe(true);
+    expect(create("podcast")).toBe(false);
+    expect(
+      updateTaskInputSchema.safeParse({
+        idempotency_key: IDEMPOTENCY_KEY,
+        task_id: TASK_ID,
+        task_type: null,
+      }).success,
+    ).toBe(true);
+    expect(searchTasksInputSchema.safeParse({ unassigned: true, include_description: true }).success).toBe(true);
+    expect(searchTasksInputSchema.safeParse({ unassigned: true, assignee_id: MEMBER_ID }).success).toBe(false);
+  });
+
   it("requires exactly one project selector", () => {
     expect(
       createTaskInputSchema.safeParse({

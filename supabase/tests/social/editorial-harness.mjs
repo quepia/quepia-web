@@ -39,11 +39,14 @@ const EDITORIAL_MIGRATIONS = [
   "20261229171700_social_publish_reconcile_and_audit.sql",
   "20261229180500_mcp_editorial_calendar_filters.sql",
   "20261229190000_mcp_tasks_safe_undo_and_history.sql",
+  "20261229210000_mcp_tasks_dates_retries_board_rules.sql",
 ]
 
 // `until` corta antes de esa migración, para comparar el antes y el después.
 export async function createEditorialDb({ until } = {}) {
   const db = new PGlite()
+  // Como en producción: si no, las fechas sin zona usan la de la computadora.
+  await db.exec("SET TIME ZONE 'UTC'")
   await db.exec(readFileSync(join(root, "supabase/tests/social/bootstrap.sql"), "utf8"))
 
   // Extensiones, tablas del tablero/assets/calendario y stub fiel del plano MCP
@@ -145,7 +148,7 @@ export async function createEditorialDb({ until } = {}) {
     CREATE TABLE IF NOT EXISTS public.sistema_task_links (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       task_id UUID NOT NULL REFERENCES public.sistema_tasks(id) ON DELETE CASCADE,
-      titulo TEXT NOT NULL DEFAULT '',
+      titulo TEXT,
       url TEXT NOT NULL,
       created_at TIMESTAMPTZ DEFAULT now()
     );

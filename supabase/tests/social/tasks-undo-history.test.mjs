@@ -106,9 +106,9 @@ test("la web sigue igual: escribe ambos campos, o sólo due_date", async () => {
   await sql("UPDATE public.sistema_tasks SET due_date = '2026-12-11' WHERE id = $1", [id])
   row = await cardRow(id)
   assert.equal(row.deadline.toISOString().slice(0, 10), "2026-12-11")
-  // Mismo instante con otra fecha espejo: no se pierde la hora.
+  // Mismo instante con su fecha espejo (UTC): no se pierde la hora.
   await sql("UPDATE public.sistema_tasks SET deadline = '2026-12-12T21:30:00-03:00' WHERE id = $1", [id])
-  await update("2026-12-12T21:30:00-03:00", "2026-12-12")
+  await update("2026-12-12T21:30:00-03:00", "2026-12-13")
   assert.equal((await cardRow(id)).deadline.toISOString(), "2026-12-13T00:30:00.000Z")
   const inserted = await one("INSERT INTO public.sistema_tasks(project_id, column_id, titulo, due_date) VALUES ($1, $2, 'Alta', '2026-12-20') RETURNING deadline", [project, todo])
   assert.equal(inserted.deadline.toISOString().slice(0, 10), "2026-12-20")
