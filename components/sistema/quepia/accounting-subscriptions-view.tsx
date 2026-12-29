@@ -1,9 +1,12 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Loader2, Pencil, Plus, Repeat, X } from "lucide-react"
+import { ChevronRight, MoreHorizontal, Pencil, Plus, Receipt } from "lucide-react"
+import { Button, EmptyState, Field, INPUT, Loading, Modal, Page, Section, SURFACE } from "@/components/sistema/ui"
 import { cn } from "@/lib/sistema/utils"
 import { moneyToInput, parseMoney } from "@/lib/sistema/money"
+import { BoardPopover, PanelItem } from "./board-popover"
+import { LoadError } from "./load-error"
 import { MoneyInput } from "./money-input"
 import { useAccountingSubscriptions } from "@/lib/sistema/hooks/useAccountingSubscriptions"
 import type {
@@ -23,10 +26,6 @@ interface AccountingSubscriptionsViewProps {
     /** Refresca saldos y gastos después de confirmar un débito. */
     onAfterCharge: () => void
 }
-
-const inputClass =
-    "w-full px-3 py-2 bg-white/[0.03] border border-white/10 rounded-lg text-sm text-white placeholder:text-white/30 outline-none focus:border-white/30 transition-colors"
-const labelClass = "block text-xs font-medium text-white/50 mb-1.5"
 
 function money(value: string | number, currency: Currency): string {
     const amount = typeof value === "number" ? value : Number(value)
@@ -67,133 +66,106 @@ export function AccountingSubscriptionsView({ accounts, categories, onAfterCharg
     const quepiaTotals = (overview?.monthly_totals ?? []).filter((total) => total.paid_by === "quepia")
     const partnerTotals = (overview?.monthly_totals ?? []).filter((total) => total.paid_by === "partner")
 
-    if (loading && !overview) {
-        return (
-            <div className="flex items-center justify-center py-24 text-white/40">
-                <Loader2 className="h-5 w-5 animate-spin" />
-            </div>
-        )
+    if (loading && !overview) return <Page><Loading /></Page>
+    if (!overview) {
+        return <Page><LoadError message={error ?? "No se pudieron cargar las suscripciones"} onRetry={() => void subscriptions.fetchOverview()} /></Page>
     }
 
+    const review = overdue.length + changed.length
+
     return (
-        <div className="p-4 sm:p-6 max-w-5xl space-y-6">
-            <div className="flex items-start justify-between gap-4">
-                <div>
-                    <h2 className="text-lg font-semibold text-white">Suscripciones</h2>
-                    <p className="text-sm text-white/40">
-                        Lo que se debita solo y cuánta moneda hace falta para los próximos {overview?.horizon_days ?? 31} días.
-                    </p>
-                </div>
-                <button
-                    onClick={() => setEditing("new")}
-                    className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-2 text-sm text-white hover:bg-white/[0.1] transition-colors"
-                >
-                    <Plus className="h-4 w-4" />
-                    Nueva
-                </button>
+        <Page>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-[13px] text-sys-dim">
+                    Lo que se debita solo y cuánta moneda hace falta para los próximos {overview.horizon_days ?? 31} días.
+                </p>
+                <Button variant="primary" onClick={() => setEditing("new")}><Plus className="h-4 w-4" /> Nueva suscripción</Button>
             </div>
 
-            {error && (
-                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</div>
-            )}
+            {error && <LoadError message={error} onRetry={() => void subscriptions.fetchOverview()} />}
 
-            {/* Plan de compra */}
-            {overview && overview.funding.length > 0 && (
-                <section className="grid gap-3 sm:grid-cols-2">
-                    {overview.funding.map((plan) => (
-                        <FundingCard key={`${plan.account_id ?? "none"}-${plan.currency}`} plan={plan} />
-                    ))}
-                </section>
-            )}
-
-            {/* Avisos */}
-            {(overdue.length > 0 || changed.length > 0) && (
-                <section className="rounded-lg border border-white/[0.08] divide-y divide-white/[0.06]">
-                    {overdue.map((item) => (
-                        <div key={`overdue-${item.id}`} className="flex items-center gap-3 px-3 py-2.5 text-sm">
-                            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-                            <span className="flex-1 text-white/80">
-                                <span className="text-white">{item.name}</span>: el débito del {shortDate(item.next_charge_date)} no está confirmado.
-                            </span>
-                            <button
-                                onClick={() => setCharging(item)}
-                                className="rounded-md border border-amber-400/30 px-2 py-1 text-xs text-amber-300 hover:bg-amber-400/10"
-                            >
-                                Confirmar débito
-                            </button>
-                        </div>
-                    ))}
-                    {changed.map((item) => (
-                        <div key={`changed-${item.id}`} className="flex items-center gap-3 px-3 py-2.5 text-sm">
-                            <AlertTriangle className="h-4 w-4 shrink-0 text-white/40" />
-                            <span className="flex-1 text-white/70">
-                                <span className="text-white">{item.name}</span>: el último débito fue{" "}
-                                {money(item.last_charge!.amount, item.currency)} y la suscripción dice {money(item.amount, item.currency)}.
-                            </span>
-                            <button
-                                onClick={() => setEditing(item)}
-                                className="rounded-md border border-white/10 px-2 py-1 text-xs text-white/70 hover:bg-white/[0.06]"
-                            >
-                                Revisar
-                            </button>
-                        </div>
-                    ))}
-                </section>
-            )}
-
-            {/* Lista */}
-            <section className="rounded-lg border border-white/[0.08]">
-                <div className="hidden sm:grid grid-cols-[1fr_110px_150px_140px_150px] gap-3 px-3 py-2 text-[11px] uppercase tracking-wide text-white/30 border-b border-white/[0.06]">
-                    <span>Suscripción</span>
-                    <span className="text-right">Monto</span>
-                    <span>Próximo débito</span>
-                    <span>Cuenta</span>
-                    <span />
-                </div>
-                {active.length === 0 && (
-                    <p className="px-3 py-8 text-center text-sm text-white/40">
-                        Todavía no hay suscripciones. Cargá la primera con «Nueva».
-                    </p>
-                )}
-                <div className="divide-y divide-white/[0.06]">
-                    {active.map((item) => (
-                        <SubscriptionRow key={item.id} item={item} onEdit={() => setEditing(item)} onCharge={() => setCharging(item)} />
-                    ))}
-                </div>
-                {(quepiaTotals.length > 0 || partnerTotals.length > 0) && (
-                    <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-t border-white/[0.06] px-3 py-2.5 text-sm">
-                        {quepiaTotals.length > 0 && (
-                            <span className="text-white/50">
-                                Por mes:{" "}
-                                <span className="text-white">
-                                    {quepiaTotals.map((total) => money(total.monthly_total, total.currency)).join(" · ")}
-                                </span>
-                            </span>
-                        )}
-                        {partnerTotals.length > 0 && (
-                            <span className="text-white/40">
-                                Pagan los socios: {partnerTotals.map((total) => money(total.monthly_total, total.currency)).join(" · ")}
-                            </span>
-                        )}
+            {overview.funding.length > 0 && (
+                <Section first title="Moneda para los débitos">
+                    <div className={cn(SURFACE, "divide-y divide-sys-line")}>
+                        {overview.funding.map((plan) => (
+                            <FundingRow key={`${plan.account_id ?? "none"}-${plan.currency}`} plan={plan} />
+                        ))}
                     </div>
-                )}
-            </section>
+                </Section>
+            )}
+
+            {review > 0 && (
+                <Section first title="Para revisar" count={review}>
+                    <ul className={cn(SURFACE, "divide-y divide-sys-line text-[13px] text-sys-soft")}>
+                        {overdue.map((item) => (
+                            <li key={`overdue-${item.id}`} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2">
+                                <span className="min-w-0 flex-1 basis-60">
+                                    <span className="font-medium text-sys-strong">{item.name}</span>: <span className="text-sys-warn">el débito del {shortDate(item.next_charge_date)} no está confirmado.</span>
+                                </span>
+                                <Button onClick={() => setCharging(item)}>Confirmar débito</Button>
+                            </li>
+                        ))}
+                        {changed.map((item) => (
+                            <li key={`changed-${item.id}`} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2">
+                                <span className="min-w-0 flex-1 basis-60">
+                                    <span className="font-medium text-sys-strong">{item.name}</span>: el último débito fue{" "}
+                                    {money(item.last_charge!.amount, item.currency)} y la suscripción dice {money(item.amount, item.currency)}.
+                                </span>
+                                <Button onClick={() => setEditing(item)}>Revisar</Button>
+                            </li>
+                        ))}
+                    </ul>
+                </Section>
+            )}
+
+            <Section first title="Activas" count={active.length}>
+                <div className={SURFACE}>
+                    {active.length === 0 ? (
+                        <EmptyState title="Todavía no hay suscripciones activas" description="Cargá la primera con «Nueva suscripción»." />
+                    ) : (<>
+                        <div aria-hidden className={cn(ROW_GRID, "hidden border-b border-sys-line py-2 text-[12px] text-sys-dim lg:grid")}>
+                            <span>Suscripción</span>
+                            <span>Próximo débito</span>
+                            <span>Cuenta</span>
+                            <span className="text-right">Monto</span>
+                        </div>
+                        <ul className="divide-y divide-sys-line">
+                            {active.map((item) => (
+                                <SubscriptionRow key={item.id} item={item} onEdit={() => setEditing(item)} onCharge={() => setCharging(item)} />
+                            ))}
+                        </ul>
+                    </>)}
+                    {(quepiaTotals.length > 0 || partnerTotals.length > 0) && (
+                        <dl className="space-y-1 border-t border-sys-line py-2.5 pl-3 pr-14 text-[13px] tabular-nums">
+                            {quepiaTotals.length > 0 && (
+                                <div className="flex flex-wrap justify-between gap-x-4 lg:justify-end">
+                                    <dt className="text-sys-dim">Total por mes</dt>
+                                    <dd className="font-semibold text-sys-strong">{quepiaTotals.map((total) => money(total.monthly_total, total.currency)).join(" · ")}</dd>
+                                </div>
+                            )}
+                            {partnerTotals.length > 0 && (
+                                <div className="flex flex-wrap justify-between gap-x-4 lg:justify-end">
+                                    <dt className="text-sys-dim">Pagan los socios</dt>
+                                    <dd className="text-sys-soft">{partnerTotals.map((total) => money(total.monthly_total, total.currency)).join(" · ")}</dd>
+                                </div>
+                            )}
+                        </dl>
+                    )}
+                </div>
+            </Section>
 
             {inactive.length > 0 && (
                 <section>
-                    <button
-                        onClick={() => setShowInactive((value) => !value)}
-                        className="flex items-center gap-1 text-sm text-white/40 hover:text-white/70"
-                    >
-                        {showInactive ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                        Pausadas y canceladas ({inactive.length})
-                    </button>
+                    <Button variant="ghost" className="-ml-2 px-2" aria-expanded={showInactive} onClick={() => setShowInactive((value) => !value)}>
+                        <ChevronRight className={cn("h-4 w-4 transition-transform", showInactive && "rotate-90")} aria-hidden />
+                        Pausadas y canceladas <span className="tabular-nums text-sys-dim">{inactive.length}</span>
+                    </Button>
                     {showInactive && (
-                        <div className="mt-2 rounded-lg border border-white/[0.08] divide-y divide-white/[0.06]">
+                        <ul className={cn(SURFACE, "mt-2 divide-y divide-sys-line")}>
                             {inactive.map((item) => (
                                 <SubscriptionRow key={item.id} item={item} onEdit={() => setEditing(item)} />
                             ))}
-                        </div>
+                        </ul>
                     )}
                 </section>
             )}
@@ -224,52 +196,44 @@ export function AccountingSubscriptionsView({ accounts, categories, onAfterCharg
                     }}
                 />
             )}
-        </div>
+        </Page>
     )
 }
 
-function FundingCard({ plan }: { plan: SubscriptionFundingPlan }) {
+function FundingRow({ plan }: { plan: SubscriptionFundingPlan }) {
     const [open, setOpen] = useState(false)
     const needsFunding = Number(plan.to_fund) > 0
     const toBuy = plan.currency === "USD" ? Number(plan.to_fund_rounded) : Number(plan.to_fund)
 
     return (
-        <div className={cn("rounded-lg border p-4", needsFunding ? "border-amber-400/30" : "border-white/[0.08]")}>
-            <p className="text-xs text-white/40">{plan.account_name}</p>
-            {needsFunding ? (
-                <p className="mt-1 text-xl font-semibold text-white">
-                    Comprar {money(toBuy, plan.currency)}
-                    {plan.fund_before && (
-                        <span className="ml-2 text-sm font-normal text-amber-300">antes del {shortDate(plan.fund_before)}</span>
-                    )}
-                </p>
-            ) : (
-                <p className="mt-1 text-xl font-semibold text-white">
-                    Alcanza el saldo
-                    <Check className="ml-2 inline h-4 w-4 text-white/40" />
-                </p>
-            )}
-            <p className="mt-1 text-xs text-white/40">
-                Débitos {money(plan.due_total, plan.currency)}
-                {Number(plan.buffer) > 0 && <> + margen {money(plan.buffer, plan.currency)}</>} − saldo{" "}
-                {money(plan.current_balance, plan.currency)}
-            </p>
-            <button
-                onClick={() => setOpen((value) => !value)}
-                className="mt-3 flex items-center gap-1 text-xs text-white/40 hover:text-white/70"
-            >
-                {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                {plan.charges.length} {plan.charges.length === 1 ? "débito" : "débitos"}
-            </button>
+        <div className="px-3 py-3">
+            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+                <div className="min-w-0">
+                    <p className="text-[15px] font-semibold tabular-nums text-sys-strong">
+                        {needsFunding ? <>
+                            Comprar {money(toBuy, plan.currency)}
+                            {plan.fund_before && <span className="ml-2 text-[13px] font-medium text-sys-warn">antes del {shortDate(plan.fund_before)}</span>}
+                        </> : "Alcanza el saldo"}
+                    </p>
+                    <p className="mt-0.5 text-[12px] tabular-nums text-sys-dim">
+                        <span className="text-sys-soft">{plan.account_name}</span> · Débitos {money(plan.due_total, plan.currency)}
+                        {Number(plan.buffer) > 0 && <> + margen {money(plan.buffer, plan.currency)}</>} − saldo{" "}
+                        {money(plan.current_balance, plan.currency)}
+                    </p>
+                </div>
+                <Button variant="ghost" className="-ml-2 px-2 sm:ml-0" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+                    <ChevronRight className={cn("h-4 w-4 transition-transform", open && "rotate-90")} aria-hidden />
+                    {plan.charges.length} {plan.charges.length === 1 ? "débito" : "débitos"}
+                </Button>
+            </div>
             {open && (
-                <ul className="mt-2 space-y-1 text-xs">
+                <ul className="mt-2 space-y-1.5 border-t border-sys-line pt-2.5 text-[13px] tabular-nums">
                     {plan.charges.flatMap((charge) =>
                         charge.dates.map((date) => (
-                            <li key={`${charge.subscription_id}-${date}`} className="flex justify-between gap-3 text-white/60">
-                                <span>
-                                    <span className="tabular-nums text-white/40">{shortDate(date)}</span> {charge.name}
-                                </span>
-                                <span className="tabular-nums">{money(charge.amount, plan.currency)}</span>
+                            <li key={`${charge.subscription_id}-${date}`} className="flex gap-3 text-sys-soft">
+                                <span className="w-16 shrink-0 text-sys-dim">{shortDate(date)}</span>
+                                <span className="min-w-0 flex-1 truncate">{charge.name}</span>
+                                <span>{money(charge.amount, plan.currency)}</span>
                             </li>
                         )),
                     )}
@@ -278,6 +242,9 @@ function FundingCard({ plan }: { plan: SubscriptionFundingPlan }) {
         </div>
     )
 }
+
+const STATUS_LABEL: Record<SubscriptionStatus, string> = { active: "", paused: "Pausada", cancelled: "Cancelada" }
+const ROW_GRID = "grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 pl-3 pr-14 lg:grid-cols-[minmax(0,1fr)_190px_180px_120px]"
 
 function SubscriptionRow({
     item,
@@ -288,72 +255,48 @@ function SubscriptionRow({
     onEdit: () => void
     onCharge?: () => void
 }) {
-    const statusLabel: Record<SubscriptionStatus, string> = { active: "", paused: "Pausada", cancelled: "Cancelada" }
-
     return (
-        <div className="group grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_110px_150px_140px_150px] items-center gap-x-3 gap-y-1 px-3 py-2.5 text-sm hover:bg-white/[0.02]">
+        <li className={cn(ROW_GRID, "relative items-center gap-y-0.5 py-2.5 text-[13px] text-sys-soft transition-colors hover:bg-sys-hover")}>
             <div className="min-w-0">
-                <p className="truncate text-white">{item.name}</p>
-                <p className="truncate text-xs text-white/35">
+                <button type="button" onClick={onEdit} title={item.name} className="block max-w-full truncate text-left font-medium text-sys-strong underline-offset-2 hover:underline">
+                    {item.name}
+                </button>
+                <p className="truncate text-[12px] text-sys-dim">
                     {item.billing_cycle === "yearly" ? "Anual" : "Mensual"}
                     {item.category_name && ` · ${item.category_name}`}
                     {item.paid_by === "partner" && " · la paga un socio"}
-                    {statusLabel[item.status] && ` · ${statusLabel[item.status]}`}
+                    {STATUS_LABEL[item.status] && ` · ${STATUS_LABEL[item.status]}`}
                 </p>
             </div>
-            <span className="text-right tabular-nums text-white">{money(item.amount, item.currency)}</span>
-            <div className="col-span-2 sm:col-span-1">
+            <div className="order-3 col-span-2 text-[12px] tabular-nums lg:order-none lg:col-span-1 lg:text-[13px]">
                 {item.status === "active" ? (
-                    <>
-                        <span className={cn("tabular-nums", item.overdue ? "text-amber-300" : "text-white/80")}>
-                            {shortDate(item.next_charge_date)}
-                        </span>{" "}
-                        <span className={cn("text-xs", item.overdue ? "text-amber-300/80" : "text-white/35")}>
-                            {relativeDays(item.days_until_next_charge)}
-                        </span>
-                    </>
+                    <span className={item.overdue ? "text-sys-warn" : undefined}>
+                        {shortDate(item.next_charge_date)}{" "}
+                        <span className={cn("text-[12px]", !item.overdue && "text-sys-dim")}>{relativeDays(item.days_until_next_charge)}</span>
+                    </span>
                 ) : (
-                    <span className="text-white/30">—</span>
+                    <span className="hidden text-sys-dim lg:inline">–</span>
                 )}
+                <span className="text-sys-dim lg:hidden">{item.status === "active" && " · "}{item.account_name ?? "Sin cuenta"}</span>
             </div>
-            <span className="hidden sm:block truncate text-white/50">{item.account_name ?? "Sin cuenta"}</span>
-            <div className="col-span-2 sm:col-span-1 flex justify-end gap-1 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-                {onCharge && item.paid_by === "quepia" && (
-                    <button
-                        onClick={onCharge}
-                        className="rounded-md px-2 py-1 text-xs text-white/70 hover:bg-white/[0.08] hover:text-white"
-                        title="Registrar el débito como gasto"
-                    >
-                        <Repeat className="mr-1 inline h-3.5 w-3.5" />
-                        Confirmar
-                    </button>
-                )}
-                <button
-                    onClick={onEdit}
-                    className="rounded-md px-2 py-1 text-xs text-white/70 hover:bg-white/[0.08] hover:text-white"
-                    aria-label={`Editar ${item.name}`}
+            <span className={cn("hidden truncate lg:block", !item.account_name && "text-sys-dim")}>{item.account_name ?? "Sin cuenta"}</span>
+            <span className="text-right font-medium tabular-nums text-sys-strong">{money(item.amount, item.currency)}</span>
+            <div className="absolute right-2 top-1/2 -translate-y-1/2">
+                <BoardPopover
+                    label={`Acciones de ${item.name}`}
+                    align="right"
+                    trigger={<MoreHorizontal className="h-4 w-4" />}
+                    triggerClassName="w-8 justify-center px-0 [@media(pointer:coarse)]:w-10"
                 >
-                    <Pencil className="h-3.5 w-3.5" />
-                </button>
+                    {(close) => (<>
+                        {onCharge && item.paid_by === "quepia" && (
+                            <PanelItem title="Registrar el débito como gasto" onClick={() => { close(); onCharge() }}><Receipt className="h-3.5 w-3.5" /> Confirmar débito</PanelItem>
+                        )}
+                        <PanelItem aria-label={`Editar ${item.name}`} onClick={() => { close(); onEdit() }}><Pencil className="h-3.5 w-3.5" /> Editar</PanelItem>
+                    </>)}
+                </BoardPopover>
             </div>
-        </div>
-    )
-}
-
-function DialogShell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-    return (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-            <div className="absolute inset-0 bg-black/70" onClick={onClose} />
-            <div className="relative w-full sm:max-w-md max-h-[100svh] overflow-y-auto rounded-t-xl sm:rounded-xl border border-white/10 bg-[#141414] p-5">
-                <div className="mb-4 flex items-center justify-between">
-                    <h3 className="text-base font-semibold text-white">{title}</h3>
-                    <button onClick={onClose} className="rounded-md p-1 text-white/40 hover:bg-white/[0.06] hover:text-white" aria-label="Cerrar">
-                        <X className="h-4 w-4" />
-                    </button>
-                </div>
-                {children}
-            </div>
-        </div>
+        </li>
     )
 }
 
@@ -432,21 +375,32 @@ function SubscriptionDialog({
     }
 
     return (
-        <DialogShell title={item ? `Editar ${item.name}` : "Nueva suscripción"} onClose={onClose}>
-            <div className="space-y-3">
-                <div>
-                    <label className={labelClass}>Nombre</label>
-                    <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej: Claude Max" />
-                </div>
+        <Modal
+            title={item ? `Editar ${item.name}` : "Nueva suscripción"}
+            size="sm"
+            onClose={onClose}
+            footer={<>
+                {failure && <p role="alert" className="basis-full text-[13px] text-sys-danger">{failure}</p>}
+                {item && (confirmDelete ? (
+                    <Button variant="danger" className="mr-auto" onClick={remove} disabled={saving}>Sí, eliminar (los gastos quedan)</Button>
+                ) : (
+                    <Button variant="ghost" className="-ml-3 mr-auto text-sys-dim" onClick={() => setConfirmDelete(true)}>Eliminar</Button>
+                ))}
+                <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+                <Button variant="primary" onClick={submit} loading={saving}>Guardar</Button>
+            </>}
+        >
+            <div className="space-y-4">
+                <Field label="Nombre">
+                    <input data-autofocus className={INPUT} value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej: Claude Max" />
+                </Field>
                 <div className="grid grid-cols-[1fr_96px] gap-3">
-                    <div>
-                        <label className={labelClass}>Monto</label>
-                        <MoneyInput className={inputClass} currency={currency} value={amount} onValueChange={setAmount} placeholder="0,00" />
-                    </div>
-                    <div>
-                        <label className={labelClass}>Moneda</label>
+                    <Field label="Monto">
+                        <MoneyInput className={INPUT} currency={currency} value={amount} onValueChange={setAmount} placeholder="0,00" />
+                    </Field>
+                    <Field label="Moneda">
                         <select
-                            className={inputClass}
+                            className={INPUT}
                             value={currency}
                             onChange={(e) => {
                                 setCurrency(e.target.value as Currency)
@@ -456,29 +410,26 @@ function SubscriptionDialog({
                             <option value="USD">USD</option>
                             <option value="ARS">ARS</option>
                         </select>
-                    </div>
+                    </Field>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
-                    <div>
-                        <label className={labelClass}>Se cobra</label>
-                        <select className={inputClass} value={cycle} onChange={(e) => setCycle(e.target.value as BillingCycle)}>
+                    <Field label="Se cobra">
+                        <select className={INPUT} value={cycle} onChange={(e) => setCycle(e.target.value as BillingCycle)}>
                             <option value="monthly">Todos los meses</option>
                             <option value="yearly">Una vez por año</option>
                         </select>
-                    </div>
-                    <div>
-                        <label className={labelClass}>Próximo débito</label>
-                        <input type="date" className={inputClass} value={nextDate} onChange={(e) => setNextDate(e.target.value)} />
-                    </div>
+                    </Field>
+                    <Field label="Próximo débito">
+                        <input type="date" className={INPUT} value={nextDate} onChange={(e) => setNextDate(e.target.value)} />
+                    </Field>
                 </div>
                 {anchorChanged && (
-                    <p className="text-xs text-white/40">
+                    <p className="text-[12px] text-sys-dim">
                         Al cambiar la fecha, los períodos anteriores sin confirmar dejan de contarse.
                     </p>
                 )}
-                <div>
-                    <label className={labelClass}>Cuenta de la que sale</label>
-                    <select className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                <Field label="Cuenta de la que sale">
+                    <select className={INPUT} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
                         <option value="">Sin cuenta</option>
                         {currencyAccounts.map((account) => (
                             <option key={account.id} value={account.id}>
@@ -486,10 +437,9 @@ function SubscriptionDialog({
                             </option>
                         ))}
                     </select>
-                </div>
-                <div>
-                    <label className={labelClass}>Categoría</label>
-                    <select className={inputClass} value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+                </Field>
+                <Field label="Categoría">
+                    <select className={INPUT} value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
                         <option value="">Sin categoría</option>
                         {categories.map((category) => (
                             <option key={category.id} value={category.id}>
@@ -497,61 +447,27 @@ function SubscriptionDialog({
                             </option>
                         ))}
                     </select>
-                </div>
+                </Field>
                 <div className="grid grid-cols-2 gap-3">
-                    <div>
-                        <label className={labelClass}>La paga</label>
-                        <select className={inputClass} value={paidBy} onChange={(e) => setPaidBy(e.target.value as SubscriptionPaidBy)}>
+                    <Field label="La paga">
+                        <select className={INPUT} value={paidBy} onChange={(e) => setPaidBy(e.target.value as SubscriptionPaidBy)}>
                             <option value="quepia">Quepia</option>
                             <option value="partner">Un socio (no entra en el plan)</option>
                         </select>
-                    </div>
-                    <div>
-                        <label className={labelClass}>Estado</label>
-                        <select className={inputClass} value={status} onChange={(e) => setStatus(e.target.value as SubscriptionStatus)}>
+                    </Field>
+                    <Field label="Estado">
+                        <select className={INPUT} value={status} onChange={(e) => setStatus(e.target.value as SubscriptionStatus)}>
                             <option value="active">Activa</option>
                             <option value="paused">Pausada</option>
                             <option value="cancelled">Cancelada</option>
                         </select>
-                    </div>
+                    </Field>
                 </div>
-                <div>
-                    <label className={labelClass}>Notas</label>
-                    <textarea className={cn(inputClass, "min-h-[64px]")} value={notes} onChange={(e) => setNotes(e.target.value)} />
-                </div>
-
-                {failure && <p className="text-sm text-red-300">{failure}</p>}
-
-                <div className="flex items-center justify-between gap-2 pt-2">
-                    {item ? (
-                        confirmDelete ? (
-                            <button onClick={remove} disabled={saving} className="text-xs text-red-300 hover:text-red-200">
-                                Sí, eliminar (los gastos quedan)
-                            </button>
-                        ) : (
-                            <button onClick={() => setConfirmDelete(true)} className="text-xs text-white/40 hover:text-white/70">
-                                Eliminar
-                            </button>
-                        )
-                    ) : (
-                        <span />
-                    )}
-                    <div className="flex gap-2">
-                        <button onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-white/60 hover:bg-white/[0.06]">
-                            Cancelar
-                        </button>
-                        <button
-                            onClick={submit}
-                            disabled={saving}
-                            className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-2 text-sm font-medium text-black hover:bg-white/90 disabled:opacity-50"
-                        >
-                            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                            Guardar
-                        </button>
-                    </div>
-                </div>
+                <Field label="Notas">
+                    <textarea className={cn(INPUT, "min-h-[64px]")} value={notes} onChange={(e) => setNotes(e.target.value)} />
+                </Field>
             </div>
-        </DialogShell>
+        </Modal>
     )
 }
 
@@ -604,33 +520,39 @@ function ConfirmChargeDialog({
     }
 
     return (
-        <DialogShell title={`Confirmar débito de ${item.name}`} onClose={onClose}>
-            <div className="space-y-3">
-                <p className="text-sm text-white/50">
+        <Modal
+            title={`Confirmar débito de ${item.name}`}
+            size="sm"
+            onClose={onClose}
+            footer={<>
+                {failure && <p role="alert" className="basis-full text-[13px] text-sys-danger">{failure}</p>}
+                <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+                <Button variant="primary" onClick={submit} loading={saving}>Confirmar débito</Button>
+            </>}
+        >
+            <div className="space-y-4">
+                <p className="text-[13px] text-sys-soft">
                     Período del {shortDate(nextDate)}. Se registra como gasto de tipo suscripción y descuenta el saldo de la cuenta.
                 </p>
                 <div className="grid grid-cols-2 gap-3">
-                    <div>
-                        <label className={labelClass}>Fecha del débito</label>
-                        <input type="date" className={inputClass} value={chargeDate} onChange={(e) => setChargeDate(e.target.value)} />
-                    </div>
-                    <div>
-                        <label className={labelClass}>Monto debitado ({item.currency})</label>
-                        <MoneyInput className={inputClass} currency={item.currency} value={amount} onValueChange={setAmount} />
-                    </div>
+                    <Field label="Fecha del débito">
+                        <input type="date" className={INPUT} value={chargeDate} onChange={(e) => setChargeDate(e.target.value)} />
+                    </Field>
+                    <Field label={`Monto debitado (${item.currency})`}>
+                        <MoneyInput className={INPUT} currency={item.currency} value={amount} onValueChange={setAmount} />
+                    </Field>
                 </div>
                 {differs && (
-                    <label className="flex items-start gap-2 text-sm text-white/70">
-                        <input type="checkbox" className="mt-1" checked={updateAmount} onChange={(e) => setUpdateAmount(e.target.checked)} />
+                    <label className="flex items-start gap-2 text-[13px] text-sys-soft">
+                        <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(var(--sys-accent))]" checked={updateAmount} onChange={(e) => setUpdateAmount(e.target.checked)} />
                         <span>
                             Es el precio nuevo: actualizar la suscripción a {money(parsedAmount, item.currency)}.
-                            <span className="block text-xs text-white/40">Dejalo sin marcar si fue un cobro puntual (prorrateo, impuesto).</span>
+                            <span className="block text-[12px] text-sys-dim">Dejalo sin marcar si fue un cobro puntual (prorrateo, impuesto).</span>
                         </span>
                     </label>
                 )}
-                <div>
-                    <label className={labelClass}>Cuenta</label>
-                    <select className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                <Field label="Cuenta">
+                    <select className={INPUT} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
                         <option value="">Elegí una cuenta</option>
                         {currencyAccounts.map((account) => (
                             <option key={account.id} value={account.id}>
@@ -638,28 +560,11 @@ function ConfirmChargeDialog({
                             </option>
                         ))}
                     </select>
-                </div>
-                <div>
-                    <label className={labelClass}>Notas</label>
-                    <input className={inputClass} value={notes} onChange={(e) => setNotes(e.target.value)} />
-                </div>
-
-                {failure && <p className="text-sm text-red-300">{failure}</p>}
-
-                <div className="flex justify-end gap-2 pt-2">
-                    <button onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-white/60 hover:bg-white/[0.06]">
-                        Cancelar
-                    </button>
-                    <button
-                        onClick={submit}
-                        disabled={saving}
-                        className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-2 text-sm font-medium text-black hover:bg-white/90 disabled:opacity-50"
-                    >
-                        {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                        Confirmar débito
-                    </button>
-                </div>
+                </Field>
+                <Field label="Notas">
+                    <input className={INPUT} value={notes} onChange={(e) => setNotes(e.target.value)} />
+                </Field>
             </div>
-        </DialogShell>
+        </Modal>
     )
 }

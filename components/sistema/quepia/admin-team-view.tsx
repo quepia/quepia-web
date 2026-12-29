@@ -9,9 +9,14 @@ import { LoadError } from "./load-error"
 import React, { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Equipo, EquipoInsert } from '@/types/database';
-import { Plus, Pencil, Trash2, X, Loader2, Instagram, Linkedin, Mail, Users } from 'lucide-react';
-import Button from '@/components/ui/Button';
-import Image from 'next/image';
+import { Instagram, Linkedin, Mail, Plus } from 'lucide-react';
+import { cn } from '@/lib/sistema/utils';
+import { Button, EmptyState, Field, INPUT, Loading, Modal, Page, PageHeader, Status, SURFACE } from '../ui';
+import { PanelDivider, PanelItem } from './board-popover';
+import { CHECKBOX, Count, MAIN, matches, ROW_TITLE, RowMenu, SearchField, TABLE, TD, TH, TR } from './admin-parts';
+import { UserAvatar } from './user-avatar';
+
+const LINK_CLASS = 'inline-flex h-8 w-8 items-center justify-center rounded-md text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-strong [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10';
 
 export function AdminTeamView() {
     const [equipo, setEquipo] = useState<Equipo[]>([]);
@@ -23,6 +28,7 @@ export function AdminTeamView() {
     const { confirm } = useConfirm();
     const announceSaved = useAnnounceSaved();
     const [loadError, setLoadError] = useState<string | null>(null);
+    const [query, setQuery] = useState('');
 
     const [form, setForm] = useState<EquipoInsert>({
         nombre: '',
@@ -137,239 +143,158 @@ export function AdminTeamView() {
         }
     };
 
-    if (loading) {
-        return (
-            <div className="flex items-center justify-center h-64">
-                <Loader2 size={32} className="animate-spin text-quepia-cyan" />
-            </div>
-        );
-    }
+    const closeModal = () => {
+        if (!saving) setModalOpen(false);
+    };
+
+    const visible = equipo.filter((member) => matches(query, member.nombre, member.rol));
 
     return (
-        <div className="flex-1 flex flex-col h-full bg-[#0a0a0a] text-white p-4 sm:p-6 overflow-auto">
-            {/* Header */}
-            <div className="flex items-center justify-between gap-4 mb-8">
-                <div className="flex items-center gap-3">
-                    <div className="p-2 bg-quepia-purple/20 rounded-lg">
-                        <Users className="h-6 w-6 text-quepia-purple" />
-                    </div>
-                    <div>
-                        <h1 className="text-2xl font-bold">Equipo</h1>
-                        <p className="text-white/40 text-sm">Gestiona los miembros del equipo</p>
-                    </div>
-                </div>
-                <Button onClick={openNewModal}>
-                    <Plus size={18} className="mr-2" /> Nuevo Miembro
-                </Button>
-            </div>
+        <Page className="pb-24">
+            <PageHeader
+                title="Equipo"
+                description="Las personas que se presentan en la web."
+                actions={<Button variant="primary" onClick={openNewModal}><Plus className="h-4 w-4" /> Nuevo integrante</Button>}
+            />
 
             {loadError && <LoadError message={`No se pudo cargar el equipo. ${loadError}`} onRetry={() => void fetchEquipo()} />}
 
-            {/* Team Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {equipo.map(member => (
-                    <div key={member.id} className="admin-card overflow-hidden group border border-white/[0.06] rounded-xl bg-[#1a1a1a]">
-                        {/* Image */}
-                        <div className="aspect-[4/3] relative bg-white/5">
-                            {member.imagen_url ? (
-                                <Image
-                                    src={member.imagen_url}
-                                    alt={member.nombre}
-                                    fill
-                                    className="object-cover"
-                                />
-                            ) : (
-                                <div className="w-full h-full flex items-center justify-center text-gray-600">
-                                    Sin imagen
-                                </div>
-                            )}
-
-                            {/* Actions overlay */}
-                            <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:bg-transparent transition-opacity flex items-center justify-center gap-2">
-                                <button
-                                    onClick={() => openEditModal(member)}
-                                    className="p-2 rounded-lg bg-white/20 hover:bg-quepia-cyan/30 text-white transition-colors"
-                                >
-                                    <Pencil size={18} />
-                                </button>
-                                <button
-                                    onClick={() => handleDelete(member)}
-                                    className="p-2 rounded-lg bg-white/20 hover:bg-red-500/30 text-white transition-colors"
-                                >
-                                    <Trash2 size={18} />
-                                </button>
-                            </div>
-                        </div>
-
-                        {/* Info */}
-                        <div className="p-4">
-                            <div className="flex items-start justify-between">
-                                <div>
-                                    <h3 className="text-white font-bold">{member.nombre}</h3>
-                                    <p className="text-quepia-cyan text-sm">{member.rol}</p>
-                                </div>
-                                {!member.activo && (
-                                    <span className="text-xs bg-yellow-500/20 text-yellow-400 px-2 py-1 rounded">
-                                        Inactivo
-                                    </span>
-                                )}
-                            </div>
-
-                            {member.bio && (
-                                <p className="text-gray-400 text-sm mt-2 line-clamp-2">{member.bio}</p>
-                            )}
-
-                            {/* Social links */}
-                            <div className="flex gap-2 mt-3">
-                                {member.instagram && (
-                                    <a href={member.instagram} target="_blank" rel="noopener noreferrer" className="text-gray-500 hover:text-quepia-purple">
-                                        <Instagram size={16} />
-                                    </a>
-                                )}
-                                {member.linkedin && (
-                                    <a href={member.linkedin} target="_blank" rel="noopener noreferrer" className="text-gray-500 hover:text-quepia-cyan">
-                                        <Linkedin size={16} />
-                                    </a>
-                                )}
-                                {member.email && (
-                                    <a href={`mailto:${member.email}`} className="text-gray-500 hover:text-white">
-                                        <Mail size={16} />
-                                    </a>
-                                )}
-                            </div>
-                        </div>
-                    </div>
-                ))}
-
-                {equipo.length === 0 && (
-                    <div className="col-span-full admin-card p-8 text-center border border-white/[0.06] rounded-xl">
-                        <p className="text-gray-400 mb-4">No hay miembros del equipo todavía</p>
-                        <Button onClick={openNewModal} variant="outline">
-                            Agregar primer miembro
-                        </Button>
-                    </div>
-                )}
-            </div>
-
-            {/* Modal */}
-            {modalOpen && (
-                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-                     <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setModalOpen(false)} />
-                    <div className="relative w-full h-[100svh] sm:h-auto sm:max-w-lg bg-[#1a1a1a] border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 sm:max-h-[90vh] overflow-y-auto shadow-2xl">
-                        <div className="flex items-center justify-between mb-6">
-                            <h2 className="text-xl font-bold text-white">
-                                {editingId ? 'Editar Miembro' : 'Nuevo Miembro'}
-                            </h2>
-                            <button onClick={() => setModalOpen(false)} className="text-gray-400 hover:text-white">
-                                <X size={24} />
-                            </button>
-                        </div>
-
-                        <form onSubmit={handleSubmit} className="space-y-4">
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">Nombre *</label>
-                                <input
-                                    type="text"
-                                    value={form.nombre}
-                                    onChange={e => setForm({ ...form, nombre: e.target.value })}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-cyan transition-colors"
-                                    required
-                                />
-                            </div>
-
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">Rol/Cargo *</label>
-                                <input
-                                    type="text"
-                                    value={form.rol}
-                                    onChange={e => setForm({ ...form, rol: e.target.value })}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-cyan transition-colors"
-                                    placeholder="Ej: Co-Fundador & Director Creativo"
-                                    required
-                                />
-                            </div>
-
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">Biografía</label>
-                                <textarea
-                                    value={form.bio || ''}
-                                    onChange={e => setForm({ ...form, bio: e.target.value })}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-cyan transition-colors min-h-[100px]"
-                                    rows={3}
-                                />
-                            </div>
-
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">URL de Imagen</label>
-                                <input
-                                    type="url"
-                                    value={form.imagen_url || ''}
-                                    onChange={e => setForm({ ...form, imagen_url: e.target.value })}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-cyan transition-colors"
-                                    placeholder="https://..."
-                                />
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-300 mb-2">Instagram</label>
-                                    <input
-                                        type="url"
-                                        value={form.instagram || ''}
-                                        onChange={e => setForm({ ...form, instagram: e.target.value })}
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-cyan transition-colors"
-                                        placeholder="https://instagram.com/..."
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-300 mb-2">LinkedIn</label>
-                                    <input
-                                        type="url"
-                                        value={form.linkedin || ''}
-                                        onChange={e => setForm({ ...form, linkedin: e.target.value })}
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-cyan transition-colors"
-                                        placeholder="https://linkedin.com/in/..."
-                                    />
-                                </div>
-                            </div>
-
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">Email</label>
-                                <input
-                                    type="email"
-                                    value={form.email || ''}
-                                    onChange={e => setForm({ ...form, email: e.target.value })}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-cyan transition-colors"
-                                />
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                                <input
-                                    type="checkbox"
-                                    id="activo"
-                                    checked={form.activo}
-                                    onChange={e => setForm({ ...form, activo: e.target.checked })}
-                                    className="rounded"
-                                />
-                                <label htmlFor="activo" className="text-sm text-gray-300">
-                                    Visible en el sitio
-                                </label>
-                            </div>
-
-                            <div className="flex gap-3 pt-4">
-                                <Button type="button" variant="outline" onClick={() => setModalOpen(false)} className="flex-1">
-                                    Cancelar
-                                </Button>
-                                <Button type="submit" disabled={saving} className="flex-1">
-                                    {saving ? <Loader2 size={18} className="animate-spin mr-2" /> : null}
-                                    {editingId ? 'Guardar cambios' : 'Crear miembro'}
-                                </Button>
-                            </div>
-                        </form>
-                    </div>
+            {loading ? <Loading label="Cargando equipo" /> : equipo.length === 0 ? !loadError && (
+                <div className={SURFACE}>
+                    <EmptyState title="Todavía no hay integrantes" description="Agregá al primero y va a aparecer en la web." />
                 </div>
+            ) : (
+                <>
+                    <div className="mb-3 flex items-center gap-3">
+                        <SearchField value={query} onChange={setQuery} label="Buscar por nombre o cargo" />
+                        <Count shown={visible.length} total={equipo.length} unit={equipo.length === 1 ? 'integrante' : 'integrantes'} searching={!!query.trim()} />
+                    </div>
+                    <div className={SURFACE}>
+                        {visible.length === 0 ? <EmptyState title="Nadie coincide con la búsqueda" /> : (
+                            <table className={TABLE}>
+                                <thead>
+                                    <tr>
+                                        <th className={TH}>Integrante</th>
+                                        <th className={cn(TH, 'hidden lg:table-cell')}>Biografía</th>
+                                        <th className={cn(TH, 'hidden sm:table-cell')}>Contacto</th>
+                                        <th className={TH}>En la web</th>
+                                        <th className={TH}><span className="sr-only">Acciones</span></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {visible.map((member) => (
+                                        <tr key={member.id} className={TR}>
+                                            <td className={cn(TD, MAIN)}>
+                                                <div className="flex items-center gap-3">
+                                                    <UserAvatar name={member.nombre} avatarUrl={member.imagen_url} size={36} fontSize={12} />
+                                                    <div className="min-w-0">
+                                                        <button type="button" onClick={() => openEditModal(member)} title={member.nombre} className={ROW_TITLE}>{member.nombre}</button>
+                                                        <p className="truncate text-[12px] text-sys-dim" title={member.rol}>{member.rol}</p>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td className={cn(TD, 'hidden lg:table-cell')}>
+                                                <p className="w-80 truncate" title={member.bio || undefined}>{member.bio || '—'}</p>
+                                            </td>
+                                            <td className={cn(TD, 'hidden whitespace-nowrap sm:table-cell')}>
+                                                <div className="-ml-2 flex">
+                                                    {member.instagram && (
+                                                        <a href={member.instagram} target="_blank" rel="noopener noreferrer" title="Instagram" aria-label={`Instagram de ${member.nombre}`} className={LINK_CLASS}>
+                                                            <Instagram className="h-4 w-4" />
+                                                        </a>
+                                                    )}
+                                                    {member.linkedin && (
+                                                        <a href={member.linkedin} target="_blank" rel="noopener noreferrer" title="LinkedIn" aria-label={`LinkedIn de ${member.nombre}`} className={LINK_CLASS}>
+                                                            <Linkedin className="h-4 w-4" />
+                                                        </a>
+                                                    )}
+                                                    {member.email && (
+                                                        <a href={`mailto:${member.email}`} title={member.email} aria-label={`Escribirle a ${member.nombre}`} className={LINK_CLASS}>
+                                                            <Mail className="h-4 w-4" />
+                                                        </a>
+                                                    )}
+                                                    {!member.instagram && !member.linkedin && !member.email && <span className="pl-2 text-sys-dim">—</span>}
+                                                </div>
+                                            </td>
+                                            <td className={cn(TD, 'whitespace-nowrap')}>{member.activo ? 'Visible' : <Status tone="warn">Oculto</Status>}</td>
+                                            <td className={cn(TD, 'pl-0')}>
+                                                <RowMenu label={`Acciones de ${member.nombre}`}>
+                                                    {(close) => (
+                                                        <>
+                                                            <PanelItem onClick={() => { close(); openEditModal(member); }}>Editar</PanelItem>
+                                                            {(member.instagram || member.linkedin || member.email) && (
+                                                                <div className="sm:hidden">
+                                                                    {member.instagram && <PanelItem onClick={() => { close(); window.open(member.instagram!, '_blank', 'noopener,noreferrer'); }}>Abrir Instagram</PanelItem>}
+                                                                    {member.linkedin && <PanelItem onClick={() => { close(); window.open(member.linkedin!, '_blank', 'noopener,noreferrer'); }}>Abrir LinkedIn</PanelItem>}
+                                                                    {member.email && <PanelItem onClick={() => { close(); window.location.href = `mailto:${member.email}`; }}>Escribir un correo</PanelItem>}
+                                                                </div>
+                                                            )}
+                                                            <PanelDivider />
+                                                            <PanelItem danger onClick={() => { close(); void handleDelete(member); }}>Eliminar</PanelItem>
+                                                        </>
+                                                    )}
+                                                </RowMenu>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        )}
+                    </div>
+                </>
             )}
 
-        </div>
+            {modalOpen && (
+                <Modal
+                    title={editingId ? 'Editar integrante' : 'Nuevo integrante'}
+                    onClose={closeModal}
+                    footer={
+                        <>
+                            <Button variant="ghost" onClick={closeModal} disabled={saving}>Cancelar</Button>
+                            <Button variant="primary" type="submit" form="team-form" loading={saving}>{saving ? 'Guardando' : 'Guardar'}</Button>
+                        </>
+                    }
+                >
+                    <form id="team-form" onSubmit={handleSubmit} className="space-y-5">
+                        <div className="grid gap-x-4 gap-y-5 sm:grid-cols-2">
+                            <Field label="Nombre">
+                                <input type="text" required data-autofocus value={form.nombre} onChange={e => setForm({ ...form, nombre: e.target.value })} className={INPUT} />
+                            </Field>
+                            <Field label="Cargo">
+                                <input type="text" required value={form.rol} onChange={e => setForm({ ...form, rol: e.target.value })} className={INPUT} placeholder="Ej.: Dirección creativa" />
+                            </Field>
+                        </div>
+
+                        <Field label="Biografía (opcional)">
+                            <textarea rows={4} value={form.bio || ''} onChange={e => setForm({ ...form, bio: e.target.value })} className={INPUT} />
+                        </Field>
+
+                        <div className="flex items-end gap-3">
+                            <UserAvatar name={form.nombre} avatarUrl={form.imagen_url} size={36} fontSize={12} />
+                            <Field label="Enlace de la foto (opcional)" className="min-w-0 flex-1">
+                                <input type="url" value={form.imagen_url || ''} onChange={e => setForm({ ...form, imagen_url: e.target.value })} className={INPUT} placeholder="https://…" />
+                            </Field>
+                        </div>
+
+                        <div className="grid gap-x-4 gap-y-5 sm:grid-cols-2">
+                            <Field label="Instagram (opcional)">
+                                <input type="url" value={form.instagram || ''} onChange={e => setForm({ ...form, instagram: e.target.value })} className={INPUT} placeholder="https://instagram.com/…" />
+                            </Field>
+                            <Field label="LinkedIn (opcional)">
+                                <input type="url" value={form.linkedin || ''} onChange={e => setForm({ ...form, linkedin: e.target.value })} className={INPUT} placeholder="https://linkedin.com/in/…" />
+                            </Field>
+                            <Field label="Correo (opcional)">
+                                <input type="email" value={form.email || ''} onChange={e => setForm({ ...form, email: e.target.value })} className={INPUT} />
+                            </Field>
+                        </div>
+
+                        <label className="flex min-h-8 w-fit cursor-pointer items-center gap-2 text-[13px] text-sys-soft [@media(pointer:coarse)]:min-h-10">
+                            <input type="checkbox" checked={form.activo} onChange={e => setForm({ ...form, activo: e.target.checked })} className={CHECKBOX} />
+                            Visible en la web
+                        </label>
+                    </form>
+                </Modal>
+            )}
+        </Page>
     );
 }

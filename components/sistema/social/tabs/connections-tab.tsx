@@ -3,9 +3,11 @@
 import { useVisiblePolling } from "@/lib/hooks/use-visible-polling"
 
 import { useRef, useState } from "react"
-import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react"
+import { RefreshCw } from "lucide-react"
+import { cn } from "@/lib/sistema/utils"
+import { Field, INPUT, Status, SURFACE } from "../../ui"
 import { formatDateTime, paramsQuery, relativeAge, socialFetch, useSocialData, SocialApiError } from "../social-api"
-import { Button, ErrorState, Loading, Panel, PLATFORM_LABEL, Select } from "../social-ui"
+import { Button, Empty, ErrorState, Loading, Notice, Panel, PLATFORM_LABEL, Select } from "../social-ui"
 import type { TabProps } from "../social-module"
 
 type Account = {
@@ -25,9 +27,9 @@ type Inventory = {
 type Coverage = { result: { accounts: Array<{ account_id: string; posts_in_period: number; latest_post_metrics_at: string | null }>; streams: Array<{ stream: string; status: string; last_success_at: string | null; last_error: string | null; cursor_age_hours: number | null }>; webhooks: { last_received_at: string | null; quarantined: number; failed: number }; provider_freshness_note: string } }
 
 const SYNC_KINDS = [
-  { kind: "inventory.reconcile", label: "Inventario" }, { kind: "health.check", label: "Salud" }, { kind: "analytics.delta", label: "Analítica (delta)" },
-  { kind: "analytics.bootstrap", label: "Carga histórica" }, { kind: "followers.daily", label: "Seguidores" }, { kind: "timeline.backfill", label: "Evolución de posts" },
-  { kind: "ig_insights.refresh", label: "Insights IG" }, { kind: "inbox.backfill", label: "Bandeja" }, { kind: "automations.sync", label: "Automatizaciones" },
+  { kind: "inventory.reconcile", label: "Inventario" }, { kind: "health.check", label: "Salud" }, { kind: "analytics.delta", label: "Analítica" },
+  { kind: "analytics.bootstrap", label: "Carga histórica" }, { kind: "followers.daily", label: "Seguidores" }, { kind: "timeline.backfill", label: "Evolución de publicaciones" },
+  { kind: "ig_insights.refresh", label: "Datos de Instagram" }, { kind: "inbox.backfill", label: "Bandeja" }, { kind: "automations.sync", label: "Automatizaciones" },
 ]
 
 export function ConnectionsTab({ scope, onScopesChanged }: TabProps & { onScopesChanged: () => void }) {
@@ -41,7 +43,7 @@ export function ConnectionsTab({ scope, onScopesChanged }: TabProps & { onScopes
     syncLock.current = true
     setSyncing(true)
     try {
-      await act(() => socialFetch("/api/admin/social/sync", { method: "POST", json: { kinds } }), "Actualización solicitada. Los datos se irán renovando automáticamente; puede seguir trabajando.")
+      await act(() => socialFetch("/api/admin/social/sync", { method: "POST", json: { kinds } }), "Actualización solicitada. Los datos se irán renovando automáticamente; podés seguir trabajando.")
     } finally {
       syncLock.current = false
       setSyncing(false)
@@ -69,128 +71,131 @@ export function ConnectionsTab({ scope, onScopesChanged }: TabProps & { onScopes
   const { inventory: data, coverage } = inventory.data
   const clientOptions = [{ value: "", label: "Sin cliente" }, ...data.clients.map((client) => ({ value: client.id, label: client.name }))]
 
+  const coverageOf = new Map(coverage.result.accounts.map((item) => [item.account_id, item]))
+  const failedJobs = data.jobs.filter((job) => ["failed", "dead"].includes(job.status))
+
   return (
-    <div className="space-y-4">
-      {message && <p role="status" className="rounded-md border border-white/10 px-3 py-2 text-sm text-white/70">{message}</p>}
-      <ErrorState error={error} />
-      <Panel title="Clientes y proyectos" description="La identidad comercial se asigna explícitamente. Cambiar el cliente de un proyecto o perfil ya asignado está bloqueado para no reclasificar el histórico.">
-        <div className="mb-4 flex flex-wrap items-end gap-2">
-          <label className="text-[11px] text-[#a3a3a3]">Nuevo cliente
-            <input value={clientName} onChange={(event) => setClientName(event.target.value)} maxLength={120}
-              className="block h-8 w-64 rounded-md border border-white/10 bg-[#141414] px-2 text-sm text-white/85" /></label>
-          <Button disabled={clientName.trim().length < 2} onClick={() => act(async () => { await post({ action: "create_client", name: clientName }); setClientName("") }, "Cliente creado")}>Crear cliente</Button>
-        </div>
-        <table className="w-full text-sm">
-          <thead><tr className="border-b border-white/[0.06] text-left text-xs text-[#a3a3a3]"><th className="py-2 font-normal">Proyecto</th><th className="py-2 font-normal">Cliente</th></tr></thead>
-          <tbody>
-            {data.projects.map((project) => (
-              <tr key={project.id} className="border-b border-white/[0.04]">
-                <td className="py-2">{project.name}</td>
-                <td className="py-2">
-                  {project.client_id ? <span className="text-white/70">{data.clients.find((client) => client.id === project.client_id)?.name}</span> : (
-                    <Select label="" value="" options={clientOptions} onChange={(value) => value && act(() => post({ action: "assign_project", project_id: project.id, client_id: value }), "Proyecto asignado")} />
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Panel>
-      <Panel title="Perfiles y cuentas de Zernio" actions={data.quarantined_events > 0 && (
-        <Button onClick={() => act(() => post({ action: "requeue_quarantine" }), "Eventos en cuarentena reprogramados")}>Reprocesar {data.quarantined_events} evento(s) en cuarentena</Button>
+    <div>
+      {message && <Notice className="mb-4">{message}</Notice>}
+      <ErrorState error={error} className="mb-4" />
+      <Panel first title="Perfiles y cuentas de Zernio" count={data.profiles.length} actions={data.quarantined_events > 0 && (
+        <Button onClick={() => act(() => post({ action: "requeue_quarantine" }), "Eventos en cuarentena reprogramados")}>Reprocesar {data.quarantined_events} {data.quarantined_events === 1 ? "evento" : "eventos"} en cuarentena</Button>
       )}>
-        <div className="space-y-4">
+        {data.profiles.length === 0 && <Empty hint="Se crean al activar Zernio desde el tablero de un proyecto.">Todavía no hay perfiles.</Empty>}
+        <div className="space-y-6">
           {data.profiles.map((profile) => (
-            <div key={profile.id} className="rounded-md border border-white/[0.06] p-3">
-              <div className="flex flex-wrap items-end justify-between gap-2">
-                <div>
-                  <div className="text-sm text-white/85">{profile.name}</div>
-                  <div className="text-xs text-[#a3a3a3]">Perfil {profile.zernio_profile_id} · {profile.project_id ? `proyecto: ${data.projects.find((project) => project.id === profile.project_id)?.name ?? "—"}` : "sin proyecto"} · sincronizado {relativeAge(profile.last_synced_at)}{profile.provider_removed_at ? " · ya no existe en Zernio" : ""}</div>
+            <section key={profile.id}>
+              <div className="mb-2 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+                <div className="min-w-0">
+                  <h3 className="text-[13px] font-medium text-sys-strong">{profile.name}{profile.client_id && <span className="font-normal text-sys-dim"> — {data.clients.find((client) => client.id === profile.client_id)?.name}</span>}</h3>
+                  <p className="text-[12px] text-sys-dim">{profile.project_id ? `Proyecto ${data.projects.find((project) => project.id === profile.project_id)?.name ?? "—"}` : "Sin proyecto"} · sincronizado {relativeAge(profile.last_synced_at)}{profile.provider_removed_at && <span className="text-sys-danger"> · ya no existe en Zernio</span>}</p>
                 </div>
-                {profile.client_id
-                  ? <span className="text-xs text-[#a3a3a3]">Cliente: {data.clients.find((client) => client.id === profile.client_id)?.name}</span>
-                  : <Select label="Asignar cliente (cuarentena hasta asignar)" value="" options={clientOptions}
-                      onChange={(value) => value && act(() => post({ action: "assign_profile", profile_id: profile.id, client_id: value }), "Perfil asignado")} />}
+                {!profile.client_id && <Select className="w-full sm:w-64" label="Asignar cliente (en cuarentena hasta asignar)" value="" options={clientOptions}
+                  onChange={(value) => value && act(() => post({ action: "assign_profile", profile_id: profile.id, client_id: value }), "Perfil asignado")} />}
               </div>
-              {profile.accounts.length === 0 && <p className="mt-2 text-xs text-[#a3a3a3]">Sin cuentas conectadas en este perfil.</p>}
-              {profile.accounts.map((account) => (
-                <div key={account.id} className="mt-2 grid gap-2 border-t border-white/[0.04] pt-2 text-xs md:grid-cols-[1fr_1fr_1fr]">
-                  <div>
-                    <div className="text-sm text-white/80">@{account.username} <span className="text-[#a3a3a3]">{PLATFORM_LABEL[account.platform] ?? account.platform}</span></div>
-                    {account.provider_removed_at ? <span className="text-[#a3a3a3]">Eliminada del proveedor {formatDateTime(account.provider_removed_at)}</span>
-                      : account.needs_reconnection || ["error", "needs_reconnect"].includes(account.health_status)
-                        ? <span className="inline-flex items-center gap-1 text-red-300"><AlertTriangle className="h-3 w-3" /> Necesita reconexión (desde el proyecto, flujo de publicación existente)</span>
-                        : account.health_status === "healthy" ? <span className="inline-flex items-center gap-1 text-[#a3a3a3]"><CheckCircle2 className="h-3 w-3" /> Sana</span>
-                          : <span className="text-[#a3a3a3]">Salud: {account.health_status}</span>}
-                  </div>
-                  <div className="text-[#a3a3a3]">
-                    Permisos: {account.permissions.length ? account.permissions.map((permission) => permission.replace("instagram_business_", "")).join(", ") : "sin datos"}<br />
-                    Permiso de analítica: {account.can_fetch_analytics === false ? "no disponible" : account.can_fetch_analytics === true ? "disponible" : "sin confirmar"}<br />
-                    {coverage.result.accounts.some((item) => item.account_id === account.id) ? <>{coverage.result.accounts.find((item) => item.account_id === account.id)?.posts_in_period ?? 0} publicaciones en el período · Estadísticas actualizadas {relativeAge(coverage.result.accounts.find((item) => item.account_id === account.id)?.latest_post_metrics_at ?? null)}</> : "Cuenta fuera del filtro actual"}<br />
-                    {account.provider_analytics_synced_at ? `Última fecha informada por Zernio: ${relativeAge(account.provider_analytics_synced_at)}` : "Zernio no informa su última fecha de actualización"} · DMs históricos: {account.dm_backfill_status ?? "—"}
-                  </div>
-                  <div>
-                    {account.client_id ? (
-                      <div className="flex flex-wrap gap-1">
-                        {data.projects.filter((project) => project.client_id === account.client_id).map((project) => {
-                          const linked = account.linked_project_ids.includes(project.id)
-                          return (
-                            <button key={project.id} onClick={() => act(() => post({ action: linked ? "unlink_account" : "link_account", project_id: project.id, account_id: account.id }))}
-                              className={linked ? "rounded border border-white/20 px-1.5 py-0.5 text-white/80" : "rounded border border-white/[0.06] px-1.5 py-0.5 text-[#a3a3a3]"}
-                              title={linked ? "Desvincular desde hoy (el histórico se conserva)" : "Vincular desde hoy"}>
-                              {linked ? "✓ " : "+ "}{project.name}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    ) : <span className="text-amber-200">Sin cliente: no entra en analítica ni bandeja</span>}
-                  </div>
-                </div>
-              ))}
-            </div>
+              {profile.accounts.length === 0 ? <p className="border-t border-sys-line pt-2 text-[13px] text-sys-dim">Sin cuentas conectadas en este perfil.</p> : (
+                <ul className={cn(SURFACE, "divide-y divide-sys-line")}>
+                  {profile.accounts.map((account) => {
+                    const cover = coverageOf.get(account.id)
+                    const reconnect = account.needs_reconnection || ["error", "needs_reconnect"].includes(account.health_status)
+                    const removed = Boolean(account.provider_removed_at)
+                    return (
+                      <li key={account.id} className="px-3 py-3 text-[13px] text-sys-soft sm:px-4">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+                          <p className="min-w-0 break-words"><span className="font-medium text-sys-strong">@{account.username}</span> <span className="text-sys-dim">{PLATFORM_LABEL[account.platform] ?? account.platform}</span></p>
+                          {removed ? <Status className="font-normal">Eliminada de Zernio el {formatDateTime(account.provider_removed_at)}</Status>
+                            : reconnect ? <Status tone="danger">Necesita reconexión</Status>
+                              : account.health_status === "healthy" ? <Status className="font-normal">Sana</Status>
+                                : <Status tone={account.health_status === "warning" ? "warn" : "dim"}>{account.health_status === "warning" ? "Advertencia" : account.health_status === "unknown" ? "Sin verificar" : account.health_status}</Status>}
+                        </div>
+                        {reconnect && !removed && <p className="mt-0.5 text-[12px] text-sys-danger">Reconectala desde el tablero del proyecto, en «Zernio».</p>}
+                        <p className="mt-0.5 text-[12px] text-sys-dim">{cover ? `${cover.posts_in_period ?? 0} publicaciones en el período · estadísticas ${relativeAge(cover.latest_post_metrics_at)}` : "Fuera del filtro actual"}</p>
+                        {account.client_id ? (
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            <span className="mr-1 text-[12px] text-sys-dim">Proyectos</span>
+                            {data.projects.filter((project) => project.client_id === account.client_id).map((project) => {
+                              const linked = account.linked_project_ids.includes(project.id)
+                              return (
+                                <button key={project.id} type="button" aria-pressed={linked} onClick={() => act(() => post({ action: linked ? "unlink_account" : "link_account", project_id: project.id, account_id: account.id }))}
+                                  className={cn("rounded-md border border-sys-line px-2 py-0.5 text-[12px] transition-colors hover:bg-sys-line/60 [@media(pointer:coarse)]:min-h-10", linked ? "bg-sys-line text-sys-strong" : "text-sys-dim")}
+                                  title={linked ? "Desvincular desde hoy (el histórico se conserva)" : "Vincular desde hoy"}>
+                                  {linked ? "✓ " : "+ "}{project.name}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        ) : <p className="mt-1 text-[12px] text-sys-warn">Sin cliente: no entra en analítica ni bandeja.</p>}
+                        <details className="mt-1.5 text-[12px] text-sys-dim">
+                          <summary className="w-fit cursor-pointer py-1 hover:text-sys-strong">Permisos y sincronización</summary>
+                          <p>Permisos: {account.permissions.length ? account.permissions.map((permission) => permission.replace("instagram_business_", "").replace(/_/g, " ")).join(", ") : "sin datos"}</p>
+                          <p>Permiso de analítica: {account.can_fetch_analytics === false ? "no disponible" : account.can_fetch_analytics === true ? "disponible" : "sin confirmar"}</p>
+                          <p>{account.provider_analytics_synced_at ? `Última fecha informada por Zernio: ${relativeAge(account.provider_analytics_synced_at)}` : "Zernio no informa su última fecha de actualización"}</p>
+                          <p>Mensajes históricos: {account.dm_backfill_status ?? "—"}</p>
+                          <p>Perfil de Zernio: {profile.zernio_profile_id}</p>
+                        </details>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </section>
           ))}
         </div>
       </Panel>
-      <Panel title="Sincronización" description={coverage.result.provider_freshness_note}>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-sm text-white/85">{data.jobs.some((job) => job.status === "running" || job.status === "queued") ? "Actualización en curso o pendiente" : coverage.result.streams.some((stream) => stream.last_error) ? "Hay datos que necesitan actualizarse" : "Sincronización automática activa"}</p>
-            <p className="mt-1 text-xs text-[#a3a3a3]">Actualiza cuentas, estadísticas, seguidores, bandeja y automatizaciones. Incluye el histórico de publicaciones de cada cuenta.</p>
+      <Panel title="Sincronización" description={coverage.result.provider_freshness_note} actions={
+        <Button disabled={syncing} onClick={() => synchronize(SYNC_KINDS.map((item) => item.kind))}>
+          <RefreshCw className={cn("h-3.5 w-3.5", syncing && "animate-spin")} aria-hidden /> {syncing ? "Solicitando…" : "Sincronizar todo"}
+        </Button>
+      }>
+        <p className="text-[13px] text-sys-strong">{data.jobs.some((job) => job.status === "running" || job.status === "queued") ? "Actualización en curso o pendiente" : coverage.result.streams.some((stream) => stream.last_error) ? "Hay datos que necesitan actualizarse" : "Sincronización automática activa"}<span className="text-sys-dim"> · Estadísticas: {relativeAge(coverage.result.streams.find((stream) => stream.stream === "analytics_delta")?.last_success_at ?? null)}</span></p>
+        {failedJobs.length > 0 && <p role="status" className="mt-1 text-[13px] text-sys-warn">Algunas actualizaciones no se completaron. Con «Sincronizar todo» se vuelven a intentar; los datos guardados se conservan.</p>}
+        <p className="mt-1 max-w-[80ch] text-[12px] text-sys-dim">Actualiza cuentas, estadísticas, seguidores, bandeja y automatizaciones. Incluye el histórico de publicaciones de cada cuenta.</p>
+        <details className="mt-3 text-[12px] text-sys-dim">
+          <summary className="w-fit cursor-pointer py-1 text-[13px] text-sys-soft hover:text-sys-strong">Opciones avanzadas y diagnóstico</summary>
+          <p className="mb-2 mt-2">Actualizar solo una parte. La carga histórica reconstruye las estadísticas de los últimos 180 días y puede tardar más.</p>
+          <div className="mb-5 flex flex-wrap gap-2">
+            {SYNC_KINDS.map((item) => <Button key={item.kind} disabled={syncing} onClick={() => synchronize([item.kind])}>{item.label}</Button>)}
           </div>
-          <Button disabled={syncing} onClick={() => synchronize(SYNC_KINDS.map((item) => item.kind))}>
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} /> {syncing ? "Solicitando…" : "Sincronizar todo"}
-          </Button>
-        </div>
-        {data.jobs.some((job) => ["failed", "dead"].includes(job.status)) && <p role="status" className="mb-3 text-xs text-amber-200">Algunas actualizaciones no se completaron. Sincronizar todo permite volver a intentarlas; los datos guardados se conservan.</p>}
-        <p className="mb-3 text-xs text-[#a3a3a3]">Última actualización de estadísticas: {relativeAge(coverage.result.streams.find((stream) => stream.stream === "analytics_delta")?.last_success_at ?? null)}</p>
-        <details>
-          <summary className="mb-3 cursor-pointer text-xs text-[#a3a3a3]">Opciones avanzadas y diagnóstico</summary>
-          <p className="mb-2 text-xs text-[#a3a3a3]">La carga histórica reconstruye las estadísticas de los últimos 180 días y puede tardar más.</p>
-          <div className="mb-3 flex flex-wrap gap-2">
-            {SYNC_KINDS.map((item) => <Button key={item.kind} disabled={syncing} onClick={() => synchronize([item.kind])}><RefreshCw className="h-3.5 w-3.5" /> {item.label}</Button>)}
-          </div>
-        <div className="grid gap-4 md:grid-cols-2">
-          <div>
-            <div className="mb-1 text-xs text-[#a3a3a3]">Flujos · último webhook {relativeAge(coverage.result.webhooks.last_received_at)} · fallidos {coverage.result.webhooks.failed}</div>
-            <ul className="space-y-1 text-xs">
-              {coverage.result.streams.map((stream) => (
-                <li key={stream.stream} className="text-[#a3a3a3]">{stream.stream}: {stream.status} · éxito {relativeAge(stream.last_success_at)}{stream.cursor_age_hours !== null ? ` · cursor ${stream.cursor_age_hours} h` : ""}{stream.last_error ? <span className="text-red-300"> · {stream.last_error}</span> : null}</li>
+          <div className="grid gap-6 md:grid-cols-2">
+            <div className="min-w-0">
+              <h3 className="mb-1.5 text-sys-soft">Flujos · último webhook {relativeAge(coverage.result.webhooks.last_received_at)} · fallidos {coverage.result.webhooks.failed}</h3>
+              <ul className="space-y-1 break-words">
+                {coverage.result.streams.map((stream) => (
+                  <li key={stream.stream}>{stream.stream}: {stream.status} · éxito {relativeAge(stream.last_success_at)}{stream.cursor_age_hours !== null ? ` · cursor ${stream.cursor_age_hours} h` : ""}{stream.last_error ? <span className="text-sys-danger"> · {stream.last_error}</span> : null}</li>
+                ))}
+              </ul>
+            </div>
+            <div className="min-w-0">
+              <h3 className="mb-1.5 text-sys-soft">Ejecuciones recientes</h3>
+              <ul className="max-h-48 space-y-1 overflow-y-auto break-words">
+                {data.recent_sync_runs.map((run, index) => (
+                  <li key={index} className={cn(run.status === "failed" && "text-sys-danger")}>{formatDateTime(run.started_at)} · {run.stream} · {run.status} · {run.items_written}/{run.items_seen}{run.items_skipped ? ` (omitidos ${run.items_skipped})` : ""}{run.error ? ` · ${run.error}` : ""}</li>
+                ))}
+              </ul>
+              {failedJobs.map((job, index) => (
+                <p key={index} className="mt-1 break-words text-sys-danger">{job.kind}: {job.status} tras {job.attempts} intento(s) · {job.last_error}</p>
               ))}
-            </ul>
+            </div>
           </div>
-          <div>
-            <div className="mb-1 text-xs text-[#a3a3a3]">Ejecuciones recientes</div>
-            <ul className="max-h-48 space-y-1 overflow-y-auto text-xs">
-              {data.recent_sync_runs.map((run, index) => (
-                <li key={index} className={run.status === "failed" ? "text-red-300" : "text-[#a3a3a3]"}>{formatDateTime(run.started_at)} · {run.stream} · {run.status} · {run.items_written}/{run.items_seen}{run.items_skipped ? ` (omitidos ${run.items_skipped})` : ""}{run.error ? ` · ${run.error}` : ""}</li>
-              ))}
-            </ul>
-            {data.jobs.filter((job) => ["failed", "dead"].includes(job.status)).map((job, index) => (
-              <p key={index} className="text-xs text-red-300">{job.kind}: {job.status} tras {job.attempts} intento(s) · {job.last_error}</p>
-            ))}
-          </div>
-        </div>
         </details>
+      </Panel>
+      <Panel title="Clientes y proyectos" count={data.projects.length} description="El cliente de cada proyecto se asigna a mano. Una vez asignado no se puede cambiar, para no reclasificar el histórico.">
+        <ul className={cn(SURFACE, "divide-y divide-sys-line")}>
+          {data.projects.map((project) => (
+            <li key={project.id} className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2 text-[13px] sm:px-4">
+              <span className="min-w-0 break-words text-sys-strong">{project.name}</span>
+              {project.client_id ? <span className="text-sys-dim">{data.clients.find((client) => client.id === project.client_id)?.name}</span> : (
+                <Select inline label={`Cliente de ${project.name}`} value="" options={[{ value: "", label: "Asignar cliente" }, ...clientOptions.slice(1)]} onChange={(value) => value && act(() => post({ action: "assign_project", project_id: project.id, client_id: value }), "Proyecto asignado")} />
+              )}
+            </li>
+          ))}
+        </ul>
+        <div className="mt-4 flex flex-wrap items-end gap-2">
+          <Field label="Nuevo cliente" className="min-w-0 flex-1 basis-48 sm:max-w-64">
+            <input value={clientName} onChange={(event) => setClientName(event.target.value)} maxLength={120} className={INPUT} />
+          </Field>
+          <Button disabled={clientName.trim().length < 2} onClick={() => act(async () => { await post({ action: "create_client", name: clientName }); setClientName("") }, "Cliente creado")}>Crear cliente</Button>
+        </div>
       </Panel>
     </div>
   )

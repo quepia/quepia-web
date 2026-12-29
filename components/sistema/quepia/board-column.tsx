@@ -1,13 +1,14 @@
 "use client"
 
 import React, { useEffect, useMemo, useRef, useState } from "react"
-import { MoreHorizontal, Plus } from "lucide-react"
+import { ChevronsLeftRight, ChevronsRightLeft, MoreHorizontal, Plus } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 import { openTasks, sortTasks, type TaskSortOrder } from "@/lib/sistema/board-rules"
 import { GROUP_LABELS, columnLabel, dateGroup, isFiltering, matchesFilter, type BoardFilter } from "@/lib/sistema/board-view"
 import type { ColumnWithTasks, Task } from "@/types/sistema"
 import { QuickEditCard, TaskCard, type QuickEditDraft } from "@/components/sistema/quepia/board-task-card"
 import type { TaskMenuAnchor } from "@/components/sistema/quepia/task-context-menu"
+import { IconButton } from "@/components/sistema/ui"
 import { BoardPopover, PanelDivider, PanelItem } from "./board-popover"
 
 export interface ColumnActions {
@@ -228,6 +229,7 @@ export const BoardColumn = React.memo(function BoardColumn({
                     title={`Abrir «${label}»`}
                     className="flex h-full w-full flex-col items-center gap-3 rounded-xl py-3 text-[13px] text-sys-dim transition-colors hover:text-sys-strong focus-visible:!outline-offset-[-2px]"
                 >
+                    <ChevronsLeftRight className="h-3.5 w-3.5" aria-hidden />
                     <span className="tabular-nums">{openCount}</span>
                     <span className="max-h-64 truncate font-medium [writing-mode:vertical-rl]">{label}</span>
                 </button>
@@ -265,6 +267,9 @@ export const BoardColumn = React.memo(function BoardColumn({
                         >
                             {filtering ? `${rows.length} de ${openCount}` : limit != null ? `${openCount}/${limit}` : openCount}
                         </span>
+                        <IconButton label={`Plegar «${label}»`} aria-expanded onClick={() => actions.setCollapsed(column.id, true)} className="-mr-1.5 hover:bg-sys-card">
+                            <ChevronsRightLeft className="h-3.5 w-3.5" />
+                        </IconButton>
                         <BoardPopover
                             label={`Opciones de la columna ${label}`}
                             align="right"
@@ -276,7 +281,6 @@ export const BoardColumn = React.memo(function BoardColumn({
                                 return (
                                     <>
                                         <PanelItem onClick={run(() => actions.setComposing(column.id))}>Agregar tarea</PanelItem>
-                                        <PanelItem onClick={run(() => actions.setCollapsed(column.id, true))}>Plegar columna</PanelItem>
                                         <PanelDivider />
                                         <PanelItem onClick={run(() => setEditingName(column.nombre))}>Cambiar nombre</PanelItem>
                                         <PanelItem onClick={run(() => setWipValue(limit?.toString() || ""))}>

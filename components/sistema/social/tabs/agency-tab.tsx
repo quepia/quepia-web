@@ -1,8 +1,8 @@
 "use client"
 
-import { AlertTriangle, CheckCircle2, CircleSlash, Clock } from "lucide-react"
 import { paramsQuery, relativeAge, formatValue, useSocialData } from "../social-api"
-import { DeltaText, Empty, ErrorState, Loading, MetricTile, Panel, PLATFORM_LABEL, StatusTag } from "../social-ui"
+import { Status } from "../../ui"
+import { DataTable, DeltaText, Empty, ErrorState, Loading, Metrics, Panel, PLATFORM_LABEL, StatusTag, Warnings } from "../social-ui"
 import type { TabProps } from "../social-module"
 
 type MetricCell = { value: number | null; status: string; posts_with_value?: number; posts_total?: number }
@@ -27,12 +27,10 @@ type AttentionResult = { result: { pending_now: { threads: number; oldest_pendin
 
 const delta = (item?: Comparison) => item ? { absolute: item.absolute_change, percent: item.percent_change, reason: item.percent_change_unavailable_reason } : null
 
-function HealthIcon({ status, reconnect }: { status: string; reconnect: boolean }) {
-  if (reconnect || status === "needs_reconnect" || status === "error") return <span className="inline-flex items-center gap-1 text-xs text-red-300"><AlertTriangle className="h-3.5 w-3.5" /> Reconectar</span>
-  if (status === "warning") return <span className="inline-flex items-center gap-1 text-xs text-amber-300"><Clock className="h-3.5 w-3.5" /> Advertencia</span>
-  if (status === "removed") return <span className="inline-flex items-center gap-1 text-xs text-[#a3a3a3]"><CircleSlash className="h-3.5 w-3.5" /> Eliminada</span>
-  if (status === "healthy") return <span className="inline-flex items-center gap-1 text-xs text-[#a3a3a3]"><CheckCircle2 className="h-3.5 w-3.5" /> Sana</span>
-  return <span className="text-xs text-[#a3a3a3]">Sin verificar</span>
+function Health({ status, reconnect }: { status: string; reconnect: boolean }) {
+  if (reconnect || status === "needs_reconnect" || status === "error") return <Status tone="danger">Reconectar</Status>
+  if (status === "warning") return <Status tone="warn">Advertencia</Status>
+  return <Status className="font-normal">{status === "removed" ? "Eliminada" : status === "healthy" ? "Sana" : "Sin verificar"}</Status>
 }
 
 export function AgencyTab({ scope, scopes }: TabProps) {
@@ -49,76 +47,66 @@ export function AgencyTab({ scope, scopes }: TabProps) {
   const clientName = new Map(scopes.clients.map((client) => [client.id, client.name]))
   const followersByAccount = new Map(data.current.followers.per_account.map((row) => [row.account_id, row]))
 
+  const pending = attention.data?.result.pending_now.threads
+  const unassigned = attention.data?.result.pending_now.unassigned
+  const failures = coverage.data?.result.queue.dead_or_failed_24h
+
   return (
-    <div className="space-y-4">
-      {attention.error && <ErrorState error={new Error("No se pudieron cargar los pendientes de respuesta.")} onRetry={attention.reload} />}
-      {coverage.error && <ErrorState error={new Error("No se pudo cargar la salud de las cuentas ni el estado de la sincronización.")} onRetry={coverage.reload} />}
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-6">
-        <MetricTile label="Publicaciones" value={data.comparison.posts_published?.current} delta={delta(data.comparison.posts_published)} hint="Una publicación multiplataforma cuenta una vez por cuenta." />
-        <MetricTile label="Pendientes sin responder" value={attention.data?.result.pending_now.threads} hint="Hilos con mensajes/comentarios entrantes sin respuesta, incluidos los sin asignar." />
-        <MetricTile label="Sin asignar" value={attention.data?.result.pending_now.unassigned} />
-        <MetricTile label="1ª respuesta humana (mediana)" value={attention.data?.result.first_human_response_minutes.median_wall} hint="Minutos de reloj; ver Bandeja para horario laboral y p90." />
-        <MetricTile label="Cola de sincronización" value={coverage.data?.result.queue.queued} hint="Trabajos en espera" />
-        <MetricTile label="Fallas 24 h" value={coverage.data?.result.queue.dead_or_failed_24h} />
+    <div>
+      <div className="space-y-2 pb-6">
+        {attention.error && <ErrorState error={new Error("No se pudieron cargar los pendientes de respuesta.")} onRetry={attention.reload} />}
+        {coverage.error && <ErrorState error={new Error("No se pudo cargar la salud de las cuentas ni el estado de la sincronización.")} onRetry={coverage.reload} />}
+        <Metrics columns={6} items={[
+          { label: "Sin responder", value: pending, tone: pending ? "warn" : "default", definition: "hilos con mensajes o comentarios entrantes sin respuesta, incluidos los sin asignar." },
+          { label: "Sin asignar", value: unassigned, tone: unassigned ? "warn" : "default" },
+          { label: "Primera respuesta (min)", value: attention.data?.result.first_human_response_minutes.median_wall, definition: "mediana de la primera respuesta humana, en minutos de reloj. En Bandeja están el horario laboral y el p90." },
+          { label: "Publicaciones", value: data.comparison.posts_published?.current, delta: delta(data.comparison.posts_published), definition: "una publicación multiplataforma cuenta una vez por cuenta." },
+          { label: "Sincronizaciones en espera", value: coverage.data?.result.queue.queued },
+          { label: "Fallas en 24 h", value: failures, tone: failures ? "danger" : "default" },
+        ]} />
       </div>
-      <p className="text-xs text-[#a3a3a3]">
-        Período {data.current_period.from} → {data.current_period.to}{data.current_period.incomplete ? " (incompleto: incluye hoy)" : ""} · comparado con {data.previous_period.from} → {data.previous_period.to} ·
-        zona {compare.data.evidence.timezone} · datos al {compare.data.evidence.data_as_of ? relativeAge(compare.data.evidence.data_as_of) : "sin sincronizar"}.
-        No se muestra un engagement global de agencia: los denominadores de distintas cuentas y redes no son comparables.
-      </p>
-      <Panel title="Cuentas" description="Métricas de contenido publicado en el período por cuenta. Seguidores: cambio de la cuenta completa (no se atribuye a proyectos).">
-        {data.current.content.per_account.length === 0 ? <Empty>No hay cuentas con cliente asignado en este alcance.</Empty> : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] text-sm">
-              <thead>
-                <tr className="border-b border-white/[0.06] text-left text-xs text-[#a3a3a3]">
-                  <th className="py-2 font-normal">Cliente / cuenta</th>
-                  <th className="py-2 text-right font-normal">Publicaciones</th>
-                  <th className="py-2 text-right font-normal">Views</th>
-                  <th className="py-2 text-right font-normal" title="Suma de alcances por publicación: no son personas únicas">Suma de alcances</th>
-                  <th className="py-2 text-right font-normal" title="(likes+comentarios+compartidos+guardados) / alcance, ponderado">Engagement / alcance</th>
-                  <th className="py-2 text-right font-normal">Seguidores (Δ)</th>
-                  <th className="py-2 pl-4 font-normal">Salud</th>
-                  <th className="py-2 font-normal">Frescura</th>
+      <Panel title="Cuentas" count={data.current.content.per_account.length} description={`Del ${data.current_period.from} al ${data.current_period.to}${data.current_period.incomplete ? " (incompleto: incluye hoy)" : ""}, comparado con ${data.previous_period.from} al ${data.previous_period.to}.`}>
+        {data.current.content.per_account.length === 0 ? <Empty hint="Cambiá los filtros o asigná un cliente a las cuentas en Conexiones.">No hay cuentas con cliente asignado en este alcance.</Empty> : (
+          <DataTable label="Cuentas" minWidth={960} head={[
+            { label: "Cuenta" }, { label: "Salud" }, { label: "Publicaciones", right: true }, { label: "Vistas", right: true },
+            { label: "Suma de alcances", right: true, title: "Suma de alcances por publicación: no son personas únicas" },
+            { label: "Engagement / alcance", right: true, title: "(likes+comentarios+compartidos+guardados) / alcance, ponderado" },
+            { label: "Seguidores", right: true }, { label: "Métricas" },
+          ]}>
+            {data.current.content.per_account.map((row) => {
+              const cover = coverageByAccount.get(row.account_id)
+              const followers = followersByAccount.get(row.account_id)
+              return (
+                <tr key={row.account_id} className="align-top">
+                  <td className="max-w-60">
+                    <div className="truncate font-medium text-sys-strong">@{row.username}</div>
+                    <div className="truncate text-[12px] text-sys-dim">{clientName.get(row.client_id)} · {PLATFORM_LABEL[row.platform] ?? row.platform}</div>
+                  </td>
+                  <td>{cover ? <Health status={cover.health_status} reconnect={cover.needs_reconnection} /> : "—"}</td>
+                  <td className="text-right tabular-nums">{row.posts_published}</td>
+                  <td className="text-right tabular-nums">{formatValue(row.metrics.views?.value)}<div><StatusTag status={row.metrics.views?.status} /></div></td>
+                  <td className="text-right tabular-nums">{formatValue(row.metrics.reach?.value)}<div><StatusTag status={row.metrics.reach?.status} /></div></td>
+                  <td className="text-right tabular-nums" title={`${row.engagement_rate_reach.eligible_posts} publicaciones elegibles, ${row.engagement_rate_reach.excluded_posts} excluidas`}>
+                    {row.engagement_rate_reach.value === null ? <span className="text-sys-dim">No disponible</span> : formatValue(row.engagement_rate_reach.value, "ratio")}
+                  </td>
+                  <td className="whitespace-nowrap text-right tabular-nums">
+                    {followers?.end ? formatValue(followers.end.value) : "—"}
+                    {followers && <div><DeltaText delta={{ absolute: followers.change, percent: followers.percent_change, reason: followers.change !== null && followers.percent_change === null ? "denominador_cero" : null }} /></div>}
+                  </td>
+                  <td className="whitespace-nowrap text-[12px] text-sys-dim">
+                    {relativeAge(cover?.latest_post_metrics_at ?? row.data_as_of)}
+                    {cover?.posts_without_metrics ? <span className="block text-sys-warn">{cover.posts_without_metrics} sin métricas</span> : null}
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {data.current.content.per_account.map((row) => {
-                  const cover = coverageByAccount.get(row.account_id)
-                  const followers = followersByAccount.get(row.account_id)
-                  return (
-                    <tr key={row.account_id} className="border-b border-white/[0.04] hover:bg-white/[0.02]">
-                      <td className="py-2">
-                        <div className="text-white/85">@{row.username}</div>
-                        <div className="text-xs text-[#a3a3a3]">{clientName.get(row.client_id)} · {PLATFORM_LABEL[row.platform] ?? row.platform}</div>
-                      </td>
-                      <td className="py-2 text-right tabular-nums">{row.posts_published}</td>
-                      <td className="py-2 text-right tabular-nums">{formatValue(row.metrics.views?.value)} <StatusTag status={row.metrics.views?.status} /></td>
-                      <td className="py-2 text-right tabular-nums">{formatValue(row.metrics.reach?.value)} <StatusTag status={row.metrics.reach?.status} /></td>
-                      <td className="py-2 text-right tabular-nums" title={`${row.engagement_rate_reach.eligible_posts} publicaciones elegibles, ${row.engagement_rate_reach.excluded_posts} excluidas`}>
-                        {row.engagement_rate_reach.value === null ? <span className="text-[#a3a3a3]">no disponible</span> : formatValue(row.engagement_rate_reach.value, "ratio")}
-                      </td>
-                      <td className="py-2 text-right tabular-nums">
-                        {followers?.end ? formatValue(followers.end.value) : "—"}{" "}
-                        {followers && <DeltaText delta={{ absolute: followers.change, percent: followers.percent_change, reason: followers.change !== null && followers.percent_change === null ? "denominador_cero" : null }} />}
-                      </td>
-                      <td className="py-2 pl-4">{cover ? <HealthIcon status={cover.health_status} reconnect={cover.needs_reconnection} /> : "—"}</td>
-                      <td className="py-2 text-xs text-[#a3a3a3]">
-                        Métricas {relativeAge(cover?.latest_post_metrics_at ?? row.data_as_of)}
-                        {cover?.posts_without_metrics ? <span className="block text-amber-300">{cover.posts_without_metrics} sin métricas</span> : null}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+              )
+            })}
+          </DataTable>
         )}
-        {[...data.warnings, ...data.current.content.totals.warnings].length > 0 && (
-          <ul className="mt-3 space-y-1 text-xs text-amber-200/80">
-            {[...data.warnings, ...data.current.content.totals.warnings].map((warning) => <li key={warning}>• {warning}</li>)}
-          </ul>
-        )}
+        <Warnings items={[...data.warnings, ...data.current.content.totals.warnings]} />
+        <p className="mt-3 max-w-[90ch] text-[12px] text-sys-dim">
+          Datos: {compare.data.evidence.data_as_of ? relativeAge(compare.data.evidence.data_as_of) : "sin sincronizar"} (zona {compare.data.evidence.timezone}). El cambio de seguidores es de la cuenta completa, no se atribuye a proyectos.
+          No hay un engagement global de agencia porque los denominadores de distintas cuentas y redes no son comparables.
+        </p>
       </Panel>
     </div>
   )

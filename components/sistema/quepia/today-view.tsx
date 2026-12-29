@@ -6,7 +6,8 @@ import { compareTaskDeadlines, compareTaskPriority, diffDateKeys, formatDateKey,
 import { isReferenceColumn } from "@/lib/sistema/task-filters"
 import type { TaskWithProject } from "@/lib/sistema/hooks/useAllTasks"
 import type { SistemaUser } from "@/types/sistema"
-import { EmptyState, ListViewLayout, TaskList, TaskListRow } from "./task-list-row"
+import { Button, EmptyState, INPUT, Segmented } from "@/components/sistema/ui"
+import { ListViewLayout, TaskList, TaskListRow } from "./task-list-row"
 
 interface TodayViewProps {
   tasks: TaskWithProject[]
@@ -17,6 +18,10 @@ interface TodayViewProps {
   onSchedule: (task: TaskWithProject, dateKey: string) => void
   onAssign: (task: TaskWithProject, user: SistemaUser) => void
 }
+
+const TOUCH = "h-8 py-0 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:py-0"
+/** Controles de cada fila: sin marco hasta que se usan, para que la lista se lea primero. */
+const ROW_CONTROL = cn(INPUT, TOUCH, "border-transparent bg-transparent px-1.5 text-[12px] text-sys-dim hover:border-sys-line hover:text-sys-strong")
 
 const SCOPE_KEY = "quepia:sistema:today-scope"
 type Scope = "all" | "mine"
@@ -64,25 +69,17 @@ export function TodayView({ tasks, users, userId, onTaskClick, onToggleComplete,
     .filter((task) => activeProjectId === "all" || task.project_id === activeProjectId)
     .sort((a, b) => compareTaskPriority(a, b) || b.updated_at.localeCompare(a.updated_at))
 
-  const controlClass = "h-10 rounded-lg border border-white/[0.08] bg-[#111] px-2 text-xs text-white/60 outline-none transition-colors hover:border-white/20 focus-visible:border-quepia-cyan"
-
   return (
     <ListViewLayout
       title="Hoy"
-      subtitle={formatDateKey(todayStr, { weekday: "long", day: "numeric", month: "long" })}
+      subtitle={formatDateKey(todayStr, { weekday: "long", day: "numeric", month: "long" }).replace(/^./, (letter) => letter.toUpperCase())}
       actions={
-        <div role="group" aria-label="De quién" className="flex rounded-lg border border-white/[0.08] p-0.5 text-xs">
-          {([["all", "Todo el equipo"], ["mine", "Mías"]] as const).map(([value, label]) => (
-            <button
-              key={value}
-              onClick={() => changeScope(value)}
-              aria-pressed={scope === value}
-              className={cn("min-h-9 rounded-md px-3 transition-colors", scope === value ? "bg-white/[0.1] text-white" : "text-white/50 hover:text-white")}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="De quién"
+          items={[{ id: "all", label: "Todo el equipo" }, { id: "mine", label: "Mías" }]}
+          value={scope}
+          onChange={changeScope}
+        />
       }
     >
       {overdue.length > 0 && (
@@ -98,7 +95,7 @@ export function TodayView({ tasks, users, userId, onTaskClick, onToggleComplete,
                 task={task}
                 onOpen={onTaskClick}
                 onToggleComplete={onToggleComplete}
-                aside={<span className="text-red-400" title={formatDateKey(deadline, { day: "numeric", month: "long", year: "numeric" })}>{days === 1 ? "Ayer" : `Hace ${days} días`}</span>}
+                aside={<span className="text-sys-danger" title={formatDateKey(deadline, { day: "numeric", month: "long", year: "numeric" })}>{days === 1 ? "Ayer" : `Hace ${days} días`}</span>}
               />
             )
           }}
@@ -109,14 +106,13 @@ export function TodayView({ tasks, users, userId, onTaskClick, onToggleComplete,
         <TaskList
           title="Para hoy"
           items={dueToday}
-          renderItem={(task) => <TaskListRow key={task.id} task={task} onOpen={onTaskClick} onToggleComplete={onToggleComplete} />}
+          renderItem={(task) => <TaskListRow key={task.id} task={task} onOpen={onTaskClick} onToggleComplete={onToggleComplete} aside="" />}
         />
       ) : (
-        <EmptyState>
-          {scope === "mine"
-            ? "No tenés tareas con fecha de hoy. En «Todo el equipo» están las que no tienen responsable."
-            : "Ninguna tarea vence hoy."}
-        </EmptyState>
+        <EmptyState
+          title={scope === "mine" ? "No tenés tareas con fecha de hoy" : "Ninguna tarea vence hoy"}
+          description={scope === "mine" ? "En «Todo el equipo» están las que no tienen responsable." : undefined}
+        />
       )}
 
       {undated.length > 0 && (
@@ -124,9 +120,9 @@ export function TodayView({ tasks, users, userId, onTaskClick, onToggleComplete,
           <TaskList
             title="Sin fecha, para ordenar"
             headerAside={
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 {undatedProjects.length > 1 && (
-                  <select aria-label="Cliente" value={activeProjectId} onChange={(event) => setProjectId(event.target.value)} className={controlClass}>
+                  <select aria-label="Cliente" value={activeProjectId} onChange={(event) => setProjectId(event.target.value)} className={cn(INPUT, TOUCH, "w-52 max-w-full px-2")}>
                     <option value="all">Todos los clientes</option>
                     {undatedProjects.map((project) => (
                       <option key={project.id} value={project.id}>{project.nombre} ({project.count})</option>
@@ -134,9 +130,9 @@ export function TodayView({ tasks, users, userId, onTaskClick, onToggleComplete,
                   </select>
                 )}
                 {referenceCount > 0 && (
-                  <label className="flex min-h-10 cursor-pointer items-center gap-2 text-xs text-white/50">
-                    <input type="checkbox" checked={showReference} onChange={(event) => setShowReference(event.target.checked)} className="h-4 w-4" />
-                    Incluir ideas y referencias ({referenceCount})
+                  <label className="flex min-h-8 cursor-pointer items-center gap-2 text-[12px] text-sys-dim [@media(pointer:coarse)]:min-h-10">
+                    <input type="checkbox" checked={showReference} onChange={(event) => setShowReference(event.target.checked)} className="h-4 w-4 accent-[rgb(var(--sys-accent))]" />
+                    Incluir ideas y referencias <span className="tabular-nums">{referenceCount}</span>
                   </label>
                 )}
               </div>
@@ -149,7 +145,7 @@ export function TodayView({ tasks, users, userId, onTaskClick, onToggleComplete,
                 onOpen={onTaskClick}
                 onToggleComplete={onToggleComplete}
                 controls={
-                  <div className="flex w-full shrink-0 items-center gap-1.5 pb-2 pl-11 sm:w-auto sm:p-0">
+                  <div className="flex w-full shrink-0 flex-wrap items-center gap-1 pb-2 pl-[34px] pr-2 [@container(min-width:600px)]:w-auto [@container(min-width:600px)]:p-0 [@container(min-width:600px)]:pr-1.5">
                     <select
                       aria-label={`Responsable de «${task.titulo}»`}
                       value={task.assignee_id || ""}
@@ -157,7 +153,7 @@ export function TodayView({ tasks, users, userId, onTaskClick, onToggleComplete,
                         const user = users.find((item) => item.id === event.target.value)
                         if (user) onAssign(task, user)
                       }}
-                      className={cn(controlClass, "w-32")}
+                      className={cn(ROW_CONTROL, "w-32", task.assignee_id && "text-sys-soft")}
                     >
                       <option value="" disabled>Responsable</option>
                       {task.assignee_id && !users.some((user) => user.id === task.assignee_id) && (
@@ -165,13 +161,13 @@ export function TodayView({ tasks, users, userId, onTaskClick, onToggleComplete,
                       )}
                       {users.map((user) => <option key={user.id} value={user.id}>{user.nombre}</option>)}
                     </select>
-                    <SchedulePicker task={task} onSchedule={onSchedule} className={controlClass} />
+                    <SchedulePicker task={task} onSchedule={onSchedule} />
                   </div>
                 }
               />
             )}
           />
-          {toOrganize.length === 0 && <EmptyState>Todo lo que falta ordenar son ideas y referencias.</EmptyState>}
+          {toOrganize.length === 0 && <EmptyState title="Todo lo que falta ordenar son ideas y referencias" />}
         </div>
       )}
     </ListViewLayout>
@@ -179,7 +175,7 @@ export function TodayView({ tasks, users, userId, onTaskClick, onToggleComplete,
 }
 
 /** Confirma con «Agendar» o Enter: al escribir una fecha a mano se pasa por valores a medio terminar. */
-function SchedulePicker({ task, onSchedule, className }: { task: TaskWithProject; onSchedule: (task: TaskWithProject, dateKey: string) => void; className: string }) {
+function SchedulePicker({ task, onSchedule }: { task: TaskWithProject; onSchedule: (task: TaskWithProject, dateKey: string) => void }) {
   const [value, setValue] = useState("")
   const save = () => {
     if (value && value >= "2020-01-01") onSchedule(task, value)
@@ -193,12 +189,10 @@ function SchedulePicker({ task, onSchedule, className }: { task: TaskWithProject
         value={value}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => event.key === "Enter" && save()}
-        className={cn(className, "w-32")}
+        className={cn(ROW_CONTROL, "w-32", value && "text-sys-strong")}
       />
       {value && (
-        <button onClick={save} className="h-10 rounded-lg bg-quepia-cyan px-2.5 text-xs font-medium text-black hover:bg-quepia-cyan/90">
-          Agendar
-        </button>
+        <Button variant="primary" onClick={save} className="px-2.5 text-[12px]">Agendar</Button>
       )}
     </span>
   )

@@ -2,22 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
-import {
-  FileText,
-  Plus,
-  Send,
-  Copy,
-  Trash2,
-  Pencil,
-  CheckCircle2,
-  AlertCircle,
-  XCircle,
-  Clock,
-  Link2,
-  DollarSign,
-  Sparkles,
-  Loader2,
-} from "lucide-react"
+import { Loader2, MoreHorizontal, Plus, Search, Sparkles, X } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 import type { ProjectWithChildren, ProposalCurrency, ProposalStatus } from "@/types/sistema"
 import type { ProposalSummary } from "@/lib/sistema/hooks/useProposals"
@@ -27,6 +12,8 @@ import { describeError } from "@/lib/sistema/describe-error"
 import { formatMoney, moneyToInput, parseMoney } from "@/lib/sistema/money"
 import { useToast } from "@/components/ui/toast-provider"
 import { useConfirm } from "@/components/ui/confirm-provider"
+import { Button, EmptyState, Field, IconButton, INPUT, Loading, Modal, Page, PageHeader, Segmented, Status, SURFACE, type Tone } from "@/components/sistema/ui"
+import { BoardPopover, PanelDivider, PanelItem, PanelTitle } from "./board-popover"
 import { LoadError } from "./load-error"
 import { MoneyInput } from "./money-input"
 
@@ -64,13 +51,33 @@ const STATUS_LABELS: Record<ProposalStatus, string> = {
   rejected: "Rechazada",
 }
 
-const STATUS_STYLES: Record<ProposalStatus, string> = {
-  draft: "text-white/60 bg-white/5",
-  sent: "text-cyan-300 bg-cyan-500/10",
-  changes_requested: "text-yellow-400 bg-yellow-500/10",
-  accepted: "text-green-400 bg-green-500/10",
-  rejected: "text-red-400 bg-red-500/10",
+const STATUS_TONES: Record<ProposalStatus, Tone> = {
+  draft: "dim",
+  sent: "default",
+  changes_requested: "warn",
+  accepted: "ok",
+  rejected: "dim",
 }
+
+/** La fecha que explica el estado: cuándo se envió, se aceptó o se creó. */
+function statusDate(proposal: ProposalSummary) {
+  const dates: Record<ProposalStatus, string | null> = {
+    draft: null,
+    sent: proposal.sent_at,
+    changes_requested: proposal.changes_requested_at,
+    accepted: proposal.accepted_at,
+    rejected: proposal.rejected_at,
+  }
+  const date = new Date(dates[proposal.status] || proposal.created_at)
+  const zone = { timeZone: "America/Argentina/Cordoba" } as const
+  const sameYear = date.toLocaleDateString("es-AR", { year: "numeric", ...zone }) === new Date().toLocaleDateString("es-AR", { year: "numeric", ...zone })
+  return date.toLocaleDateString("es-AR", { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }), ...zone }).replace(/ de /g, " ")
+}
+
+/** Crece con el texto; el tope evita que un campo tape al resto. */
+const TEXTAREA = cn(INPUT, "block resize-y leading-5 [field-sizing:content] max-h-80")
+const ROW_GRID = "md:grid-cols-[minmax(0,1fr)_136px_92px_128px_136px]"
+const ITEM_GRID = "grid-cols-[72px_minmax(0,1fr)_minmax(84px,auto)_32px] md:grid-cols-[minmax(0,1fr)_72px_128px_112px_32px]"
 
 const EMPTY_FORM = {
   title: "",
@@ -152,7 +159,6 @@ export function ProposalsView({ projects }: ProposalsViewProps) {
   const [items, setItems] = useState<ItemDraft[]>([])
   const [storedTotal, setStoredTotal] = useState(0)
   const [status, setStatus] = useState<ProposalStatus>("draft")
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>("")
   const [templateName, setTemplateName] = useState("")
   const [showAIModal, setShowAIModal] = useState(false)
   const [isGeneratingProposal, setIsGeneratingProposal] = useState(false)
@@ -191,7 +197,6 @@ export function ProposalsView({ projects }: ProposalsViewProps) {
     setForm(draft.form)
     setSections(draft.sections)
     setItems(draft.items)
-    setSelectedTemplateId("")
     setTemplateName("")
     savedDraft.current = JSON.stringify([draft.form, draft.sections, draft.items])
     setIsModalOpen(true)
@@ -261,8 +266,7 @@ export function ProposalsView({ projects }: ProposalsViewProps) {
     window.history.replaceState({}, "", url)
   }, [linkedId])
 
-  const applyTemplate = async () => {
-    if (!selectedTemplateId) return
+  const applyTemplate = async (templateId: string) => {
     if (sections.length > 0 || items.length > 0) {
       const replace = await confirm({
         title: "¿Reemplazar las secciones?",
@@ -272,7 +276,7 @@ export function ProposalsView({ projects }: ProposalsViewProps) {
       if (!replace) return
     }
     try {
-      const template = await fetchTemplateDetails(selectedTemplateId)
+      const template = await fetchTemplateDetails(templateId)
       setForm((prev) => ({
         ...prev,
         title: prev.title || template.name,
@@ -677,614 +681,389 @@ export function ProposalsView({ projects }: ProposalsViewProps) {
     ? clients.filter((c) => c.project_id === form.project_id)
     : []
 
-  return (
-    <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <FileText className="h-5 w-5 text-quepia-cyan" />
-          <h2 className="text-lg font-semibold text-white">Propuestas</h2>
-        </div>
-        <button
-          onClick={openNew}
-          className="flex items-center gap-2 px-3 py-2 rounded-lg bg-quepia-cyan text-black text-sm font-semibold hover:bg-quepia-cyan/90 transition-colors"
-        >
-          <Plus className="h-4 w-4" />
-          Nueva propuesta
-        </button>
-      </div>
+  const statusCounts = useMemo(() => {
+    const counts = {} as Partial<Record<ProposalStatus, number>>
+    proposals.forEach(({ status }) => { counts[status] = (counts[status] || 0) + 1 })
+    return counts
+  }, [proposals])
+  const isFiltering = filterProject !== "all" || filterStatus !== "all" || search.trim() !== ""
 
-      <div className="flex flex-wrap gap-3 items-center">
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Buscar por cliente, proyecto o título"
-          className="bg-white/[0.05] border border-white/10 rounded-lg px-3 py-2 text-sm text-white placeholder:text-white/30 min-w-[220px]"
-        />
+  const openAI = () => {
+    setAiInputs((prev) => ({
+      ...prev,
+      proyecto: prev.proyecto || projectOptions.find((project) => project.id === form.project_id)?.nombre || form.title,
+      cliente: prev.cliente || form.client_name,
+      moneda: form.currency,
+    }))
+    setAiError("")
+    setShowAIModal(true)
+  }
+
+  const setField = (patch: Partial<typeof EMPTY_FORM>) => setForm((prev) => ({ ...prev, ...patch }))
+  const setAi = (patch: Partial<typeof aiInputs>) => setAiInputs((prev) => ({ ...prev, ...patch }))
+
+  return (
+    <Page className="pb-32 sm:pb-32">
+      <PageHeader
+        title="Propuestas"
+        actions={<Button variant="primary" onClick={openNew}><Plus className="h-3.5 w-3.5" aria-hidden /> Nueva propuesta</Button>}
+      />
+
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md bg-sys-column px-2.5 text-sys-dim focus-within:shadow-[inset_0_0_0_1px_rgb(var(--sys-accent)/0.7)] sm:w-64 sm:flex-none [@media(pointer:coarse)]:h-10">
+          <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar título, cliente o proyecto"
+            aria-label="Buscar propuestas"
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-sys-strong placeholder:text-sys-dim focus:!outline-none"
+          />
+        </label>
         <select
           value={filterProject}
           onChange={(e) => setFilterProject(e.target.value)}
-          className="bg-white/[0.05] border border-white/10 rounded-lg px-3 py-2 text-sm text-white"
+          aria-label="Filtrar por proyecto"
+          className={cn(INPUT, "h-8 w-auto max-w-[45%] border-transparent py-0 sm:max-w-52 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:py-0")}
         >
           <option value="all">Todos los proyectos</option>
           {projectOptions.map((p) => (
             <option key={p.id} value={p.id}>{p.nombre}</option>
           ))}
         </select>
-        <select
-          value={filterStatus}
-          onChange={(e) => setFilterStatus(e.target.value)}
-          className="bg-white/[0.05] border border-white/10 rounded-lg px-3 py-2 text-sm text-white"
-        >
-          <option value="all">Todos los estados</option>
-          {Object.keys(STATUS_LABELS).map((key) => (
-            <option key={key} value={key}>{STATUS_LABELS[key as ProposalStatus]}</option>
-          ))}
-        </select>
+        <div role="group" aria-label="Filtrar por estado" className="flex w-full gap-1 overflow-x-auto [scrollbar-width:none] lg:w-auto">
+          {(Object.keys(STATUS_LABELS) as ProposalStatus[]).map((key) => {
+            const active = filterStatus === key
+            if (!statusCounts[key] && !active) return null
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setFilterStatus(active ? "all" : key)}
+                className={cn(
+                  "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-sys-soft transition-colors hover:bg-sys-card [@media(pointer:coarse)]:h-10",
+                  active && "bg-sys-strong text-sys-column hover:bg-sys-strong",
+                )}
+              >
+                {STATUS_LABELS[key]}
+                <span className={cn("tabular-nums", active ? "opacity-70" : key === "changes_requested" ? "font-medium text-sys-warn" : "text-sys-dim")}>{statusCounts[key] || 0}</span>
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       {error && <LoadError message={`No se pudieron cargar las propuestas. ${error}`} onRetry={() => void refresh()} />}
 
-      {loading ? (
-        <div className="flex items-center justify-center py-10">
-          <div className="w-6 h-6 border-2 border-quepia-cyan border-t-transparent rounded-full animate-spin" />
-        </div>
-      ) : error && proposals.length === 0 ? null : filtered.length === 0 ? (
-        <div className="text-center py-16 text-white/40">
-          {proposals.length === 0 ? "No hay propuestas todavía." : "Ninguna propuesta coincide con los filtros."}
-        </div>
+      {loading ? <Loading label="Cargando propuestas" /> : error && proposals.length === 0 ? null : filtered.length === 0 ? (
+        proposals.length === 0 ? (
+          <EmptyState
+            title="Todavía no hay propuestas"
+            description="Armá la primera desde cero, con una plantilla o con IA. El cliente la recibe por correo y la acepta desde su enlace."
+          />
+        ) : (
+          <EmptyState
+            title="Ninguna propuesta coincide con los filtros"
+            action={isFiltering && <Button onClick={() => { setSearch(""); setFilterProject("all"); setFilterStatus("all") }}>Quitar filtros</Button>}
+          />
+        )
       ) : (
-        <div className="space-y-3">
-          {filtered.map((proposal) => (
-            <div key={proposal.id} className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4 flex flex-col gap-3">
-              <div className="flex items-start justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-white font-semibold">{proposal.title}</h3>
-                    <span className={cn("text-[10px] px-2 py-0.5 rounded-full", STATUS_STYLES[proposal.status])}>
-                      {STATUS_LABELS[proposal.status]}
-                    </span>
+        <div className={SURFACE}>
+          <div aria-hidden className={cn("hidden gap-4 border-b border-sys-line px-4 py-2 text-[12px] text-sys-dim md:grid", ROW_GRID)}>
+            <span>Propuesta</span><span>Estado</span><span>Fecha</span><span className="text-right">Monto</span><span />
+          </div>
+          <ul className="divide-y divide-sys-line/60">
+            {filtered.map((proposal) => {
+              const busy = busyId === proposal.id
+              const canCharge = proposal.status === "accepted" && !proposal.accounting_payment_id
+              const people = [proposal.client_name || proposal.client_email || "Sin cliente", proposal.project?.nombre || "Sin proyecto"]
+              return (
+                <li key={proposal.id} className={cn("relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-2.5 text-[13px] transition-colors last:rounded-b-lg hover:bg-sys-hover", ROW_GRID)}>
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => void openEdit(proposal.id)}
+                      disabled={busy}
+                      className="block max-w-full text-left font-medium text-sys-strong after:absolute after:inset-0 max-md:line-clamp-2 md:truncate"
+                    >
+                      {proposal.title}
+                    </button>
+                    <p className="truncate text-[12px] text-sys-dim" title={proposal.client_email || undefined}>{people.join(" · ")}</p>
                   </div>
-                  <p className="text-xs text-white/40">
-                    {proposal.client_name || "Sin cliente"} {proposal.client_email ? `• ${proposal.client_email}` : ""}
-                  </p>
-                  <p className="text-xs text-white/30">
-                    {proposal.project?.nombre || "Sin proyecto"}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="text-sm text-white/60">Total</p>
-                  <p className="text-lg font-semibold text-white">{formatMoney(proposal.total_amount, proposal.currency)}</p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  onClick={() => openEdit(proposal.id)}
-                  disabled={busyId === proposal.id}
-                  className="disabled:opacity-50 px-3 py-1.5 rounded-lg text-xs bg-white/[0.05] text-white/70 hover:text-white hover:bg-white/[0.08] flex items-center gap-1"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                  Editar
-                </button>
-                {proposal.status !== "accepted" && (
-                  <button
-                    onClick={() => handleSend(proposal)}
-                    disabled={busyId === proposal.id}
-                    className="px-3 py-1.5 rounded-lg text-xs bg-quepia-cyan/10 text-quepia-cyan hover:bg-quepia-cyan/20 disabled:opacity-50 flex items-center gap-1"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    {proposal.sent_at ? "Volver a enviar" : "Enviar"}
-                  </button>
-                )}
-                {proposal.public_token && (
-                  <button
-                    onClick={() => handleCopyLink(proposal.public_token)}
-                    className="px-3 py-1.5 rounded-lg text-xs bg-white/[0.05] text-white/60 hover:text-white flex items-center gap-1"
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                    Copiar enlace
-                  </button>
-                )}
-                {proposal.status === "accepted" && !proposal.accounting_payment_id && (
-                  <button
-                    onClick={() => handleCreatePayment(proposal)}
-                    disabled={proposal.currency === "EUR" || busyId === proposal.id}
-                    title={proposal.currency === "EUR" ? "Contabilidad no admite cobros en euros" : undefined}
-                    className={cn(
-                      "px-3 py-1.5 rounded-lg text-xs flex items-center gap-1",
-                      proposal.currency === "EUR"
-                        ? "bg-white/5 text-white/30 cursor-not-allowed"
-                        : "bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
-                    )}
-                  >
-                    <DollarSign className="h-3.5 w-3.5" />
-                    Crear cobro
-                  </button>
-                )}
-                <button
-                  onClick={() => window.open(`/propuesta/${proposal.public_token}`, "_blank")}
-                  className="px-3 py-1.5 rounded-lg text-xs bg-white/[0.05] text-white/60 hover:text-white flex items-center gap-1"
-                >
-                  <Link2 className="h-3.5 w-3.5" />
-                  Ver
-                </button>
-                <button
-                  onClick={() => handleDelete(proposal)}
-                  disabled={busyId === proposal.id}
-                  className="disabled:opacity-50 px-3 py-1.5 rounded-lg text-xs bg-red-500/10 text-red-400 hover:bg-red-500/20 flex items-center gap-1"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Eliminar
-                </button>
-              </div>
-            </div>
-          ))}
+                  <div className="flex flex-wrap items-baseline gap-x-2 max-md:order-3">
+                    <Status tone={STATUS_TONES[proposal.status]}>{STATUS_LABELS[proposal.status]}</Status>
+                    <span className="text-[12px] tabular-nums text-sys-dim md:hidden">{statusDate(proposal)}</span>
+                    {proposal.accounting_payment_id && <span className="text-[12px] text-sys-dim md:w-full">Cobro creado</span>}
+                  </div>
+                  <span className="hidden tabular-nums text-sys-dim md:block">{statusDate(proposal)}</span>
+                  <span className="text-right font-medium tabular-nums text-sys-strong max-md:order-2 max-md:self-start">{formatMoney(proposal.total_amount, proposal.currency)}</span>
+                  <div className="relative flex items-center justify-end gap-1 max-md:order-4">
+                    {proposal.status === "draft" && <Button onClick={() => void handleSend(proposal)} disabled={busy}>Enviar</Button>}
+                    {canCharge && proposal.currency !== "EUR" && <Button onClick={() => void handleCreatePayment(proposal)} disabled={busy}>Crear cobro</Button>}
+                    <BoardPopover
+                      label={`Más acciones de ${proposal.title}`}
+                      align="right"
+                      triggerClassName="w-8 justify-center px-0 text-sys-dim [@media(pointer:coarse)]:w-10"
+                      trigger={busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <MoreHorizontal className="h-4 w-4" aria-hidden />}
+                    >
+                      {(close) => (
+                        <>
+                          <PanelItem disabled={busy} onClick={() => { close(); void openEdit(proposal.id) }}>Editar</PanelItem>
+                          <PanelItem onClick={() => { close(); window.open(`/propuesta/${proposal.public_token}`, "_blank") }}>Ver como el cliente</PanelItem>
+                          {proposal.public_token && <PanelItem onClick={() => { close(); void handleCopyLink(proposal.public_token) }}>Copiar enlace</PanelItem>}
+                          {proposal.status !== "accepted" && (
+                            <PanelItem disabled={busy} onClick={() => { close(); void handleSend(proposal) }}>{proposal.sent_at ? "Volver a enviar" : "Enviar"}</PanelItem>
+                          )}
+                          {canCharge && (
+                            <PanelItem disabled={proposal.currency === "EUR" || busy} onClick={() => { close(); void handleCreatePayment(proposal) }}>
+                              {proposal.currency === "EUR" ? "Sin cobros en euros" : "Crear cobro"}
+                            </PanelItem>
+                          )}
+                          <PanelDivider />
+                          <PanelItem danger disabled={busy} onClick={() => { close(); void handleDelete(proposal) }}>Eliminar</PanelItem>
+                        </>
+                      )}
+                    </BoardPopover>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
         </div>
       )}
 
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={closeForm} />
-          <div className="relative w-full h-[100svh] sm:h-auto sm:max-w-5xl bg-[#0a0a0a] border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-2xl shadow-2xl sm:max-h-[90vh] overflow-hidden flex flex-col">
-            <div className="p-4 sm:p-5 border-b border-white/10 flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-semibold text-white">{editingId ? "Editar propuesta" : "Nueva propuesta"}</h3>
-                <p className="text-xs text-white/40">Estado actual: {STATUS_LABELS[status]}</p>
+      <Modal
+        open={isModalOpen}
+        onClose={() => void closeForm()}
+        title={editingId ? "Editar propuesta" : "Nueva propuesta"}
+        description={<>Estado: <Status tone={STATUS_TONES[status]} className="text-[13px]">{STATUS_LABELS[status]}</Status></>}
+        size="xl"
+        className="h-[100svh] sm:h-[90vh]"
+        footer={
+          <>
+            <p className="mr-auto text-[13px] text-sys-dim">
+              Total <span className="ml-1 text-[15px] font-semibold tabular-nums text-sys-strong">{formatMoney(totalAmount, form.currency)}</span>
+            </p>
+            <Button variant="ghost" onClick={() => void closeForm()}>Cancelar</Button>
+            <Button variant="primary" loading={isSaving} onClick={() => void save()}>{isSaving ? "Guardando" : "Guardar"}</Button>
+          </>
+        }
+      >
+        <div className="grid gap-x-8 gap-y-6 lg:grid-cols-[minmax(0,1fr)_272px] lg:grid-rows-[auto_1fr]">
+          <div className="space-y-4">
+            <Field label="Título">
+              <input data-autofocus value={form.title} onChange={(e) => setField({ title: e.target.value })} className={cn(INPUT, "text-[15px] font-medium")} placeholder="Ej.: Propuesta de branding" />
+            </Field>
+            <Field label="Resumen" hint="Es lo primero que lee el cliente.">
+              <textarea value={form.summary} onChange={(e) => setField({ summary: e.target.value })} rows={3} className={TEXTAREA} placeholder="Qué le proponés y para qué" />
+            </Field>
+          </div>
+
+          <aside aria-label="Cliente y cobro" className="space-y-4 lg:row-span-2 lg:border-l lg:border-sys-line lg:pl-6">
+            <Field label="Proyecto">
+              <select value={form.project_id} onChange={(e) => handleProjectSelect(e.target.value)} className={INPUT}>
+                <option value="">Sin proyecto</option>
+                {projectOptions.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+              </select>
+            </Field>
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label htmlFor="proposal-client" className="text-[12px] text-sys-dim">Cliente</label>
+                <Segmented
+                  label="Qué clientes mostrar"
+                  value={sourceMode}
+                  onChange={setSourceMode}
+                  items={[{ id: "project", label: "Del proyecto" }, { id: "client", label: "Todos" }]}
+                />
               </div>
-              <div className="flex items-center gap-2">
-                {status === "draft" && <Clock className="h-4 w-4 text-white/40" />}
-                {status === "sent" && <AlertCircle className="h-4 w-4 text-cyan-300" />}
-                {status === "changes_requested" && <AlertCircle className="h-4 w-4 text-yellow-400" />}
-                {status === "accepted" && <CheckCircle2 className="h-4 w-4 text-green-400" />}
-                {status === "rejected" && <XCircle className="h-4 w-4 text-red-400" />}
+              <select id="proposal-client" value={form.client_access_id} onChange={(e) => handleClientSelect(e.target.value)} className={INPUT}>
+                <option value="">{clientsError ? "No se pudieron cargar los clientes" : "Elegir cliente"}</option>
+                {(sourceMode === "client" ? clients : clientsForProject).map((client) => (
+                  <option key={client.id} value={client.id}>{client.nombre} ({client.email})</option>
+                ))}
+              </select>
+              {!clientsError && sourceMode === "project" && clientsForProject.length === 0 && (
+                <p className="mt-1 text-[12px] text-sys-dim">{form.project_id ? "Este proyecto no tiene clientes cargados." : "Elegí un proyecto, o tocá «Todos»."}</p>
+              )}
+            </div>
+            <Field label="Nombre">
+              <input value={form.client_name} onChange={(e) => setField({ client_name: e.target.value })} className={INPUT} placeholder="Nombre del cliente" />
+            </Field>
+            <Field label="Correo" hint={form.client_email.trim() ? undefined : "Hace falta para enviarla."}>
+              <input inputMode="email" value={form.client_email} onChange={(e) => setField({ client_email: e.target.value })} className={INPUT} placeholder="cliente@email.com" />
+            </Field>
+            <div className="space-y-3 border-t border-sys-line pt-4">
+              <Field label="Moneda">
+                <select value={form.currency} onChange={(e) => setField({ currency: e.target.value as ProposalCurrency })} className={INPUT}>
+                  {CURRENCIES.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+                </select>
+              </Field>
+              <label className={cn("flex items-start gap-2 text-[13px] [@media(pointer:coarse)]:min-h-10", form.currency === "EUR" ? "text-sys-dim" : "text-sys-soft")}>
+                <input
+                  type="checkbox"
+                  checked={form.auto_create_payment}
+                  onChange={(e) => setField({ auto_create_payment: e.target.checked })}
+                  disabled={form.currency === "EUR"}
+                  className="mt-0.5 h-4 w-4 accent-sys-accent"
+                />
+                Crear el cobro pendiente al aceptar
+              </label>
+              {form.auto_create_payment && form.currency !== "EUR" && !form.project_id && (
+                <p className="text-[12px] text-sys-warn">Elegí un proyecto: sin él no se puede crear el cobro.</p>
+              )}
+              {form.currency === "EUR" && <p className="text-[12px] text-sys-dim">Contabilidad no admite cobros en euros.</p>}
+            </div>
+          </aside>
+
+          <section aria-labelledby="proposal-content" className="min-w-0 border-t border-sys-line pt-4">
+            <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
+              <h3 id="proposal-content" className="text-[13px] font-semibold text-sys-strong">Secciones e ítems</h3>
+              <div className="flex items-center gap-1">
+                <Button variant="ghost" onClick={openAI}><Sparkles className="h-3.5 w-3.5" aria-hidden /> Generar con IA</Button>
+                <BoardPopover label="Plantillas" align="right" trigger="Plantillas">
+                  {(close) => (
+                    <>
+                      <PanelTitle>Usar una plantilla</PanelTitle>
+                      {templates.length === 0 && <p className="px-2 pb-1.5 text-[13px] text-sys-dim">Todavía no hay ninguna.</p>}
+                      {templates.map((template) => (
+                        <PanelItem key={template.id} onClick={() => { close(); void applyTemplate(template.id) }}><span className="truncate">{template.name}</span></PanelItem>
+                      ))}
+                      <PanelDivider />
+                      <PanelTitle>Guardar esta como plantilla</PanelTitle>
+                      <div className="flex gap-1.5 px-2 pb-1.5">
+                        <input value={templateName} onChange={(e) => setTemplateName(e.target.value)} placeholder="Nombre" aria-label="Nombre de la plantilla" className={cn(INPUT, "min-w-0 flex-1 px-2")} />
+                        <Button onClick={() => void handleSaveTemplate()} className="px-2">Guardar</Button>
+                      </div>
+                    </>
+                  )}
+                </BoardPopover>
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                <div className="lg:col-span-2 space-y-4">
-                  <div>
-                    <label className="text-xs font-semibold text-white/60 uppercase tracking-wider">Título</label>
-                    <input
-                      value={form.title}
-                      onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
-                      className="mt-2 w-full bg-white/[0.04] border border-white/10 rounded-lg px-3 py-2 text-white"
-                      placeholder="Ej: Propuesta de Branding" />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-white/60 uppercase tracking-wider">Resumen</label>
+            {sections.length === 0 && (
+              <p className="py-3 text-[13px] text-sys-dim">Una sección agrupa ítems con su precio, por ejemplo «Identidad» o «Redes, plan mensual». Sumá la primera, o partí de una plantilla o de la IA.</p>
+            )}
+            <div className="divide-y divide-sys-line">
+              {sections.map((section, sectionIndex) => {
+                const sectionItems = items.filter((i) => i.section_temp_id === section.temp_id)
+                return (
+                  <div key={section.temp_id} className="pb-5 pt-4 first:pt-2">
+                    <div className="flex items-center gap-2">
+                      <input
+                        value={section.title}
+                        onChange={(e) => updateSection(section.temp_id, { title: e.target.value })}
+                        aria-label={`Título de la sección ${sectionIndex + 1}`}
+                        placeholder="Título de la sección"
+                        className={cn(INPUT, "flex-1 text-sm font-semibold")}
+                      />
+                      <BoardPopover label={`Opciones de la sección ${section.title}`} align="right" triggerClassName="w-8 justify-center px-0 text-sys-dim [@media(pointer:coarse)]:w-10" trigger={<MoreHorizontal className="h-4 w-4" aria-hidden />}>
+                        {(close) => (
+                          <>
+                            <PanelItem onClick={() => { close(); addMoodboardLink(section.temp_id) }}>Agregar enlace de referencia</PanelItem>
+                            <PanelItem danger onClick={() => { close(); void removeSection(section.temp_id) }}>Quitar sección</PanelItem>
+                          </>
+                        )}
+                      </BoardPopover>
+                    </div>
                     <textarea
-                      value={form.summary}
-                      onChange={(e) => setForm((prev) => ({ ...prev, summary: e.target.value }))}
-                      className="mt-2 w-full bg-white/[0.04] border border-white/10 rounded-lg px-3 py-2 text-white min-h-[90px]"
-                      placeholder="Descripción breve de la propuesta" />
-                  </div>
-                </div>
-
-                <div className="space-y-4">
-                  <div>
-                    <label className="text-xs font-semibold text-white/60 uppercase tracking-wider">Plantilla</label>
-                    <div className="mt-2 flex gap-2">
-                      <select
-                        value={selectedTemplateId}
-                        onChange={(e) => setSelectedTemplateId(e.target.value)}
-                        className="flex-1 bg-white/[0.04] border border-white/10 rounded-lg px-3 py-2 text-white text-sm"
-                      >
-                        <option value="">Seleccionar plantilla</option>
-                        {templates.map((template) => (
-                          <option key={template.id} value={template.id}>{template.name}</option>
-                        ))}
-                      </select>
-                      <button
-                        onClick={applyTemplate}
-                        disabled={!selectedTemplateId}
-                        className={cn(
-                          "px-3 py-2 rounded-lg text-xs",
-                          selectedTemplateId ? "bg-quepia-cyan/20 text-quepia-cyan" : "bg-white/5 text-white/30 cursor-not-allowed"
-                        )}
-                      >
-                        Aplicar
-                      </button>
-                    </div>
-                    <div className="mt-2 flex gap-2">
-                      <input
-                        value={templateName}
-                        onChange={(e) => setTemplateName(e.target.value)}
-                        placeholder="Guardar como plantilla"
-                        className="flex-1 bg-white/[0.04] border border-white/10 rounded-lg px-3 py-2 text-white text-xs placeholder:text-white/30"
-                      />
-                      <button
-                        onClick={handleSaveTemplate}
-                        className="px-3 py-2 rounded-lg text-xs bg-white/5 text-white/70 hover:text-white"
-                      >
-                        Guardar
-                      </button>
-                    </div>
-                    <div className="mt-2">
-                      <button
-                        onClick={() => {
-                          setAiInputs((prev) => ({
-                            ...prev,
-                            proyecto: prev.proyecto || projectOptions.find((project) => project.id === form.project_id)?.nombre || form.title,
-                            cliente: prev.cliente || form.client_name,
-                            moneda: form.currency,
-                          }))
-                          setAiError("")
-                          setShowAIModal(true)
-                        }}
-                        className="w-full px-3 py-2 rounded-lg text-xs bg-white/5 text-white/70 hover:text-white"
-                      >
-                        <Sparkles className="inline h-3.5 w-3.5 mr-1.5" />
-                        Generar con IA
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-semibold text-white/60 uppercase tracking-wider">Origen</label>
-                    <div className="mt-2 flex gap-2">
-                      <button
-                        onClick={() => setSourceMode("project")}
-                        className={cn(
-                          "flex-1 px-3 py-2 rounded-lg text-xs",
-                          sourceMode === "project" ? "bg-quepia-cyan/20 text-quepia-cyan" : "bg-white/5 text-white/50"
-                        )}
-                      >
-                        Proyecto
-                      </button>
-                      <button
-                        onClick={() => setSourceMode("client")}
-                        className={cn(
-                          "flex-1 px-3 py-2 rounded-lg text-xs",
-                          sourceMode === "client" ? "bg-quepia-cyan/20 text-quepia-cyan" : "bg-white/5 text-white/50"
-                        )}
-                      >
-                        Cliente
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-semibold text-white/60 uppercase tracking-wider">Proyecto</label>
-                    <select
-                      value={form.project_id}
-                      onChange={(e) => handleProjectSelect(e.target.value)}
-                      className="mt-2 w-full bg-white/[0.04] border border-white/10 rounded-lg px-3 py-2 text-white"
-                    >
-                      <option value="">Sin proyecto</option>
-                      {projectOptions.map((p) => (
-                        <option key={p.id} value={p.id}>{p.nombre}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-semibold text-white/60 uppercase tracking-wider">Cliente</label>
-                    <select
-                      value={form.client_access_id}
-                      onChange={(e) => handleClientSelect(e.target.value)}
-                      className="mt-2 w-full bg-white/[0.04] border border-white/10 rounded-lg px-3 py-2 text-white"
-                    >
-                      <option value="">{clientsError ? "No se pudieron cargar los clientes" : "Seleccionar cliente"}</option>
-                      {(sourceMode === "client" ? clients : clientsForProject).map((client) => (
-                        <option key={client.id} value={client.id}>
-                          {client.nombre} ({client.email})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-xs font-semibold text-white/60 uppercase tracking-wider">Email</label>
-                      <input
-                        value={form.client_email}
-                        onChange={(e) => setForm((prev) => ({ ...prev, client_email: e.target.value }))}
-                        className="mt-2 w-full bg-white/[0.04] border border-white/10 rounded-lg px-3 py-2 text-white"
-                        placeholder="cliente@email.com"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-semibold text-white/60 uppercase tracking-wider">Nombre</label>
-                      <input
-                        value={form.client_name}
-                        onChange={(e) => setForm((prev) => ({ ...prev, client_name: e.target.value }))}
-                        className="mt-2 w-full bg-white/[0.04] border border-white/10 rounded-lg px-3 py-2 text-white"
-                        placeholder="Nombre del cliente"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-semibold text-white/60 uppercase tracking-wider">Moneda</label>
-                    <select
-                      value={form.currency}
-                      onChange={(e) => setForm((prev) => ({ ...prev, currency: e.target.value as ProposalCurrency }))}
-                      className="mt-2 w-full bg-white/[0.04] border border-white/10 rounded-lg px-3 py-2 text-white"
-                    >
-                      {CURRENCIES.map((currency) => (
-                        <option key={currency} value={currency}>{currency}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="checkbox"
-                      checked={form.auto_create_payment}
-                      onChange={(e) => setForm((prev) => ({ ...prev, auto_create_payment: e.target.checked }))}
-                      disabled={form.currency === "EUR"}
-                      className="h-4 w-4"
+                      value={section.description}
+                      onChange={(e) => updateSection(section.temp_id, { description: e.target.value })}
+                      aria-label={`Descripción de la sección ${section.title}`}
+                      placeholder="Descripción (opcional)"
+                      rows={2}
+                      className={cn(TEXTAREA, "mt-2")}
                     />
-                    <span className={cn("text-sm", form.currency === "EUR" ? "text-white/30" : "text-white/60")}>
-                      Crear el cobro pendiente al aceptar
-                    </span>
-                  </div>
-                  {form.auto_create_payment && form.currency !== "EUR" && !form.project_id && (
-                    <p className="text-xs text-amber-300">Elegí un proyecto: sin él no se puede crear el cobro.</p>
-                  )}
-                  {form.currency === "EUR" && (
-                    <p className="text-xs text-white/30">Contabilidad no admite cobros en euros.</p>
-                  )}
-                </div>
-              </div>
 
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-semibold text-white">Secciones e ítems</h4>
-                  <button
-                    onClick={addSection}
-                    className="text-xs px-3 py-1.5 rounded-lg bg-white/[0.05] text-white/70 hover:text-white"
-                  >
-                    + Agregar sección
-                  </button>
-                </div>
-
-                {sections.length === 0 ? (
-                  <div className="text-sm text-white/40">Agregá al menos una sección para empezar.</div>
-                ) : (
-                  <div className="space-y-4">
-                    {sections.map((section) => (
-                      <div key={section.temp_id} className="border border-white/10 rounded-xl p-4 space-y-3">
-                        <div className="flex items-start gap-3">
-                          <div className="flex-1 space-y-2">
-                            <input
-                              value={section.title}
-                              onChange={(e) => updateSection(section.temp_id, { title: e.target.value })}
-                              className="w-full bg-white/[0.04] border border-white/10 rounded-lg px-3 py-2 text-white text-sm"
-                            />
-                            <textarea
-                              value={section.description}
-                              onChange={(e) => updateSection(section.temp_id, { description: e.target.value })}
-                              className="w-full bg-white/[0.04] border border-white/10 rounded-lg px-3 py-2 text-white text-xs min-h-[60px]"
-                            />
+                    {section.moodboard_links.length > 0 && (
+                      <div className="mt-3 space-y-2">
+                        <p className="text-[12px] text-sys-dim">Referencias y ejemplos</p>
+                        {section.moodboard_links.map((link, index) => (
+                          <div key={`${section.temp_id}-${index}`} className="grid grid-cols-[minmax(0,1fr)_32px] gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_32px]">
+                            <input value={link.label} onChange={(e) => updateMoodboardLink(section.temp_id, index, { label: e.target.value })} aria-label="Nombre del enlace" className={INPUT} placeholder="Nombre" />
+                            <input value={link.url} onChange={(e) => updateMoodboardLink(section.temp_id, index, { url: e.target.value })} aria-label="Dirección del enlace" inputMode="url" className={cn(INPUT, "max-sm:order-3 max-sm:col-span-2")} placeholder="https://…" />
+                            <IconButton label="Quitar enlace" onClick={() => removeMoodboardLink(section.temp_id, index)}><X className="h-4 w-4" /></IconButton>
                           </div>
-                          <button
-                            onClick={() => removeSection(section.temp_id)}
-                            className="text-xs text-red-400 hover:text-red-300"
-                          >
-                            Eliminar
-                          </button>
-                        </div>
+                        ))}
+                      </div>
+                    )}
 
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between">
-                            <p className="text-xs text-white/40 uppercase tracking-wider">Moodboards / Ejemplos</p>
-                            <button
-                              onClick={() => addMoodboardLink(section.temp_id)}
-                              className="text-xs text-white/50 hover:text-white"
-                            >
-                              + Agregar link
-                            </button>
-                          </div>
-                          {section.moodboard_links.length === 0 ? (
-                            <p className="text-xs text-white/30">No hay links cargados.</p>
-                          ) : (
-                            <div className="space-y-2">
-                              {section.moodboard_links.map((link, index) => (
-                                <div key={`${section.temp_id}-${index}`} className="grid grid-cols-1 lg:grid-cols-[1fr_2fr_auto] gap-2">
-                                  <input
-                                    value={link.label}
-                                    onChange={(e) => updateMoodboardLink(section.temp_id, index, { label: e.target.value })}
-                                    className="bg-white/[0.04] border border-white/10 rounded-lg px-2 py-1.5 text-white text-xs"
-                                    placeholder="Etiqueta"
-                                  />
-                                  <input
-                                    value={link.url}
-                                    onChange={(e) => updateMoodboardLink(section.temp_id, index, { url: e.target.value })}
-                                    className="bg-white/[0.04] border border-white/10 rounded-lg px-2 py-1.5 text-white text-xs"
-                                    placeholder="https://..."
-                                  />
-                                  <button
-                                    onClick={() => removeMoodboardLink(section.temp_id, index)}
-                                    className="text-xs text-red-400 hover:text-red-300"
-                                  >
-                                    Quitar
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                    {sectionItems.length > 0 && (
+                      <div className="mt-3">
+                        <div aria-hidden className={cn("hidden gap-2 pb-1 text-[12px] text-sys-dim md:grid", ITEM_GRID)}>
+                          <span>Ítem</span><span>Cantidad</span><span>Precio unitario</span><span className="text-right">Total</span>
                         </div>
-
-                        <div className="space-y-2">
-                          {items.filter((i) => i.section_temp_id === section.temp_id).map((item) => (
-                            <div key={item.temp_id} className="grid grid-cols-1 lg:grid-cols-7 gap-2 bg-white/[0.03] border border-white/5 rounded-lg p-3">
-                              <input
-                                value={item.title}
-                                onChange={(e) => updateItem(item.temp_id, { title: e.target.value })}
-                                aria-label="Título del ítem"
-                                placeholder="Título"
-                                className="lg:col-span-2 bg-white/[0.04] border border-white/10 rounded-lg px-2 py-1.5 text-white text-xs"
-                              />
-                              <input
-                                value={item.description}
-                                onChange={(e) => updateItem(item.temp_id, { description: e.target.value })}
-                                aria-label="Descripción del ítem"
-                                placeholder="Descripción"
-                                className="lg:col-span-2 bg-white/[0.04] border border-white/10 rounded-lg px-2 py-1.5 text-white text-xs"
-                              />
-                              <MoneyInput
-                                value={item.quantity}
-                                onValueChange={(quantity) => updateItem(item.temp_id, { quantity })}
-                                aria-label="Cantidad"
-                                placeholder="Cantidad"
-                                className="w-full bg-white/[0.04] border border-white/10 rounded-lg px-2 py-1.5 text-white text-xs"
-                              />
-                              <MoneyInput
-                                value={item.unit_price}
-                                onValueChange={(unit_price) => updateItem(item.temp_id, { unit_price })}
-                                currency={form.currency}
-                                aria-label="Precio unitario"
-                                placeholder="Precio"
-                                className="w-full bg-white/[0.04] border border-white/10 rounded-lg px-2 py-1.5 text-white text-xs"
-                              />
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs text-white/70">{formatMoney(lineTotal(item), form.currency)}</span>
-                                <button
-                                  onClick={() => removeItem(item.temp_id)}
-                                  className="text-xs text-red-400 hover:text-red-300"
-                                >
-                                  Quitar
-                                </button>
+                        <div className="space-y-3 md:space-y-2">
+                          {sectionItems.map((item) => (
+                            <div key={item.temp_id} className={cn("grid items-start gap-2", ITEM_GRID)}>
+                              <div className="col-span-4 md:col-span-1">
+                                <input value={item.title} onChange={(e) => updateItem(item.temp_id, { title: e.target.value })} aria-label="Título del ítem" placeholder="Título" className={INPUT} />
+                                <input
+                                  value={item.description}
+                                  onChange={(e) => updateItem(item.temp_id, { description: e.target.value })}
+                                  aria-label="Descripción del ítem"
+                                  placeholder="Agregar detalle"
+                                  title={item.description || undefined}
+                                  className={cn(INPUT, "border-transparent bg-transparent py-1 text-[12px] text-sys-soft hover:border-sys-line")}
+                                />
                               </div>
+                              <MoneyInput value={item.quantity} onValueChange={(quantity) => updateItem(item.temp_id, { quantity })} aria-label="Cantidad" placeholder="Cantidad" className={cn(INPUT, "text-right tabular-nums")} />
+                              <MoneyInput value={item.unit_price} onValueChange={(unit_price) => updateItem(item.temp_id, { unit_price })} currency={form.currency} aria-label="Precio unitario" placeholder="Precio" className={cn(INPUT, "text-right tabular-nums")} />
+                              <span className="flex h-8 items-center justify-end text-[13px] tabular-nums text-sys-strong [@media(pointer:coarse)]:h-10">{formatMoney(lineTotal(item), form.currency)}</span>
+                              <IconButton label={`Quitar ${item.title || "ítem"}`} onClick={() => removeItem(item.temp_id)}><X className="h-4 w-4" /></IconButton>
                             </div>
                           ))}
-                          <button
-                            onClick={() => addItem(section.temp_id)}
-                            className="text-xs text-white/50 hover:text-white"
-                          >
-                            + Agregar ítem
-                          </button>
                         </div>
                       </div>
-                    ))}
+                    )}
+                    <div className="mt-2 flex items-center justify-between gap-3">
+                      <Button variant="ghost" onClick={() => addItem(section.temp_id)} className="-ml-2 px-2"><Plus className="h-3.5 w-3.5" aria-hidden /> Agregar ítem</Button>
+                      {sectionItems.length > 1 && (
+                        <p className="pr-10 text-[12px] text-sys-dim">Subtotal <span className="ml-1 text-[13px] font-medium tabular-nums text-sys-soft">{formatMoney(sectionItems.reduce((sum, item) => sum + lineTotal(item), 0), form.currency)}</span></p>
+                      )}
+                    </div>
                   </div>
-                )}
-              </div>
+                )
+              })}
             </div>
+            <Button onClick={addSection} className="mt-1"><Plus className="h-3.5 w-3.5" aria-hidden /> Agregar sección</Button>
+          </section>
+        </div>
+      </Modal>
 
-            <div className="p-5 border-t border-white/10 flex items-center justify-between">
-              <div className="text-sm text-white/60">
-                Total: <span className="text-white font-semibold">{formatMoney(totalAmount, form.currency)}</span>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  onClick={closeForm}
-                  className="px-4 py-2 rounded-lg text-sm bg-white/5 text-white/60 hover:text-white"
-                >
-                  Cancelar
-                </button>
-                <button
-                  onClick={save}
-                  disabled={isSaving}
-                  className="px-4 py-2 rounded-lg text-sm bg-quepia-cyan text-black font-semibold hover:bg-quepia-cyan/90"
-                >
-                  {isSaving ? "Guardando..." : "Guardar"}
-                </button>
-              </div>
-            </div>
+      <Modal
+        open={showAIModal}
+        onClose={() => setShowAIModal(false)}
+        title="Generar propuesta con IA"
+        description="Arma secciones, ítems y precios. Reemplaza lo que ya cargaste."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setShowAIModal(false)}>Cancelar</Button>
+            <Button variant="primary" loading={isGeneratingProposal} onClick={() => void generateAIProposal()}>{isGeneratingProposal ? "Generando" : "Generar y aplicar"}</Button>
+          </>
+        }
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Proyecto"><input value={aiInputs.proyecto} onChange={(e) => setAi({ proyecto: e.target.value })} placeholder="Ej.: web inmobiliaria" className={INPUT} /></Field>
+          <Field label="Cliente"><input value={aiInputs.cliente} onChange={(e) => setAi({ cliente: e.target.value })} placeholder="Ej.: Inmobiliaria X" className={INPUT} /></Field>
+          <Field label="Contexto y mercado" className="sm:col-span-2"><textarea rows={2} value={aiInputs.contexto} onChange={(e) => setAi({ contexto: e.target.value })} className={TEXTAREA} /></Field>
+          <Field label="Objetivos" className="sm:col-span-2"><textarea rows={2} value={aiInputs.objetivos} onChange={(e) => setAi({ objetivos: e.target.value })} className={TEXTAREA} /></Field>
+          <Field label="Funcionalidades y alcance" className="sm:col-span-2"><textarea rows={2} value={aiInputs.funcionalidades} onChange={(e) => setAi({ funcionalidades: e.target.value })} className={TEXTAREA} /></Field>
+          <Field label="Plazo estimado"><input value={aiInputs.plazo} onChange={(e) => setAi({ plazo: e.target.value })} placeholder="Ej.: 6 semanas" className={INPUT} /></Field>
+          <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3">
+            <Field label="Moneda">
+              <select value={aiInputs.moneda} onChange={(e) => setAi({ moneda: e.target.value })} className={INPUT}>
+                {CURRENCIES.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+              </select>
+            </Field>
+            <Field label="Rango de inversión"><input value={aiInputs.rango} onChange={(e) => setAi({ rango: e.target.value })} placeholder="Opcional" className={INPUT} /></Field>
           </div>
         </div>
-      )}
-
-      {showAIModal && (
-        <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center">
-          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setShowAIModal(false)} />
-          <div className="relative w-full h-[100svh] sm:h-auto sm:max-w-3xl bg-[#0a0a0a] border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-2xl shadow-2xl sm:max-h-[90vh] overflow-hidden flex flex-col">
-            <div className="p-4 sm:p-5 border-b border-white/10 flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-semibold text-white">Generar propuesta con IA</h3>
-                <p className="text-xs text-white/40 mt-1">Usa tarifarios argentinos como referencia de honorarios.</p>
-              </div>
-              <button onClick={() => setShowAIModal(false)} className="text-white/40 hover:text-white">Cerrar</button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <input
-                  value={aiInputs.proyecto}
-                  onChange={(e) => setAiInputs((prev) => ({ ...prev, proyecto: e.target.value }))}
-                  placeholder="Proyecto (ej: Web inmobiliaria)"
-                  className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white"
-                />
-                <input
-                  value={aiInputs.cliente}
-                  onChange={(e) => setAiInputs((prev) => ({ ...prev, cliente: e.target.value }))}
-                  placeholder="Cliente (ej: Inmobiliaria X)"
-                  className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white"
-                />
-                <input
-                  value={aiInputs.contexto}
-                  onChange={(e) => setAiInputs((prev) => ({ ...prev, contexto: e.target.value }))}
-                  placeholder="Contexto / mercado"
-                  className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white"
-                />
-                <input
-                  value={aiInputs.objetivos}
-                  onChange={(e) => setAiInputs((prev) => ({ ...prev, objetivos: e.target.value }))}
-                  placeholder="Objetivos"
-                  className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white"
-                />
-                <input
-                  value={aiInputs.funcionalidades}
-                  onChange={(e) => setAiInputs((prev) => ({ ...prev, funcionalidades: e.target.value }))}
-                  placeholder="Funcionalidades / alcance"
-                  className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white"
-                />
-                <input
-                  value={aiInputs.plazo}
-                  onChange={(e) => setAiInputs((prev) => ({ ...prev, plazo: e.target.value }))}
-                  placeholder="Plazo estimado"
-                  className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white"
-                />
-                <select
-                  value={aiInputs.moneda}
-                  onChange={(e) => setAiInputs((prev) => ({ ...prev, moneda: e.target.value }))}
-                  className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white"
-                >
-                  <option value="ARS">ARS</option>
-                  <option value="USD">USD</option>
-                  <option value="EUR">EUR</option>
-                </select>
-                <input
-                  value={aiInputs.rango}
-                  onChange={(e) => setAiInputs((prev) => ({ ...prev, rango: e.target.value }))}
-                  placeholder="Rango de inversión (opcional)"
-                  className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white"
-                />
-              </div>
-
-              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4 text-xs text-white/55 space-y-2">
-                <p>La IA consulta ARDG, Tarifario Digital y la Cámara de Diseñadores en Comunicación Visual de Rafaela.</p>
-                <p>Los importes son orientativos. Revisá alcance, cantidades y precios antes de enviar la propuesta.</p>
-              </div>
-
-              {aiError && <p className="text-sm text-red-300" role="alert">{aiError}</p>}
-            </div>
-
-            <div className="p-5 border-t border-white/10 flex items-center justify-end gap-2">
-              <button
-                onClick={() => setShowAIModal(false)}
-                className="px-4 py-2 rounded-lg text-sm bg-white/5 text-white/60 hover:text-white"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={generateAIProposal}
-                disabled={isGeneratingProposal}
-                className="px-4 py-2 rounded-lg text-sm bg-quepia-cyan text-black font-semibold hover:bg-quepia-cyan/90"
-              >
-                {isGeneratingProposal ? (
-                  <><Loader2 className="inline h-4 w-4 mr-2 animate-spin" />Generando...</>
-                ) : (
-                  <><Sparkles className="inline h-4 w-4 mr-2" />Generar y aplicar</>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
+        <p className="mt-4 max-w-[65ch] text-[12px] leading-5 text-sys-dim">
+          La IA consulta ARDG, Tarifario Digital y la Cámara de Diseñadores en Comunicación Visual de Rafaela. Los importes son orientativos: revisá alcance, cantidades y precios antes de enviar la propuesta.
+        </p>
+        {aiError && <p className="mt-3 text-[13px] text-sys-danger" role="alert">{aiError}</p>}
+      </Modal>
+    </Page>
   )
 }

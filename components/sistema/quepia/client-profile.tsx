@@ -1,16 +1,17 @@
 "use client"
 
 import { useEffect, useState, type ReactNode } from "react"
-import { ChevronDown, ChevronRight, Loader2, Plus, Trash2, User, X } from "lucide-react"
+import { ChevronRight, Plus, Trash2, X } from "lucide-react"
+import { Button, Field, IconButton, INPUT, Loading, Status, type Tone } from "@/components/sistema/ui"
 import { useConfirm } from "@/components/ui/confirm-provider"
 import { useToast } from "@/components/ui/toast-provider"
 import { getProjectDecisions, type ProjectDecision } from "@/lib/sistema/actions/client-profile"
 import { useClientAccess } from "@/lib/sistema/hooks/useCalendar"
 import { useClientBrief } from "@/lib/sistema/hooks/useClientBrief"
-import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
+import { useDialog } from "@/lib/sistema/hooks/useDialog"
 import { cn } from "@/lib/sistema/utils"
 import { toDateTimeInput } from "@/lib/sistema/zoned-datetime"
-import { APPROVAL_STATUS_COLORS, APPROVAL_STATUS_LABELS, type ClientAccess, type ClientAccessUpdate } from "@/types/sistema"
+import { APPROVAL_STATUS_LABELS, type ClientAccess, type ClientAccessUpdate } from "@/types/sistema"
 import { ClientAccessLink } from "./client-access-link"
 
 interface ClientProfileProps {
@@ -19,14 +20,14 @@ interface ClientProfileProps {
   onClose: () => void
 }
 
-const INPUT = "w-full rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs text-white outline-none placeholder:text-white/25 focus:border-quepia-cyan disabled:opacity-45 [color-scheme:dark]"
+const DECISION_TONES: Record<ProjectDecision["status"], Tone> = { approved_final: "ok", changes_requested: "warn" }
 
 // El ingreso busca el correo en minúsculas: guardarlo así evita accesos que no entran.
 const normalizeEmail = (value: string) => value.replace(/\u200B/g, "").trim().toLowerCase()
 const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
 
 export function ClientProfile({ projectId, isOpen, onClose }: ClientProfileProps) {
-  useEscapeLayer(isOpen, onClose)
+  const dialogRef = useDialog<HTMLElement>(isOpen, onClose)
 
   useEffect(() => {
     if (!isOpen) return
@@ -39,25 +40,21 @@ export function ClientProfile({ projectId, isOpen, onClose }: ClientProfileProps
 
   return (
     <div className="fixed inset-0 z-[80] flex justify-end">
-      <button type="button" onClick={onClose} aria-label="Cerrar perfil del cliente" className="absolute inset-0 bg-black/60" />
+      <div aria-hidden onClick={onClose} className="absolute inset-0 bg-black/60" />
       <aside
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Perfil del cliente"
-        className="relative flex h-[100svh] w-full flex-col border-white/10 bg-[#0d0d0d] sm:w-[430px] sm:border-l"
+        aria-label="Ficha del cliente"
+        className="relative flex h-[100svh] w-full flex-col border-sys-line bg-sys-panel sm:w-[480px] sm:border-l"
       >
-        <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <User className="h-4 w-4 text-white/50" />
-            <h2 className="text-sm font-medium text-white">Perfil del cliente</h2>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Cerrar" className="rounded-md p-1.5 text-white/50 hover:bg-white/10 hover:text-white">
-            <X className="h-4 w-4" />
-          </button>
+        <div className="flex shrink-0 items-center justify-between border-b border-sys-line py-3 pl-5 pr-3">
+          <h2 className="text-[15px] font-semibold text-sys-strong">Cliente</h2>
+          <IconButton label="Cerrar" onClick={onClose}><X className="h-4 w-4" /></IconButton>
         </div>
-        <div className="flex-1 divide-y divide-white/[0.06] overflow-y-auto overscroll-contain">
+        <div className="min-h-0 flex-1 divide-y divide-sys-line overflow-y-auto overscroll-contain">
           <Section title="Accesos al portal" initiallyOpen><Accesses key={projectId} projectId={projectId} /></Section>
-          <Section title="Datos de la marca" initiallyOpen><BrandSummary projectId={projectId} /></Section>
+          <Section title="Marca" initiallyOpen><BrandSummary projectId={projectId} /></Section>
           <Section title="Decisiones sobre entregas"><Decisions key={projectId} projectId={projectId} /></Section>
         </div>
       </aside>
@@ -68,49 +65,72 @@ export function ClientProfile({ projectId, isOpen, onClose }: ClientProfileProps
 /** El contenido se monta al abrir: lo que no se mira no se pide. */
 function Section({ title, initiallyOpen = false, children }: { title: string; initiallyOpen?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(initiallyOpen)
-  const Icon = open ? ChevronDown : ChevronRight
   return (
     <section>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-white/70 hover:bg-white/[0.03]">
-        {title}
-        <Icon className="h-4 w-4 text-white/40" />
-      </button>
-      {open && <div className="px-4 pb-4">{children}</div>}
+      <h3>
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-11 w-full items-center gap-1.5 px-5 text-left text-[13px] font-semibold text-sys-strong hover:bg-sys-line/40 focus-visible:!outline-offset-[-2px]">
+          <ChevronRight className={cn("-ml-1 h-4 w-4 text-sys-dim transition-transform", open && "rotate-90")} aria-hidden />
+          {title}
+        </button>
+      </h3>
+      {open && <div className="px-5 pb-6 pt-1">{children}</div>}
     </section>
   )
 }
 
-const Loading = () => <div className="flex justify-center py-4"><Loader2 className="h-4 w-4 animate-spin text-white/40" /></div>
-const Note = ({ children }: { children: ReactNode }) => <p className="text-xs text-white/45">{children}</p>
+const Note = ({ children, error }: { children: ReactNode; error?: boolean }) => (
+  <p role={error ? "alert" : undefined} className={cn("text-[13px]", error ? "text-sys-danger" : "text-sys-dim")}>{children}</p>
+)
+
+/** Texto largo del brief: se ve el comienzo y se abre entero en el lugar. */
+function LongText({ children }: { children: string }) {
+  const [open, setOpen] = useState(false)
+  const long = children.length > 260 || children.split("\n").length > 5
+  return (
+    <>
+      <p className={cn("whitespace-pre-line text-[13px] leading-6 text-sys-soft", long && !open && "line-clamp-4")}>{children}</p>
+      {long && (
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mt-0.5 text-[13px] text-sys-accent hover:underline [@media(pointer:coarse)]:min-h-10">
+          {open ? "Ver menos" : "Leer todo"}
+        </button>
+      )}
+    </>
+  )
+}
 
 function BrandSummary({ projectId }: { projectId: string }) {
   const { brief, loading, error } = useClientBrief(projectId)
-  if (loading) return <Loading />
-  if (error) return <Note>No se pudieron cargar los datos: {error}</Note>
+  if (loading) return <Loading className="py-4" />
+  if (error) return <Note error>No se pudieron cargar los datos: {error}</Note>
 
   const rows = brief ? ([
-    ["Marca", brief.brand_name],
-    ["Rubro", brief.industry],
-    ["Descripción", brief.brand_description],
     ["Público", brief.target_audience],
     ["Tono", brief.tone_of_voice],
+    ["Descripción", brief.brand_description],
     ["Tipografías", brief.typography],
     ["Logo", brief.logo_file_name],
   ] as const).filter(([, value]) => value?.trim()) : []
+  const name = brief?.brand_name?.trim()
+  const industry = brief?.industry?.trim()
 
+  if (!name && !industry && rows.length === 0) return <Note>Todavía no hay datos cargados. Se completan en «Brief», arriba del tablero.</Note>
   return (
-    <div className="space-y-3">
-      {rows.length > 0 && (
-        <dl className="grid grid-cols-[84px_1fr] gap-x-3 gap-y-2 text-xs">
-          {rows.map(([label, value]) => (
-            <div key={label} className="contents">
-              <dt className="text-white/40">{label}</dt>
-              <dd className="line-clamp-4 whitespace-pre-line text-white/80">{value}</dd>
-            </div>
-          ))}
-        </dl>
+    <div className="space-y-4">
+      {(name || industry) && (
+        <div>
+          {name && <p className="text-[15px] font-semibold text-sys-strong">{name}</p>}
+          {industry && <p className="text-[13px] text-sys-dim">{industry}</p>}
+        </div>
       )}
-      <Note>{rows.length > 0 ? "Se editan en «Brief», arriba del tablero." : "Todavía no hay datos cargados. Se completan en «Brief», arriba del tablero."}</Note>
+      <dl className="space-y-4">
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt className="mb-0.5 text-[12px] text-sys-dim">{label}</dt>
+            <dd><LongText>{value!.trim()}</LongText></dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-[12px] text-sys-dim">Se editan en «Brief», arriba del tablero.</p>
     </div>
   )
 }
@@ -125,20 +145,22 @@ function Decisions({ projectId }: { projectId: string }) {
     return () => { cancelled = true }
   }, [projectId])
 
-  if (!state) return <Loading />
-  if (state.error) return <Note>No se pudo cargar el historial: {state.error}</Note>
+  if (!state) return <Loading className="py-4" />
+  if (state.error) return <Note error>No se pudo cargar el historial: {state.error}</Note>
   if (state.data.length === 0) return <Note>Todavía no hay aprobaciones ni pedidos de cambios.</Note>
   return (
-    <ul className="space-y-3">
+    <ul className="divide-y divide-sys-line/60">
       {state.data.map((entry) => (
-        <li key={entry.id} className="text-xs">
-          <p className="truncate text-white/85">{entry.assetName}{entry.version ? ` · v${entry.version}` : ""}</p>
-          <p className="text-[11px] text-white/45">
-            <span style={{ color: APPROVAL_STATUS_COLORS[entry.status] }}>{APPROVAL_STATUS_LABELS[entry.status]}</span>
-            {" · "}{entry.author}{" · "}
+        <li key={entry.id} className="py-2.5 first:pt-0">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="min-w-0 truncate text-[13px] text-sys-strong" title={entry.assetName}>{entry.assetName}{entry.version ? ` · v${entry.version}` : ""}</p>
+            <Status tone={DECISION_TONES[entry.status]}>{APPROVAL_STATUS_LABELS[entry.status]}</Status>
+          </div>
+          <p className="text-[12px] text-sys-dim">
+            {entry.author}{" · "}
             {new Date(entry.createdAt).toLocaleString("es-AR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "America/Argentina/Cordoba" })}
           </p>
-          {entry.note && <p className="mt-0.5 text-[11px] text-white/60">{entry.note}</p>}
+          {entry.note && <p className="mt-1 whitespace-pre-line text-[13px] leading-5 text-sys-soft">{entry.note}</p>}
         </li>
       ))}
     </ul>
@@ -169,15 +191,15 @@ function Accesses({ projectId }: { projectId: string }) {
     if (!result.success) toast({ title: "No se pudo eliminar", description: result.error, variant: "error" })
   }
 
-  if (access.loading) return <Loading />
-  if (access.error) return <Note>No se pudieron cargar los accesos: {access.error}</Note>
+  if (access.loading) return <Loading className="py-4" />
+  if (access.error) return <Note error>No se pudieron cargar los accesos: {access.error}</Note>
 
   return (
-    <div className="space-y-4">
+    <div>
       {access.clients.length === 0 && !adding && <Note>Todavía no hay accesos, o solo los ve quien administra el proyecto.</Note>}
-      {access.clients.map((client) => (
+      {access.clients.length > 0 && <div className="-mt-1 divide-y divide-sys-line/60">{access.clients.map((client) => (
         <AccessItem key={client.id} client={client} permanentLink={access.getShareableLink(client.access_token)} onSave={(updates) => save(client, updates)} onRemove={() => void remove(client)} />
-      ))}
+      ))}</div>}
       {adding ? (
         <NewAccess
           onCancel={() => setAdding(false)}
@@ -188,9 +210,9 @@ function Accesses({ projectId }: { projectId: string }) {
           }}
         />
       ) : (
-        <button type="button" onClick={() => setAdding(true)} className="flex items-center gap-1.5 text-xs text-quepia-cyan hover:underline">
-          <Plus className="h-3.5 w-3.5" /> Nuevo acceso
-        </button>
+        <Button variant="ghost" onClick={() => setAdding(true)} className="-ml-2 mt-2 px-2">
+          <Plus className="h-3.5 w-3.5" aria-hidden /> Nuevo acceso
+        </Button>
       )}
     </div>
   )
@@ -215,7 +237,7 @@ function NewAccess({ onCreate, onCancel }: {
 
   return (
     <form
-      className="space-y-2.5 rounded-lg border border-white/10 p-3"
+      className="mt-3 space-y-3 border-t border-sys-line pt-4"
       onSubmit={async (event) => {
         event.preventDefault()
         if (problem || saving) return
@@ -232,12 +254,10 @@ function NewAccess({ onCreate, onCancel }: {
           <input type="email" value={deliveryEmail} onChange={(event) => setDeliveryEmail(event.target.value)} className={INPUT} />
         </Field>
       )}
-      <p className="text-[11px] text-white/45">{problem || (notify ? `Los avisos van a ${recipient}.` : "No va a recibir avisos por correo.")}</p>
+      <p className="text-[12px] text-sys-dim">{problem || (notify ? `Los avisos van a ${recipient}.` : "No va a recibir avisos por correo.")}</p>
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="px-2 py-1.5 text-xs text-white/50 hover:text-white">Cancelar</button>
-        <button type="submit" disabled={Boolean(problem) || saving} className="rounded-md bg-quepia-cyan px-3 py-1.5 text-xs font-medium text-black disabled:opacity-40">
-          {saving ? "Creando…" : "Crear acceso"}
-        </button>
+        <Button variant="ghost" onClick={onCancel}>Cancelar</Button>
+        <Button type="submit" variant="primary" disabled={Boolean(problem)} loading={saving}>{saving ? "Creando" : "Crear acceso"}</Button>
       </div>
     </form>
   )
@@ -250,79 +270,85 @@ function AccessItem({ client, permanentLink, onSave, onRemove }: {
   onRemove: () => void
 }) {
   const { toast } = useToast()
+  const [editing, setEditing] = useState(false)
   const expired = Boolean(client.expires_at && new Date(client.expires_at) <= new Date())
   const recipient = client.delivery_email || client.email || ""
 
   return (
-    <div className="space-y-2.5 rounded-lg border border-white/10 p-3">
+    <div className="space-y-3 py-4 first:pt-1">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="truncate text-xs font-medium text-white/90">{client.nombre}</p>
-          <p className="text-[11px] text-white/40">
-            {expired ? <span className="text-red-400">Vencido</span> : client.last_accessed
+          <p className="truncate text-[13px] font-medium text-sys-strong">{client.nombre}</p>
+          <p className="truncate text-[12px] text-sys-dim" title={recipient || undefined}>{recipient || "Sin correo cargado"}</p>
+          <p className="text-[12px] text-sys-dim">
+            {expired ? <span className="text-sys-danger">Vencido. Cambiá la fecha en «Ajustes».</span> : client.last_accessed
               ? `Último ingreso: ${new Date(client.last_accessed).toLocaleDateString("es-AR", { timeZone: "America/Argentina/Cordoba" })}`
               : "Todavía no ingresó"}
           </p>
         </div>
-        <button type="button" onClick={onRemove} aria-label={`Eliminar el acceso de ${client.nombre}`} className="p-1 text-white/30 hover:text-red-400">
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex shrink-0 items-center">
+          <Button variant="ghost" aria-expanded={editing} aria-label={`Ajustes del acceso de ${client.nombre}`} onClick={() => setEditing(!editing)} className={cn("px-2", editing && "bg-sys-line/60 text-sys-strong")}>Ajustes</Button>
+          <IconButton label={`Eliminar el acceso de ${client.nombre}`} onClick={onRemove} className="hover:text-sys-danger"><Trash2 className="h-4 w-4" /></IconButton>
+        </div>
       </div>
-
-      <EmailField
-        label="Correo de ingreso"
-        value={client.email || ""}
-        onSave={(email) => onSave({ email, ...(!client.delivery_email || client.delivery_email === client.email ? { delivery_email: email || null } : {}) })}
-      />
-      <EmailField label="Correo para los avisos de entrega" value={client.delivery_email || ""} placeholder={client.email || ""} onSave={(email) => onSave({ delivery_email: email || null })} />
-
-      <div className="grid gap-1.5">
-        <Check
-          label="Avisarle por correo cuando se notifican entregas"
-          checked={client.notify_asset_delivery}
-          onChange={(value) => {
-            if (value && !isValidEmail(recipient)) {
-              toast({ title: "Falta un correo válido", description: "Cargá el correo para los avisos y volvé a activarlo.", variant: "warning" })
-              return
-            }
-            void onSave({ notify_asset_delivery: value })
-          }}
-        />
-        <Check label="Puede ver tareas y entregas" checked={client.can_view_tasks} onChange={(value) => void onSave({ can_view_tasks: value })} />
-        <Check label="Puede ver el calendario" checked={client.can_view_calendar} onChange={(value) => void onSave({ can_view_calendar: value })} />
-        <Check label="Puede comentar" checked={client.can_comment} onChange={(value) => void onSave({ can_comment: value })} />
-      </div>
-
-      <Field label="Vence (vacío: sin vencimiento)">
-        <input
-          key={client.expires_at || "never"}
-          type="date"
-          defaultValue={toDateTimeInput(client.expires_at).slice(0, 10)}
-          onBlur={async (event) => {
-            const input = event.currentTarget
-            const before = toDateTimeInput(client.expires_at).slice(0, 10)
-            if (input.value === before) return
-            // Vale todo el día elegido, en hora de Córdoba.
-            const saved = await onSave({ expires_at: input.value ? new Date(`${input.value}T23:59:59-03:00`).toISOString() : null })
-            if (!saved) input.value = before
-          }}
-          className={INPUT}
-        />
-      </Field>
 
       <ClientAccessLink client={client} disabled={expired} />
       {!client.email && !expired && (
-        <button
-          type="button"
-          className="text-[11px] text-white/45 hover:text-white"
+        <Button
+          variant="ghost"
+          className="w-full"
           onClick={() => navigator.clipboard.writeText(permanentLink).then(
             () => toast({ title: "Enlace permanente copiado", description: "Funciona hasta que elimines el acceso o venza.", variant: "success" }),
             () => toast({ title: "No se pudo copiar", variant: "error" })
           )}
         >
           Copiar enlace permanente
-        </button>
+        </Button>
       )}
+
+      {/* Se oculta sin desmontar: un correo a medio escribir no se pierde. */}
+      <div hidden={!editing} className="space-y-3 pt-1">
+        <EmailField
+          label="Correo de ingreso"
+          value={client.email || ""}
+          onSave={(email) => onSave({ email, ...(!client.delivery_email || client.delivery_email === client.email ? { delivery_email: email || null } : {}) })}
+        />
+        <EmailField label="Correo para los avisos de entrega" value={client.delivery_email || ""} placeholder={client.email || ""} onSave={(email) => onSave({ delivery_email: email || null })} />
+
+        <div className="grid gap-2">
+          <Check
+            label="Avisarle por correo cuando se notifican entregas"
+            checked={client.notify_asset_delivery}
+            onChange={(value) => {
+              if (value && !isValidEmail(recipient)) {
+                toast({ title: "Falta un correo válido", description: "Cargá el correo para los avisos y volvé a activarlo.", variant: "warning" })
+                return
+              }
+              void onSave({ notify_asset_delivery: value })
+            }}
+          />
+          <Check label="Puede ver tareas y entregas" checked={client.can_view_tasks} onChange={(value) => void onSave({ can_view_tasks: value })} />
+          <Check label="Puede ver el calendario" checked={client.can_view_calendar} onChange={(value) => void onSave({ can_view_calendar: value })} />
+          <Check label="Puede comentar" checked={client.can_comment} onChange={(value) => void onSave({ can_comment: value })} />
+        </div>
+
+        <Field label="Vence (vacío: sin vencimiento)">
+          <input
+            key={client.expires_at || "never"}
+            type="date"
+            defaultValue={toDateTimeInput(client.expires_at).slice(0, 10)}
+            onBlur={async (event) => {
+              const input = event.currentTarget
+              const before = toDateTimeInput(client.expires_at).slice(0, 10)
+              if (input.value === before) return
+              // Vale todo el día elegido, en hora de Córdoba.
+              const saved = await onSave({ expires_at: input.value ? new Date(`${input.value}T23:59:59-03:00`).toISOString() : null })
+              if (!saved) input.value = before
+            }}
+            className={INPUT}
+          />
+        </Field>
+      </div>
     </div>
   )
 }
@@ -338,7 +364,7 @@ function EmailField({ label, value, placeholder, onSave }: { label: string; valu
     if (await onSave(email)) setDraft(null)
   }
   return (
-    <Field label={label}>
+    <Field label={label} error={invalid && "Ese correo no es válido: no se guardó."}>
       <input
         type="email"
         value={draft ?? value}
@@ -354,21 +380,16 @@ function EmailField({ label, value, placeholder, onSave }: { label: string; valu
             setInvalid(false)
           }
         }}
-        className={cn(INPUT, invalid && "border-red-400/60")}
+        className={cn(INPUT, invalid && "border-sys-danger/60")}
       />
-      {invalid && <span className="mt-1 block text-[11px] text-red-300">Ese correo no es válido: no se guardó.</span>}
     </Field>
   )
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="block"><span className="mb-1 block text-[11px] text-white/40">{label}</span>{children}</label>
-}
-
 function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
   return (
-    <label className="flex cursor-pointer items-center gap-2 text-xs text-white/65">
-      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="accent-quepia-cyan" />
+    <label className="flex cursor-pointer items-center gap-2 text-[13px] text-sys-soft [@media(pointer:coarse)]:min-h-10">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="h-4 w-4 accent-sys-accent" />
       {label}
     </label>
   )

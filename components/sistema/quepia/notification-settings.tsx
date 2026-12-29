@@ -1,10 +1,11 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { Bell, Mail, Settings } from "lucide-react"
+import { X } from "lucide-react"
 import { useToast } from "@/components/ui/toast-provider"
-import { cn } from "@/lib/sistema/utils"
 import { updatePreferences, getPreferences } from "@/lib/sistema/actions/preferences"
+import { Button, IconButton, Loading } from "../ui"
+import { CHECKBOX } from "./admin-parts"
 
 interface NotificationSettingsProps {
     userId: string
@@ -75,108 +76,51 @@ export function NotificationSettings({ userId, onClose }: NotificationSettingsPr
         }
     }
 
-    if (loading) {
-        return (
-            <div className="bg-[#1a1a1a] border-0 sm:border sm:border-white/10 rounded-none sm:rounded-xl p-6 max-w-none sm:max-w-md w-full h-full sm:h-auto mx-auto min-h-[400px] flex items-center justify-center">
-                <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-quepia-cyan"></div>
-            </div>
-        )
-    }
+    const option = (key: keyof typeof preferences, label: string, hint?: string) => (
+        <label key={key} className="-mx-2 flex min-h-9 cursor-pointer items-center justify-between gap-4 rounded-md px-2 py-1.5 transition-colors hover:bg-sys-line/60 [@media(pointer:coarse)]:min-h-11">
+            <span>
+                <span className="block text-[13px] text-sys-strong">{label}</span>
+                {hint && <span className="block text-[12px] text-sys-dim">{hint}</span>}
+            </span>
+            <input type="checkbox" checked={preferences[key]} onChange={() => handleToggle(key)} className={CHECKBOX} />
+        </label>
+    )
 
+    // La ventana (fondo, foco y Escape) la pone quien lo abre.
     return (
-        <div className="bg-[#1a1a1a] border-0 sm:border sm:border-white/10 rounded-none sm:rounded-xl p-6 max-w-none sm:max-w-md w-full h-full sm:h-auto mx-auto">
-            <div className="flex items-center justify-between mb-6">
-                <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                    <Settings className="h-5 w-5 text-quepia-cyan" />
-                    Ajustes de notificaciones
-                </h2>
+        <div className="mx-auto flex h-full w-full flex-col bg-sys-panel sm:h-auto sm:rounded-lg sm:border sm:border-sys-line">
+            <div className="flex items-center justify-between gap-3 border-b border-sys-line py-3 pl-5 pr-3">
+                <h2 className="text-[15px] font-semibold text-sys-strong">Ajustes de notificaciones</h2>
+                {onClose && <IconButton label="Cerrar" onClick={onClose}><X className="h-4 w-4" /></IconButton>}
             </div>
 
-            {loadError && (
-                <p role="alert" className="mb-4 text-sm text-red-300">
-                    No se pudieron cargar tus ajustes. Cerrá esta ventana y volvé a abrirla.
-                </p>
+            {loading ? <Loading label="Cargando ajustes" className="min-h-72" /> : (
+                <>
+                    <div className="flex-1 space-y-6 px-5 py-4">
+                        {loadError && (
+                            <p role="alert" className="text-[13px] text-sys-danger">
+                                No se pudieron cargar tus ajustes. Cerrá esta ventana y volvé a abrirla.
+                            </p>
+                        )}
+                        <section>
+                            <h3 className="mb-1 text-[13px] font-semibold text-sys-strong">Dónde avisarme</h3>
+                            {option("email_enabled", "Correo", "Un correo por cada novedad, en el momento")}
+                            {option("in_app_enabled", "Dentro del sistema", "En la campana del encabezado")}
+                        </section>
+                        <section>
+                            <h3 className="mb-1 text-[13px] font-semibold text-sys-strong">Avisarme cuando</h3>
+                            {option("notify_mentions", "Alguien me menciona")}
+                            {option("notify_assignments", "Me asignan una tarea")}
+                            {option("notify_approvals", "Piden mi aprobación")}
+                            {option("notify_status_changes", "Mueven una tarea mía o un cliente responde")}
+                        </section>
+                    </div>
+                    <div className="flex justify-end gap-2 border-t border-sys-line px-5 py-3">
+                        {onClose && <Button variant="ghost" onClick={onClose}>Cancelar</Button>}
+                        <Button variant="primary" onClick={handleSave} disabled={loadError} loading={saving}>{saving ? "Guardando" : "Guardar"}</Button>
+                    </div>
+                </>
             )}
-
-            <div className="space-y-6">
-                {/* Channels */}
-                <div className="space-y-3">
-                    <h3 className="text-xs font-medium text-white/40 uppercase tracking-wider">Canales</h3>
-                    <div className="bg-white/[0.03] rounded-lg p-1">
-                        <label className="flex items-center justify-between p-3 rounded-md hover:bg-white/[0.04] cursor-pointer transition-colors">
-                            <div className="flex items-center gap-3">
-                                <Mail className={cn("h-5 w-5", preferences.email_enabled ? "text-white" : "text-white/30")} />
-                                <div>
-                                    <p className="text-sm font-medium text-white">Correo</p>
-                                    <p className="text-xs text-white/40">Un correo por cada novedad, en el momento</p>
-                                </div>
-                            </div>
-                            <input
-                                type="checkbox"
-                                checked={preferences.email_enabled}
-                                onChange={() => handleToggle("email_enabled")}
-                                className="w-4 h-4 rounded border-white/20 bg-white/5 text-quepia-cyan focus:ring-quepia-cyan/50"
-                            />
-                        </label>
-                        <label className="flex items-center justify-between p-3 rounded-md hover:bg-white/[0.04] cursor-pointer transition-colors">
-                            <div className="flex items-center gap-3">
-                                <Bell className={cn("h-5 w-5", preferences.in_app_enabled ? "text-white" : "text-white/30")} />
-                                <div>
-                                    <p className="text-sm font-medium text-white">Dentro del sistema</p>
-                                    <p className="text-xs text-white/40">En la campana del encabezado</p>
-                                </div>
-                            </div>
-                            <input
-                                type="checkbox"
-                                checked={preferences.in_app_enabled}
-                                onChange={() => handleToggle("in_app_enabled")}
-                                className="w-4 h-4 rounded border-white/20 bg-white/5 text-quepia-cyan focus:ring-quepia-cyan/50"
-                            />
-                        </label>
-                    </div>
-                </div>
-
-                {/* Triggers */}
-                <div className="space-y-3">
-                    <h3 className="text-xs font-medium text-white/40 uppercase tracking-wider">Notificarme cuando...</h3>
-                    <div className="space-y-1">
-                        {[
-                            { k: "notify_mentions", l: "Alguien me menciona" },
-                            { k: "notify_assignments", l: "Me asignan una tarea" },
-                            { k: "notify_approvals", l: "Solicitan mi aprobación" },
-                            { k: "notify_status_changes", l: "Mueven una tarea mía o un cliente responde" },
-                        ].map(item => (
-                            <label key={item.k} className="flex items-center justify-between px-3 py-2 rounded hover:bg-white/[0.04] cursor-pointer group">
-                                <span className="text-sm text-white/80 group-hover:text-white transition-colors">{item.l}</span>
-                                <input
-                                    type="checkbox"
-                                    checked={(preferences as any)[item.k]}
-                                    onChange={() => handleToggle(item.k as any)}
-                                    className="w-4 h-4 rounded border-white/20 bg-white/5 text-quepia-cyan focus:ring-quepia-cyan/50"
-                                />
-                            </label>
-                        ))}
-                    </div>
-                </div>
-
-                <div className="pt-4 border-t border-white/10 flex justify-end gap-3">
-                    {onClose && (
-                        <button
-                            onClick={onClose}
-                            className="px-4 py-2 text-sm text-white/60 hover:text-white transition-colors"
-                        >
-                            Cancelar
-                        </button>
-                    )}
-                    <button
-                        onClick={handleSave}
-                        disabled={saving || loadError}
-                        className="rounded-lg bg-quepia-cyan px-4 py-2 text-sm font-medium text-black transition-colors hover:bg-quepia-cyan/90 disabled:opacity-50"
-                    >
-                        {saving ? "Guardando..." : "Guardar"}
-                    </button>
-                </div>
-            </div>
         </div>
     )
 }

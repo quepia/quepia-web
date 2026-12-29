@@ -1,30 +1,22 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import {
-    Wallet,
-    Plus,
-    ArrowRightLeft,
-    TrendingUp,
-    TrendingDown,
-    Smartphone,
-    Building,
-    Banknote,
-    Globe,
-    X,
-    AlertCircle,
-    ArrowDownRight
-} from "lucide-react"
+import { Plus, X } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 import { formatMoney, moneyToInput, parseMoney } from "@/lib/sistema/money"
 import { getLocalDateKey } from "@/lib/sistema/task-deadlines"
+import { Button, EmptyState, Field, IconButton, INPUT, Loading, Modal, Page, ROW, Section, Segmented, Stats, SURFACE } from "../ui"
 import { MoneyInput } from "./money-input"
+import type { PaymentFilter, Receivables } from "./accounting-payments-view"
 import type { Account, AccountInsert, AccountMovement, AccountTransferInsert, BalanceAdjustmentInsert } from "@/types/accounting"
 
 interface AccountsViewProps {
     accounts: Account[]
     loading: boolean
     unassignedBalance: number
+    /** null = los pagos todavía no se cargaron. */
+    receivables: Receivables | null
+    onOpenPayments: (filter: PaymentFilter) => void
     onCreateAccount: (account: AccountInsert) => Promise<Account | null>
     onCreateTransfer: (transfer: AccountTransferInsert) => Promise<unknown>
     onCreateBalanceAdjustment: (adjustment: BalanceAdjustmentInsert) => Promise<boolean>
@@ -32,25 +24,31 @@ interface AccountsViewProps {
     onAssignUnassignedIncome: (accountId: string) => Promise<boolean>
 }
 
-const ACCOUNT_ICONS: Record<string, React.ComponentType<any>> = {
-    smartphone: Smartphone,
-    building: Building,
-    banknote: Banknote,
-    globe: Globe,
-    wallet: Wallet,
-}
-
 const ACCOUNT_TYPES = [
-    { value: 'digital_wallet', label: 'Billetera Digital', icon: 'smartphone' },
+    { value: 'digital_wallet', label: 'Billetera digital', icon: 'smartphone' },
     { value: 'bank', label: 'Banco', icon: 'building' },
     { value: 'cash', label: 'Efectivo', icon: 'banknote' },
     { value: 'international', label: 'Internacional', icon: 'globe' },
 ] as const
 
+const ACCOUNT_COLORS = [
+    { value: '#6366f1', label: 'Violeta' },
+    { value: '#10b981', label: 'Verde' },
+    { value: '#f59e0b', label: 'Ámbar' },
+    { value: '#3b82f6', label: 'Azul' },
+    { value: '#ec4899', label: 'Rosa' },
+    { value: '#00bcff', label: 'Celeste' },
+]
+
+const TH = "h-9 px-3 text-left text-[12px] font-normal text-sys-dim"
+const TD = "px-3 py-2"
+
 export function AccountingAccountsView({
     accounts,
     loading,
     unassignedBalance,
+    receivables,
+    onOpenPayments,
     onCreateAccount,
     onCreateTransfer,
     onCreateBalanceAdjustment,
@@ -104,225 +102,151 @@ export function AccountingAccountsView({
         .filter(a => a.currency === 'USD')
         .reduce((sum, a) => sum + (a.current_balance || 0), 0)
 
-    if (loading) {
-        return (
-            <div className="flex items-center justify-center h-64">
-                <div className="animate-spin h-8 w-8 border-2 border-white/20 border-t-violet-400 rounded-full" />
-            </div>
-        )
-    }
+    if (loading) return <Loading label="Cargando cuentas" />
+
+    const signed = (value: number, currency: string) => `${value > 0 ? '+' : ''}${formatCurrency(value, currency)}`
 
     return (
-        <div className="p-4 sm:p-6 space-y-6">
-            {/* Header con totales */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div className="space-y-1">
-                    <h2 className="text-lg font-semibold text-white">Cuentas y Reservas</h2>
-                    <p className="text-sm text-white/40">Gestiona dónde está tu dinero</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                    <button
-                        onClick={() => setShowTransferModal(true)}
-                        className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] rounded-lg text-sm font-medium transition-colors"
-                    >
-                        <ArrowRightLeft className="h-4 w-4" />
-                        Transferir
-                    </button>
-                    <button
-                        onClick={() => setShowCreateModal(true)}
-                        className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-violet-500 hover:bg-violet-600 rounded-lg text-sm font-medium transition-colors"
-                    >
-                        <Plus className="h-4 w-4" />
-                        Nueva Cuenta
-                    </button>
-                </div>
-            </div>
+        <Page>
+            <Stats
+                items={[
+                    { label: 'Hay en pesos', value: formatCurrency(totalARS, 'ARS') },
+                    { label: 'Hay en dólares', value: formatCurrency(totalUSD, 'USD') },
+                    {
+                        label: 'Falta cobrar',
+                        value: receivables ? formatCurrency(receivables.unpaid.ARS, 'ARS') : '…',
+                        hint: receivables && (receivables.unpaid.USD > 0
+                            ? `y ${formatCurrency(receivables.unpaid.USD, 'USD')}`
+                            : receivables.unpaid.count === 0 ? 'Nada pendiente' : `${receivables.unpaid.count} ${receivables.unpaid.count === 1 ? 'pago' : 'pagos'}`),
+                        onClick: () => onOpenPayments('unpaid'),
+                    },
+                    {
+                        label: 'Vencido',
+                        value: receivables ? formatCurrency(receivables.overdue.ARS, 'ARS') : '…',
+                        tone: receivables && receivables.overdue.count > 0 ? 'danger' : 'default',
+                        hint: receivables && (receivables.overdue.USD > 0
+                            ? `y ${formatCurrency(receivables.overdue.USD, 'USD')}`
+                            : receivables.overdue.count === 0 ? 'Nada vencido' : `${receivables.overdue.count} ${receivables.overdue.count === 1 ? 'pago' : 'pagos'}`),
+                        onClick: () => onOpenPayments('overdue'),
+                    },
+                ]}
+            />
 
-            {/* Cards de totales */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {/* Saldo sin distribuir */}
-                {Math.abs(unassignedBalance) > 1 && (
-                    <div className={cn(
-                        "border rounded-xl p-5 relative overflow-hidden",
-                        unassignedBalance > 0
-                            ? "bg-gradient-to-br from-amber-500/10 to-amber-600/5 border-amber-500/30"
-                            : "bg-gradient-to-br from-red-500/10 to-red-600/5 border-red-500/30"
-                    )}>
-                        <div className="flex items-center gap-2 mb-2">
-                            <AlertCircle className={cn(
-                                "h-4 w-4",
-                                unassignedBalance > 0 ? "text-amber-400" : "text-red-400"
-                            )} />
-                            <span className="text-white/60 text-sm">Sin distribuir</span>
-                        </div>
-                        <p className={cn(
-                            "text-2xl font-bold mb-3",
-                            unassignedBalance > 0 ? "text-amber-400" : "text-red-400"
-                        )}>
+            {Math.abs(unassignedBalance) > 1 && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[13px] text-sys-soft">
+                    <p className="min-w-0">
+                        <span className={cn("font-medium tabular-nums", unassignedBalance > 0 ? "text-sys-warn" : "text-sys-danger")}>
                             {formatCurrency(unassignedBalance, 'ARS')}
-                        </p>
-                        <button
-                            onClick={() => setShowAssignModal(true)}
-                            className="flex items-center gap-1.5 text-sm text-amber-400 hover:text-amber-300 transition-colors"
-                        >
-                            <ArrowDownRight className="h-4 w-4" />
-                            Asignar a cuenta
-                        </button>
-                    </div>
-                )}
-                <div className="bg-gradient-to-br from-emerald-500/10 to-emerald-600/5 border border-emerald-500/20 rounded-xl p-5">
-                    <div className="flex items-center gap-2 mb-2">
-                        <span className="text-white/60 text-sm">Total en ARS</span>
-                    </div>
-                    <p className="text-2xl font-bold text-emerald-400">{formatCurrency(totalARS, 'ARS')}</p>
+                        </span>{' '}
+                        sin distribuir: no están en el saldo de ninguna cuenta.
+                    </p>
+                    <Button onClick={() => setShowAssignModal(true)}>Asignar a una cuenta</Button>
                 </div>
-                <div className="bg-gradient-to-br from-blue-500/10 to-blue-600/5 border border-blue-500/20 rounded-xl p-5">
-                    <div className="flex items-center gap-2 mb-2">
-                        <span className="text-white/60 text-sm">Total en USD</span>
-                    </div>
-                    <p className="text-2xl font-bold text-blue-400">{formatCurrency(totalUSD, 'USD')}</p>
+            )}
+
+            <div className="pb-6 pt-6">
+                <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+                    {accounts.length > 0 && <p className="mr-auto text-[13px] text-sys-dim">Tocá una cuenta para ver sus movimientos.</p>}
+                    <Button variant="ghost" onClick={() => setShowCreateModal(true)}>
+                        <Plus className="h-4 w-4" aria-hidden /> Nueva cuenta
+                    </Button>
+                    <Button variant="primary" onClick={() => setShowTransferModal(true)}>Transferir</Button>
                 </div>
-            </div>
-
-            {/* Grid de cuentas */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                {accounts.map((account) => {
-                    const IconComponent = ACCOUNT_ICONS[account.icon] || Wallet
-                    const monthChange = getMonthChange(account)
-                    const isSelected = selectedAccount?.id === account.id
-
-                    return (
-                        <div
-                            key={account.id}
-                            onClick={() => selectAccount(account.id)}
-                            className={cn(
-                                "group bg-white/[0.03] border rounded-xl p-5 cursor-pointer transition-all hover:bg-white/[0.05]",
-                                isSelected ? "border-violet-500/50 bg-white/[0.05]" : "border-white/[0.06]"
-                            )}
-                        >
-                            <div className="flex items-start justify-between mb-4">
-                                <div
-                                    className="p-2.5 rounded-lg"
-                                    style={{ backgroundColor: `${account.color}20` }}
-                                >
-                                    <IconComponent
-                                        className="h-5 w-5"
-                                        style={{ color: account.color }}
-                                    />
-                                </div>
-                                <div className="flex items-center gap-1">
-                                    <span className="text-xs text-white/40 px-2 py-1 bg-white/[0.05] rounded">
-                                        {account.currency}
-                                    </span>
-                                    {account.is_default && (
-                                        <span className="text-xs text-violet-400 px-2 py-1 bg-violet-500/10 rounded">
-                                            Principal
-                                        </span>
-                                    )}
-                                </div>
-                            </div>
-
-                            <h3 className="font-semibold text-white mb-1">{account.name}</h3>
-                            <p className="text-2xl font-bold text-white mb-3">
-                                {formatCurrency(account.current_balance || 0, account.currency)}
-                            </p>
-
-                            <div className={cn(
-                                "flex items-center gap-1 text-sm",
-                                monthChange >= 0 ? "text-emerald-400" : "text-red-400"
-                            )}>
-                                {monthChange >= 0 ? (
-                                    <TrendingUp className="h-4 w-4" />
-                                ) : (
-                                    <TrendingDown className="h-4 w-4" />
-                                )}
-                                <span>
-                                    {monthChange >= 0 ? '+' : ''}{formatCurrency(monthChange, account.currency)}
-                                </span>
-                                <span className="text-white/40">este mes</span>
-                            </div>
-                        </div>
-                    )
-                })}
-            </div>
-
-            {/* Panel de movimientos */}
-            {selectedAccount && (
-                <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
-                    <div className="flex items-center justify-between mb-4">
-                        <h3 className="font-semibold text-white">
-                            Últimos movimientos de {selectedAccount.name}
-                        </h3>
-                        <div className="flex items-center gap-2">
-                            <button
-                                onClick={() => setAdjustmentAccountId(selectedAccount.id)}
-                                className="px-3 py-1.5 text-sm bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 rounded-lg transition-colors"
-                            >
-                                Arqueo
-                            </button>
-                            <button
-                                onClick={() => setSelectedAccountId(null)}
-                                aria-label="Cerrar movimientos"
-                                className="p-1 hover:bg-white/[0.1] rounded"
-                            >
-                                <X className="h-4 w-4 text-white/40" />
-                            </button>
-                        </div>
-                    </div>
-
-                    {movementsLoading && !movements ? (
-                        <div className="flex items-center justify-center py-8">
-                            <div className="animate-spin h-6 w-6 border-2 border-white/20 border-t-violet-400 rounded-full" />
-                        </div>
-                    ) : !movements ? (
-                        <div className="py-8 text-center text-sm text-white/50">
-                            No se pudieron cargar los movimientos.
-                            <button
-                                type="button"
-                                onClick={() => setMovementsAttempt((attempt) => attempt + 1)}
-                                className="ml-2 underline underline-offset-2 hover:text-white"
-                            >
-                                Reintentar
-                            </button>
-                        </div>
-                    ) : movements.length === 0 ? (
-                        <div className="text-center text-white/40 py-8">
-                            No hay movimientos registrados
-                        </div>
+                <div className={cn(SURFACE, "overflow-x-auto")}>
+                    {accounts.length === 0 ? (
+                        <EmptyState title="Todavía no hay cuentas" description="Creá la primera para saber dónde está la plata: un banco, una billetera o la caja." />
                     ) : (
-                        <div className="space-y-2">
-                            {movements.map((mov, idx) => (
-                                <div
-                                    key={`${mov.movement_id}-${idx}`}
-                                    className="flex items-center justify-between py-3 border-b border-white/[0.06] last:border-0"
-                                >
-                                    <div className="flex items-center gap-3">
-                                        <div
-                                            className="w-2 h-2 rounded-full"
-                                            style={{ backgroundColor: mov.related_color }}
-                                        />
-                                        <div>
-                                            <p className="text-sm text-white">{mov.description}</p>
-                                            <p className="text-xs text-white/40">
-                                                {new Date(`${mov.date}T12:00:00`).toLocaleDateString('es-AR', {
-                                                    day: 'numeric',
-                                                    month: 'short'
-                                                })}
-                                            </p>
-                                        </div>
-                                    </div>
-                                    <span className={cn(
-                                        "font-medium",
-                                        mov.is_income ? "text-emerald-400" : "text-red-400"
-                                    )}>
-                                        {mov.is_income ? '+' : '-'}
-                                        {formatCurrency(mov.amount, selectedAccount.currency)}
-                                    </span>
-                                </div>
-                            ))}
-                        </div>
+                        <table className="w-full text-[13px]">
+                            <thead>
+                                <tr className="border-b border-sys-line">
+                                    <th className={TH}>Cuenta</th>
+                                    <th className={cn(TH, "hidden sm:table-cell")}>Tipo</th>
+                                    <th className={cn(TH, "hidden text-right sm:table-cell")}>Este mes</th>
+                                    <th className={cn(TH, "text-right")}>Saldo</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-sys-line/60">
+                                {accounts.map((account) => {
+                                    const monthChange = getMonthChange(account)
+                                    const isSelected = selectedAccount?.id === account.id
+                                    return (
+                                        <tr
+                                            key={account.id}
+                                            onClick={() => selectAccount(account.id)}
+                                            className={cn("h-11 cursor-pointer transition-colors hover:bg-sys-hover", isSelected && "bg-sys-card")}
+                                        >
+                                            <td className={TD}>
+                                                <div className="flex items-center gap-2.5">
+                                                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: account.color }} aria-hidden />
+                                                    <div className="min-w-0">
+                                                        <button type="button" aria-pressed={isSelected} title="Ver movimientos" className="text-left font-medium text-sys-strong [@media(pointer:coarse)]:py-1">
+                                                            {account.name}
+                                                        </button>
+                                                        {account.is_default && <span className="ml-2 text-[12px] text-sys-dim">Principal</span>}
+                                                        <p className="text-[12px] tabular-nums text-sys-dim sm:hidden">{signed(monthChange, account.currency)} este mes</p>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td className={cn(TD, "hidden text-sys-dim sm:table-cell")}>
+                                                {ACCOUNT_TYPES.find((type) => type.value === account.type)?.label} · {account.currency}
+                                            </td>
+                                            <td className={cn(TD, "hidden whitespace-nowrap text-right tabular-nums sm:table-cell", monthChange === 0 ? "text-sys-dim" : "text-sys-soft")}>
+                                                {signed(monthChange, account.currency)}
+                                            </td>
+                                            <td className={cn(TD, "whitespace-nowrap text-right font-medium tabular-nums", (account.current_balance || 0) < 0 ? "text-sys-danger" : "text-sys-strong")}>
+                                                {formatCurrency(account.current_balance || 0, account.currency)}
+                                            </td>
+                                        </tr>
+                                    )
+                                })}
+                            </tbody>
+                        </table>
                     )}
                 </div>
+            </div>
+
+            {selectedAccount && (
+                <Section
+                    title={`Últimos movimientos de ${selectedAccount.name}`}
+                    actions={<>
+                        <Button onClick={() => setAdjustmentAccountId(selectedAccount.id)}>Arqueo</Button>
+                        <IconButton label="Cerrar movimientos" onClick={() => setSelectedAccountId(null)}>
+                            <X className="h-4 w-4" />
+                        </IconButton>
+                    </>}
+                >
+                    <div className={SURFACE}>
+                        {movementsLoading && !movements ? (
+                            <Loading label="Cargando movimientos" />
+                        ) : !movements ? (
+                            <EmptyState
+                                title="No se pudieron cargar los movimientos"
+                                action={<Button onClick={() => setMovementsAttempt((attempt) => attempt + 1)}>Reintentar</Button>}
+                            />
+                        ) : movements.length === 0 ? (
+                            <EmptyState title="Esta cuenta no tiene movimientos" />
+                        ) : (
+                            <ul className="divide-y divide-sys-line/60">
+                                {movements.map((mov, idx) => (
+                                    <li key={`${mov.movement_id}-${idx}`} className={ROW}>
+                                        <span className="w-14 shrink-0 tabular-nums text-sys-dim">
+                                            {new Date(`${mov.date}T12:00:00`).toLocaleDateString('es-AR', {
+                                                day: 'numeric',
+                                                month: 'short'
+                                            })}
+                                        </span>
+                                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: mov.related_color }} aria-hidden />
+                                        <span className="min-w-0 flex-1 break-words">{mov.description}</span>
+                                        <span className={cn("shrink-0 font-medium tabular-nums", mov.is_income ? "text-sys-ok" : "text-sys-strong")}>
+                                            {mov.is_income ? '+' : '-'}
+                                            {formatCurrency(mov.amount, selectedAccount.currency)}
+                                        </span>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </div>
+                </Section>
             )}
 
             {/* Modal crear cuenta */}
@@ -372,7 +296,7 @@ export function AccountingAccountsView({
                     }}
                 />
             )}
-        </div>
+        </Page>
     )
 }
 
@@ -408,103 +332,63 @@ function CreateAccountModal({
     }
 
     return (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 p-0 sm:p-4">
-            <div className="bg-[#1a1a1a] border-0 sm:border sm:border-white/[0.1] rounded-t-2xl sm:rounded-xl w-full h-[100svh] sm:h-auto sm:max-h-[90vh] overflow-y-auto sm:max-w-md p-4 sm:p-6">
-                <div className="flex items-center justify-between mb-6">
-                    <h2 className="text-lg font-semibold text-white">Nueva Cuenta</h2>
-                    <button onClick={onClose} className="p-1 hover:bg-white/[0.1] rounded">
-                        <X className="h-5 w-5 text-white/40" />
-                    </button>
+        <Modal
+            title="Nueva cuenta"
+            size="sm"
+            onClose={onClose}
+            footer={<>
+                <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+                <Button
+                    variant="primary"
+                    type="submit"
+                    form="account-form"
+                    loading={saving}
+                    disabled={!name.trim() || (initialBalance.trim() !== '' && parseMoney(initialBalance) === null)}
+                >
+                    Crear cuenta
+                </Button>
+            </>}
+        >
+            <form id="account-form" onSubmit={handleSubmit} className="space-y-4">
+                <Field label="Nombre">
+                    <input data-autofocus type="text" value={name} onChange={(e) => setName(e.target.value)} className={INPUT} placeholder="Ej: Mercado Pago" required />
+                </Field>
+                <Field label="Tipo">
+                    <select value={type} onChange={(e) => setType(e.target.value as AccountInsert['type'])} className={INPUT}>
+                        {ACCOUNT_TYPES.map(t => (
+                            <option key={t.value} value={t.value}>{t.label}</option>
+                        ))}
+                    </select>
+                </Field>
+                <div className="flex items-start gap-3">
+                    <Field label="Saldo inicial" className="min-w-0 flex-1">
+                        <MoneyInput currency={currency} value={initialBalance} onValueChange={setInitialBalance} placeholder="0" />
+                    </Field>
+                    <div>
+                        <span className="mb-1.5 block text-[12px] text-sys-dim">Moneda</span>
+                        <Segmented label="Moneda" items={[{ id: 'ARS', label: 'ARS' }, { id: 'USD', label: 'USD' }]} value={currency} onChange={setCurrency} />
+                    </div>
                 </div>
-
-                <form onSubmit={handleSubmit} className="space-y-4">
-                    <div>
-                        <label className="block text-sm text-white/60 mb-2">Nombre</label>
-                        <input
-                            type="text"
-                            value={name}
-                            onChange={(e) => setName(e.target.value)}
-                            className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-violet-500"
-                            placeholder="Ej: Mercado Pago"
-                            required
-                        />
-                    </div>
-
-                    <div>
-                        <label className="block text-sm text-white/60 mb-2">Tipo</label>
-                        <select
-                            value={type}
-                            onChange={(e) => setType(e.target.value as AccountInsert['type'])}
-                            className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white focus:outline-none focus:border-violet-500"
-                        >
-                            {ACCOUNT_TYPES.map(t => (
-                                <option key={t.value} value={t.value}>{t.label}</option>
-                            ))}
-                        </select>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                        <div>
-                            <label className="block text-sm text-white/60 mb-2">Moneda</label>
-                            <select
-                                value={currency}
-                                onChange={(e) => setCurrency(e.target.value as 'ARS' | 'USD')}
-                                className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white focus:outline-none focus:border-violet-500"
+                <div>
+                    <span className="mb-1.5 block text-[12px] text-sys-dim">Color</span>
+                    <div role="group" aria-label="Color" className="flex gap-1">
+                        {ACCOUNT_COLORS.map(({ value, label }) => (
+                            <button
+                                key={value}
+                                type="button"
+                                title={label}
+                                aria-label={label}
+                                aria-pressed={color === value}
+                                onClick={() => setColor(value)}
+                                className={cn("flex h-8 w-8 items-center justify-center rounded-md border [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10", color === value ? "border-sys-strong" : "border-transparent hover:bg-sys-line/60")}
                             >
-                                <option value="ARS">ARS</option>
-                                <option value="USD">USD</option>
-                            </select>
-                        </div>
-
-                        <div>
-                            <label className="block text-sm text-white/60 mb-2">Balance inicial</label>
-                            <MoneyInput
-                                currency={currency}
-                                value={initialBalance}
-                                onValueChange={setInitialBalance}
-                                className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-violet-500"
-                                placeholder="0"
-                            />
-                        </div>
+                                <span className="h-4 w-4 rounded-full" style={{ backgroundColor: value }} />
+                            </button>
+                        ))}
                     </div>
-
-                    <div>
-                        <label className="block text-sm text-white/60 mb-2">Color</label>
-                        <div className="flex gap-2">
-                            {['#6366f1', '#10b981', '#f59e0b', '#3b82f6', '#ec4899', '#00bcff'].map(c => (
-                                <button
-                                    key={c}
-                                    type="button"
-                                    onClick={() => setColor(c)}
-                                    className={cn(
-                                        "w-8 h-8 rounded-full transition-all",
-                                        color === c && "ring-2 ring-white ring-offset-2 ring-offset-[#1a1a1a]"
-                                    )}
-                                    style={{ backgroundColor: c }}
-                                />
-                            ))}
-                        </div>
-                    </div>
-
-                    <div className="flex justify-end gap-3 pt-4">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="px-4 py-2 text-white/60 hover:text-white transition-colors"
-                        >
-                            Cancelar
-                        </button>
-                        <button
-                            type="submit"
-                            disabled={saving || !name.trim() || (initialBalance.trim() !== '' && parseMoney(initialBalance) === null)}
-                            className="px-4 py-2 bg-violet-500 hover:bg-violet-600 disabled:opacity-50 rounded-lg font-medium transition-colors"
-                        >
-                            {saving ? 'Guardando...' : 'Crear Cuenta'}
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
+                </div>
+            </form>
+        </Modal>
     )
 }
 
@@ -604,202 +488,119 @@ function TransferModal({
     }
 
     return (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 p-0 sm:p-4">
-            <div className="bg-[#1a1a1a] border-0 sm:border sm:border-white/[0.1] rounded-t-2xl sm:rounded-xl w-full h-[100svh] sm:h-auto sm:max-h-[90vh] overflow-y-auto sm:max-w-md p-4 sm:p-6">
-                <div className="flex items-center justify-between mb-6">
-                    <div className="flex items-center gap-3">
-                        <div className="p-2 bg-violet-500/20 rounded-lg">
-                            <ArrowRightLeft className="h-5 w-5 text-violet-400" />
-                        </div>
-                        <h2 className="text-lg font-semibold text-white">Transferir entre cuentas</h2>
-                    </div>
-                    <button onClick={onClose} className="p-1 hover:bg-white/[0.1] rounded">
-                        <X className="h-5 w-5 text-white/40" />
-                    </button>
-                </div>
-
-                <form onSubmit={handleSubmit} className="space-y-4">
-                    <div>
-                        <label className="block text-sm text-white/60 mb-2">Desde</label>
-                        <select
-                            value={fromAccountId}
-                            onChange={(e) => setFromAccountId(e.target.value)}
-                            className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white focus:outline-none focus:border-violet-500"
-                            required
-                        >
-                            <option value="">Seleccionar cuenta</option>
+        <Modal
+            title="Transferir entre cuentas"
+            onClose={onClose}
+            footer={<>
+                <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+                <Button
+                    variant="primary"
+                    type="submit"
+                    form="transfer-form"
+                    loading={saving}
+                    disabled={hasUnreadableAmount || !date || !fromAccountId || !toAccountId || !amount || parseNumber(amount) <= 0 || totalFees >= parseNumber(amount) || fromAccountId === toAccountId || (isCrossCurrency && parseNumber(exchangeRate) <= 0)}
+                >
+                    Transferir
+                </Button>
+            </>}
+        >
+            <form id="transfer-form" onSubmit={handleSubmit} className="space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
+                    <Field label="Desde" className="min-w-0">
+                        <select data-autofocus value={fromAccountId} onChange={(e) => setFromAccountId(e.target.value)} className={INPUT} required>
+                            <option value="">Elegí una cuenta</option>
                             {accounts.map(acc => (
                                 <option key={acc.id} value={acc.id}>
                                     {acc.name} ({formatCurrency(acc.current_balance, acc.currency)})
                                 </option>
                             ))}
                         </select>
-                    </div>
-
-                    <div className="flex justify-center">
-                        <div className="p-2 bg-white/[0.05] rounded-full">
-                            <ArrowRightLeft className="h-4 w-4 text-white/40 rotate-90" />
-                        </div>
-                    </div>
-
-                    <div>
-                        <label className="block text-sm text-white/60 mb-2">Hacia</label>
-                        <select
-                            value={toAccountId}
-                            onChange={(e) => setToAccountId(e.target.value)}
-                            className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white focus:outline-none focus:border-violet-500"
-                            required
-                        >
-                            <option value="">Seleccionar cuenta</option>
+                    </Field>
+                    <Field label="Hacia" className="min-w-0">
+                        <select value={toAccountId} onChange={(e) => setToAccountId(e.target.value)} className={INPUT} required>
+                            <option value="">Elegí una cuenta</option>
                             {accounts.filter(a => a.id !== fromAccountId).map(acc => (
                                 <option key={acc.id} value={acc.id}>
                                     {acc.name} ({acc.currency})
                                 </option>
                             ))}
                         </select>
-                    </div>
+                    </Field>
+                </div>
 
-                    {/* Alerta de cambio de moneda */}
-                    {isCrossCurrency && (
-                        <div className="bg-amber-500/10 border border-amber-500/30 rounded-lg p-3">
-                            <div className="flex items-center gap-2 text-amber-400 text-sm">
-                                <AlertCircle className="h-4 w-4 flex-shrink-0" />
-                                <span>Conversión de moneda: {fromAccount?.currency} → {toAccount?.currency}</span>
-                            </div>
+                {isCrossCurrency && (
+                    <p className="text-[13px] text-sys-warn">Conversión de moneda: {fromAccount?.currency} → {toAccount?.currency}</p>
+                )}
+
+                <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
+                    <Field label={<>Total debitado {fromAccount && `(${fromAccount.currency})`}</>}>
+                        <MoneyInput currency={fromAccount?.currency} value={amount} onValueChange={setAmount} placeholder="0" required />
+                    </Field>
+                    {isCrossCurrency ? (
+                        <Field label="Tipo de cambio (1 USD = ? ARS)">
+                            <MoneyInput value={exchangeRate} onValueChange={setExchangeRate} placeholder="Ej: 1050" required />
+                        </Field>
+                    ) : (
+                        <Field label="Fecha">
+                            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={INPUT} required />
+                        </Field>
+                    )}
+                </div>
+
+                {isCrossCurrency && (
+                    <>
+                        <div className="grid grid-cols-2 gap-3">
+                            <Field label="Comisión">
+                                <MoneyInput currency={fromAccount?.currency} value={commission} onValueChange={setCommission} placeholder="0" />
+                            </Field>
+                            <Field label="Impuestos">
+                                <MoneyInput currency={fromAccount?.currency} value={tax} onValueChange={setTax} placeholder="0" />
+                            </Field>
                         </div>
-                    )}
 
-                    <div>
-                        <label className="block text-sm text-white/60 mb-2">
-                            Total debitado {fromAccount && `(${fromAccount.currency})`}
-                        </label>
-                        <MoneyInput
-                            currency={fromAccount?.currency}
-                            value={amount}
-                            onValueChange={setAmount}
-                            className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-violet-500"
-                            placeholder="0"
-                            required
-                        />
-                    </div>
-
-                    {/* Campo de tipo de cambio (solo para cross-currency) */}
-                    {isCrossCurrency && (
-                        <>
-                            <div>
-                                <label className="block text-sm text-white/60 mb-2">
-                                    Tipo de cambio (1 USD = ? ARS)
-                                </label>
-                                <MoneyInput
-                                    value={exchangeRate}
-                                    onValueChange={setExchangeRate}
-                                    className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-amber-500"
-                                    placeholder="Ej: 1050"
-                                    required
-                                />
-                            </div>
-
-                            {/* Comisión e impuestos del broker */}
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="block text-sm text-white/60 mb-2">
-                                        Comisión
-                                    </label>
-                                    <MoneyInput
-                                        currency={fromAccount?.currency}
-                                        value={commission}
-                                        onValueChange={setCommission}
-                                        className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-violet-500"
-                                        placeholder="0"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-sm text-white/60 mb-2">
-                                        Impuestos
-                                    </label>
-                                    <MoneyInput
-                                        currency={fromAccount?.currency}
-                                        value={tax}
-                                        onValueChange={setTax}
-                                        className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-violet-500"
-                                        placeholder="0"
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Resumen */}
-                            {amount && exchangeRate && (
-                                <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-3 space-y-1">
-                                    {totalFees > 0 && (
-                                        <p className="text-xs text-white/60">
-                                            Monto - Comisiones: {formatCurrency(parseNumber(amount), fromAccount?.currency || 'ARS')} - {formatCurrency(totalFees, fromAccount?.currency || 'ARS')} = {formatCurrency(amountAfterFees, fromAccount?.currency || 'ARS')}
-                                        </p>
-                                    )}
-                                    <p className="text-sm text-emerald-400 font-medium">
-                                        Estimado a recibir: {formatCurrency(estimatedReceivedAmount, toAccount?.currency || 'USD')}
-                                    </p>
-                                </div>
-                            )}
-
-                            <div>
-                                <label className="block text-sm text-white/60 mb-2">
-                                    Monto acreditado real ({toAccount?.currency})
-                                </label>
-                                <MoneyInput
-                                    currency={toAccount?.currency}
-                                    value={destinationAmount}
-                                    onValueChange={setDestinationAmount}
-                                    className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-emerald-500"
-                                    placeholder={estimatedReceivedAmount > 0 ? moneyToInput(Math.round(estimatedReceivedAmount * 100) / 100) : "0,00"}
-                                />
-                                <p className="mt-1.5 text-xs text-white/35">
-                                    Si lo dejás vacío se usará el estimado. El monto real quedará guardado para conciliación y control de redondeos.
+                        {amount && exchangeRate && (
+                            <div className="border-y border-sys-line py-3 text-[13px]">
+                                <p className="flex justify-between gap-3">
+                                    <span className="text-sys-soft">Estimado a recibir</span>
+                                    <span className="font-semibold tabular-nums text-sys-strong">{formatCurrency(estimatedReceivedAmount, toAccount?.currency || 'USD')}</span>
                                 </p>
+                                {totalFees > 0 && (
+                                    <p className="mt-1 text-[12px] tabular-nums text-sys-dim">
+                                        Monto menos comisiones: {formatCurrency(parseNumber(amount), fromAccount?.currency || 'ARS')} - {formatCurrency(totalFees, fromAccount?.currency || 'ARS')} = {formatCurrency(amountAfterFees, fromAccount?.currency || 'ARS')}
+                                    </p>
+                                )}
                             </div>
-                        </>
-                    )}
+                        )}
 
-                    <div>
-                        <label className="block text-sm text-white/60 mb-2">Fecha</label>
-                        <input
-                            type="date"
-                            value={date}
-                            onChange={(e) => setDate(e.target.value)}
-                            className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white focus:outline-none focus:border-violet-500"
-                            required
-                        />
-                    </div>
-
-                    <div>
-                        <label className="block text-sm text-white/60 mb-2">Notas (opcional)</label>
-                        <input
-                            type="text"
-                            value={notes}
-                            onChange={(e) => setNotes(e.target.value)}
-                            className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white placeholder-white/30 focus:outline-none focus:border-violet-500"
-                            placeholder={isCrossCurrency ? "Ej: Compra de dólares" : "Ej: Retiro de efectivo"}
-                        />
-                    </div>
-
-                    <div className="flex justify-end gap-3 pt-4">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="px-4 py-2 text-white/60 hover:text-white transition-colors"
+                        <Field
+                            label={`Monto acreditado real (${toAccount?.currency})`}
+                            hint="Si lo dejás vacío se usa el estimado. El monto real queda guardado para conciliar y controlar redondeos."
                         >
-                            Cancelar
-                        </button>
-                        <button
-                            type="submit"
-                            disabled={saving || hasUnreadableAmount || !date || !fromAccountId || !toAccountId || !amount || parseNumber(amount) <= 0 || totalFees >= parseNumber(amount) || fromAccountId === toAccountId || (isCrossCurrency && parseNumber(exchangeRate) <= 0)}
-                            className="px-4 py-2 bg-violet-500 hover:bg-violet-600 disabled:opacity-50 rounded-lg font-medium transition-colors"
-                        >
-                            {saving ? 'Transfiriendo...' : 'Transferir'}
-                        </button>
-                    </div>
-                </form>
-            </div >
-        </div >
+                            <MoneyInput
+                                currency={toAccount?.currency}
+                                value={destinationAmount}
+                                onValueChange={setDestinationAmount}
+                                placeholder={estimatedReceivedAmount > 0 ? moneyToInput(Math.round(estimatedReceivedAmount * 100) / 100) : "0,00"}
+                            />
+                        </Field>
+
+                        <Field label="Fecha">
+                            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={INPUT} required />
+                        </Field>
+                    </>
+                )}
+
+                <Field label="Notas (opcional)">
+                    <input
+                        type="text"
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        className={INPUT}
+                        placeholder={isCrossCurrency ? "Ej: Compra de dólares" : "Ej: Retiro de efectivo"}
+                    />
+                </Field>
+            </form>
+        </Modal>
     )
 }
 
@@ -836,71 +637,33 @@ function AssignBalanceModal({
     }
 
     return (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 p-0 sm:p-4">
-            <div className="bg-[#1a1a1a] border-0 sm:border sm:border-white/[0.1] rounded-t-2xl sm:rounded-xl w-full h-[100svh] sm:h-auto sm:max-h-[90vh] overflow-y-auto sm:max-w-md p-4 sm:p-6">
-                <div className="flex items-center justify-between mb-6">
-                    <div className="flex items-center gap-3">
-                        <div className="p-2 bg-amber-500/20 rounded-lg">
-                            <ArrowDownRight className="h-5 w-5 text-amber-400" />
-                        </div>
-                        <div>
-                            <h2 className="text-lg font-semibold text-white">Asignar saldo</h2>
-                            <p className="text-sm text-white/40">
-                                Disponible: {formatCurrency(unassignedBalance)}
-                            </p>
-                        </div>
-                    </div>
-                    <button onClick={onClose} className="p-1 hover:bg-white/[0.1] rounded">
-                        <X className="h-5 w-5 text-white/40" />
-                    </button>
+        <Modal
+            title="Asignar saldo"
+            size="sm"
+            onClose={onClose}
+            footer={<>
+                <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+                <Button variant="primary" type="submit" form="assign-form" loading={saving} disabled={!selectedAccountId}>Asignar saldo</Button>
+            </>}
+        >
+            <form id="assign-form" onSubmit={handleSubmit} className="space-y-4">
+                <div>
+                    <p className="text-[12px] text-sys-dim">Sin distribuir</p>
+                    <p className="mt-0.5 text-lg font-semibold tabular-nums text-sys-strong">{formatCurrency(unassignedBalance)}</p>
+                    <p className="mt-1 text-[13px] text-sys-soft">Se asignarán los pagos y aportes ARS pagados que todavía están sin cuenta.</p>
                 </div>
-
-                <form onSubmit={handleSubmit} className="space-y-4">
-                    <div>
-                        <label className="block text-sm text-white/60 mb-2">Cuenta destino</label>
-                        <select
-                            value={selectedAccountId}
-                            onChange={(e) => setSelectedAccountId(e.target.value)}
-                            className="w-full px-4 py-2.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-white focus:outline-none focus:border-amber-500"
-                            required
-                        >
-                            <option value="">Seleccionar cuenta</option>
-                            {accounts.map(acc => (
-                                <option key={acc.id} value={acc.id}>
-                                    {acc.name} ({formatCurrency(acc.current_balance || 0)})
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-
-                    <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 p-3">
-                        <p className="text-sm text-amber-100">
-                            Se asignarán los pagos y aportes ARS pagados que todavía están sin cuenta.
-                        </p>
-                        <p className="mt-1 text-lg font-semibold text-amber-400">
-                            {formatCurrency(unassignedBalance)}
-                        </p>
-                    </div>
-
-                    <div className="flex justify-end gap-3 pt-4">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="px-4 py-2 text-white/60 hover:text-white transition-colors"
-                        >
-                            Cancelar
-                        </button>
-                        <button
-                            type="submit"
-                            disabled={saving || !selectedAccountId}
-                            className="px-4 py-2 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 rounded-lg font-medium transition-colors"
-                        >
-                            {saving ? 'Asignando...' : 'Asignar saldo'}
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
+                <Field label="Cuenta destino">
+                    <select data-autofocus value={selectedAccountId} onChange={(e) => setSelectedAccountId(e.target.value)} className={INPUT} required>
+                        <option value="">Elegí una cuenta</option>
+                        {accounts.map(acc => (
+                            <option key={acc.id} value={acc.id}>
+                                {acc.name} ({formatCurrency(acc.current_balance || 0)})
+                            </option>
+                        ))}
+                    </select>
+                </Field>
+            </form>
+        </Modal>
     )
 }
 
@@ -949,88 +712,47 @@ function BalanceAdjustmentModal({
     }
 
     return (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-            <div className="bg-[#141414] rounded-xl border border-white/10 w-full max-w-md">
-                <div className="flex items-center justify-between p-4 border-b border-white/[0.06]">
-                    <h3 className="text-lg font-semibold">Arqueo de Caja</h3>
-                    <button onClick={onClose} className="p-1 hover:bg-white/5 rounded">
-                        <X className="h-5 w-5" />
-                    </button>
-                </div>
+        <Modal
+            title="Arqueo de caja"
+            description={account.name}
+            size="sm"
+            onClose={onClose}
+            footer={<>
+                <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+                <Button variant="primary" type="submit" form="adjustment-form" loading={saving} disabled={realBalance === null || adjustmentAmount === 0}>Aplicar ajuste</Button>
+            </>}
+        >
+            <form id="adjustment-form" onSubmit={handleSubmit} className="space-y-4">
+                <p className="flex justify-between gap-3 text-[13px]">
+                    <span className="text-sys-soft">Saldo calculado</span>
+                    <span className="font-medium tabular-nums text-sys-strong">{formatCurrency(account.current_balance, account.currency)}</span>
+                </p>
 
-                <form onSubmit={handleSubmit} className="p-4 space-y-4">
-                    <div className="p-3 bg-white/[0.02] rounded-lg border border-white/[0.06]">
-                        <div className="text-white/50 text-sm">Cuenta: {account.name}</div>
-                        <div className="text-lg font-medium mt-1">
-                            Balance calculado: {formatCurrency(account.current_balance, account.currency)}
-                        </div>
-                    </div>
+                <Field label={`Saldo real (${account.currency})`}>
+                    <MoneyInput data-autofocus currency={account.currency} value={newBalance} onValueChange={setNewBalance} placeholder="0,00" required />
+                </Field>
 
-                    <div>
-                        <label className="block text-sm text-white/70 mb-1.5">
-                            Balance real ({account.currency}) *
-                        </label>
-                        <MoneyInput
-                            currency={account.currency}
-                            value={newBalance}
-                            onValueChange={setNewBalance}
-                            placeholder="0,00"
-                            className="w-full px-3 py-2 bg-white/[0.02] border border-white/10 rounded-lg focus:border-blue-500/50 focus:outline-none"
-                            required
-                        />
-                    </div>
-
-                    {realBalance !== null && (
-                        <div className={cn(
-                            "p-3 rounded-lg border",
-                            adjustmentAmount > 0
-                                ? "bg-green-500/10 border-green-500/30"
-                                : adjustmentAmount < 0
-                                    ? "bg-red-500/10 border-red-500/30"
-                                    : "bg-white/[0.02] border-white/[0.06]"
-                        )}>
-                            <div className="text-sm text-white/70">Ajuste a registrar:</div>
-                            <div className={cn(
-                                "text-lg font-semibold",
-                                adjustmentAmount > 0 ? "text-green-400" : adjustmentAmount < 0 ? "text-red-400" : ""
+                {realBalance !== null && (
+                    <div className="border-y border-sys-line py-3 text-[13px]">
+                        <p className="flex justify-between gap-3">
+                            <span className="text-sys-soft">Ajuste a registrar</span>
+                            <span className={cn(
+                                "font-semibold tabular-nums",
+                                adjustmentAmount > 0 ? "text-sys-ok" : adjustmentAmount < 0 ? "text-sys-danger" : "text-sys-strong"
                             )}>
                                 {adjustmentAmount > 0 ? '+' : ''}{formatCurrency(adjustmentAmount, account.currency)}
-                            </div>
-                            <div className="text-xs text-white/50 mt-1">
-                                {adjustmentAmount > 0 ? 'Intereses o ingreso no registrado' : adjustmentAmount < 0 ? 'Discrepancia o gasto no registrado' : 'Sin cambios'}
-                            </div>
-                        </div>
-                    )}
-
-                    <div>
-                        <label className="block text-sm text-white/70 mb-1.5">Motivo (opcional)</label>
-                        <input
-                            type="text"
-                            value={reason}
-                            onChange={(e) => setReason(e.target.value)}
-                            placeholder="Ej: Intereses del mes, ajuste por redondeo..."
-                            className="w-full px-3 py-2 bg-white/[0.02] border border-white/10 rounded-lg focus:border-blue-500/50 focus:outline-none"
-                        />
+                            </span>
+                        </p>
+                        <p className="mt-1 text-[12px] text-sys-dim">
+                            {adjustmentAmount > 0 ? 'Intereses o ingreso no registrado' : adjustmentAmount < 0 ? 'Discrepancia o gasto no registrado' : 'Sin cambios'}
+                        </p>
                     </div>
+                )}
 
-                    <div className="flex gap-3 pt-2">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="flex-1 px-4 py-2.5 bg-white/5 hover:bg-white/10 rounded-lg transition-colors"
-                        >
-                            Cancelar
-                        </button>
-                        <button
-                            type="submit"
-                            disabled={realBalance === null || saving || adjustmentAmount === 0}
-                            className="flex-1 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50"
-                        >
-                            {saving ? 'Guardando...' : 'Aplicar ajuste'}
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
+                <Field label="Motivo (opcional)">
+                    <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ej: Intereses del mes, ajuste por redondeo..." className={INPUT} />
+                </Field>
+            </form>
+        </Modal>
     )
 }

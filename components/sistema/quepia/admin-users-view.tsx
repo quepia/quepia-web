@@ -1,13 +1,22 @@
 "use client"
 
 import { useState } from "react"
-import { Loader2, Search, Shield, ShieldCheck, ShieldOff, Trash2 } from "lucide-react"
+import { Loader2, Plus } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 import type { SistemaUser } from "@/types/sistema"
 import { describeError, UserError } from "@/lib/sistema/describe-error"
 import { useToast } from "@/components/ui/toast-provider"
 import { useConfirm } from "@/components/ui/confirm-provider"
+import { Button, EmptyState, Field, INPUT, Modal, Page, PageHeader, Segmented, Status, SURFACE } from "../ui"
+import { Count, MAIN, RowMenu, SearchField, TABLE, TD, TH, TR } from "./admin-parts"
+import { PanelDivider, PanelItem } from "./board-popover"
 import { UserAvatar } from "./user-avatar"
+
+const ROLES: { id: SistemaUser["role"]; label: string }[] = [
+    { id: "user", label: "Miembro" },
+    { id: "manager", label: "Manager" },
+    { id: "admin", label: "Administrador" },
+]
 
 const API_ERRORS: Record<string, string> = {
     Unauthorized: "Tu usuario no tiene permiso para hacer esto.",
@@ -161,229 +170,126 @@ export function AdminUsersView({ users, currentUserId, onRefresh }: AdminUsersVi
     }
 
     return (
-        <div className="flex-1 flex flex-col h-full bg-[#0a0a0a] text-white">
-            {/* Header */}
-            <div className="p-4 sm:p-6 border-b border-white/[0.06]">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4">
-                    <div className="flex items-center gap-3">
-                        <div className="p-2 bg-quepia-purple/20 rounded-lg">
-                            <Shield className="h-6 w-6 text-quepia-purple" />
-                        </div>
-                        <div>
-                            <h1 className="text-xl sm:text-2xl font-bold">Gestión de Usuarios</h1>
-                            <p className="text-white/40 text-sm">Administra los roles y permisos del equipo</p>
-                        </div>
-                    </div>
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 w-full sm:w-auto">
-                        <div className="relative w-full sm:w-auto">
-                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/40" />
-                            <input
-                                type="text"
-                                placeholder="Buscar usuarios..."
-                                value={searchTerm}
-                                onChange={(e) => setSearchTerm(e.target.value)}
-                                className="pl-9 pr-4 py-2 bg-white/[0.05] border border-white/[0.1] rounded-lg text-sm text-white focus:outline-none focus:border-quepia-purple/50 transition-colors w-full sm:w-64"
-                            />
-                        </div>
-                        <button
-                            onClick={() => setIsCreateModalOpen(true)}
-                            className="bg-quepia-purple hover:bg-quepia-purple/80 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors w-full sm:w-auto"
-                        >
-                            Agregar Usuario
-                        </button>
-                    </div>
-                </div>
+        <Page className="pb-24">
+            <PageHeader
+                title="Usuarios"
+                description="Quién entra al sistema y qué puede hacer."
+                actions={<Button variant="primary" onClick={() => setIsCreateModalOpen(true)}><Plus className="h-4 w-4" /> Agregar usuario</Button>}
+            />
+
+            <div className="mb-3 flex items-center gap-3">
+                <SearchField value={searchTerm} onChange={setSearchTerm} label="Buscar por nombre o correo" />
+                <Count shown={filteredUsers.length} total={users.length} unit={users.length === 1 ? "usuario" : "usuarios"} searching={!!searchTerm} />
             </div>
 
-            {/* Table */}
-            <div className="flex-1 overflow-auto p-4 sm:p-6">
-                <div className="rounded-xl border border-white/[0.06] overflow-x-auto">
-                    <table className="w-full min-w-[960px] text-left text-sm">
-                        <thead className="bg-white/[0.02] border-b border-white/[0.06]">
+            <div className={SURFACE}>
+                {filteredUsers.length === 0 ? <EmptyState title={searchTerm ? "Nadie coincide con la búsqueda" : "No hay usuarios para mostrar"} /> : (
+                    <table className={TABLE}>
+                        <thead>
                             <tr>
-                                <th className="px-6 py-4 font-medium text-white/40">Usuario</th>
-                                <th className="px-6 py-4 font-medium text-white/40">Email</th>
-                                <th className="px-6 py-4 font-medium text-white/40">Rol</th>
-                                <th className="px-6 py-4 font-medium text-white/40">Acceso</th>
-                                <th className="px-6 py-4 font-medium text-white/40">Fecha de Registro</th>
-                                <th className="px-6 py-4 font-medium text-white/40"><span className="sr-only">Acciones</span></th>
+                                <th className={TH}>Usuario</th>
+                                <th className={cn(TH, "hidden sm:table-cell")}>Rol</th>
+                                <th className={cn(TH, "hidden sm:table-cell")}>Acceso</th>
+                                <th className={cn(TH, "hidden text-right md:table-cell")}>Alta</th>
+                                <th className={TH}><span className="sr-only">Acciones</span></th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-white/[0.06]">
-                            {filteredUsers.map((user) => (
-                                <tr key={user.id} className="hover:bg-white/[0.02] transition-colors">
-                                    <td className="px-6 py-4">
-                                        <div className="flex items-center gap-3">
-                                            <UserAvatar
-                                                name={user.nombre}
-                                                avatarUrl={user.avatar_url}
-                                                size={32}
-                                                fontSize={12}
-                                                fallbackClassName="bg-gradient-to-br from-gray-700 to-gray-600"
-                                            />
-                                            <span className="font-medium text-white/90">{user.nombre}</span>
-                                            {user.id === currentUserId && (
-                                                <span className="text-[10px] bg-white/[0.1] px-2 py-0.5 rounded-full text-white/50">Vos</span>
-                                            )}
-                                        </div>
-                                    </td>
-                                    <td className="px-6 py-4 text-white/60">{user.email}</td>
-                                    <td className="px-6 py-4">
-                                        <div className="flex items-center gap-2">
-                                            {updatingIds.has(user.id) ? (
-                                                <Loader2 className="h-4 w-4 animate-spin text-white/40" />
-                                            ) : (
-                                                <select
-                                                    value={user.role || 'user'}
-                                                    onChange={(e) => handleRoleChange(user, e.target.value as SistemaUser['role'])}
-                                                    disabled={user.id === currentUserId}
-                                                    className={cn(
-                                                        "bg-transparent border border-white/[0.1] rounded px-2 py-1 outline-none text-xs font-medium transition-colors cursor-pointer",
-                                                        user.role === 'admin'
-                                                            ? "text-quepia-purple border-quepia-purple/30 bg-quepia-purple/5"
-                                                            : "text-white/60 hover:text-white hover:border-white/20"
+                        <tbody>
+                            {filteredUsers.map((user) => {
+                                const isSelf = user.id === currentUserId
+                                const changingAccess = authorizationIds.has(user.id)
+                                const roleSelect = updatingIds.has(user.id) ? (
+                                    <span role="status" className="flex h-8 items-center gap-2 text-[12px] text-sys-dim"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Cambiando…</span>
+                                ) : (
+                                    <select
+                                        aria-label={`Rol de ${user.nombre}`}
+                                        value={user.role || "user"}
+                                        onChange={(e) => handleRoleChange(user, e.target.value as SistemaUser["role"])}
+                                        disabled={isSelf}
+                                        className={cn(INPUT, "w-36 cursor-pointer px-2 disabled:cursor-not-allowed")}
+                                    >
+                                        {ROLES.map((role) => <option key={role.id} value={role.id}>{role.label}</option>)}
+                                    </select>
+                                )
+                                const access = user.is_authorized ? (changingAccess ? <Status>Cambiando…</Status> : "Autorizado") : (
+                                    <span className="flex items-center gap-3">
+                                        <Status tone="warn">Sin acceso</Status>
+                                        <Button onClick={() => handleAuthorizationChange(user, true)} loading={changingAccess}>Autorizar</Button>
+                                    </span>
+                                )
+                                return (
+                                    <tr key={user.id} className={TR}>
+                                        <td className={cn(TD, MAIN)}>
+                                            <div className="flex items-center gap-3">
+                                                <UserAvatar name={user.nombre} avatarUrl={user.avatar_url} size={32} fontSize={12} className="self-start sm:self-center" />
+                                                <div className="min-w-0 flex-1">
+                                                    <p className="truncate font-medium text-sys-strong" title={user.nombre}>
+                                                        {user.nombre}{isSelf && <span className="font-normal text-sys-dim"> (vos)</span>}
+                                                    </p>
+                                                    <p className="truncate text-[12px] text-sys-dim" title={user.email}>{user.email}</p>
+                                                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 sm:hidden">
+                                                        {roleSelect}
+                                                        {access}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </td>
+                                        <td className={cn(TD, "hidden sm:table-cell")}>{roleSelect}</td>
+                                        <td className={cn(TD, "hidden whitespace-nowrap sm:table-cell")}><div className="flex min-w-44 items-center">{access}</div></td>
+                                        <td className={cn(TD, "hidden text-right tabular-nums text-sys-dim md:table-cell")}>
+                                            {new Date(user.created_at).toLocaleDateString("es-AR", { timeZone: "America/Argentina/Cordoba" })}
+                                        </td>
+                                        <td className={cn(TD, "pl-0 align-top sm:align-middle")}>
+                                            {!isSelf && (
+                                                <RowMenu label={`Acciones de ${user.nombre}`}>
+                                                    {(close) => (
+                                                        <>
+                                                            <PanelItem disabled={changingAccess} onClick={() => { close(); void handleAuthorizationChange(user, !user.is_authorized) }}>
+                                                                {user.is_authorized ? "Bloquear acceso" : "Autorizar acceso"}
+                                                            </PanelItem>
+                                                            <PanelDivider />
+                                                            <PanelItem danger onClick={() => { close(); void handleDeactivate(user) }}>Desactivar usuario</PanelItem>
+                                                        </>
                                                     )}
-                                                >
-                                                    <option value="user" className="bg-[#1a1a1a] text-white">Miembro</option>
-                                                    <option value="admin" className="bg-[#1a1a1a] text-quepia-purple">Admin</option>
-                                                    <option value="manager" className="bg-[#1a1a1a] text-quepia-cyan">Manager</option>
-                                                </select>
+                                                </RowMenu>
                                             )}
-                                        </div>
-                                    </td>
-                                    <td className="px-6 py-4">
-                                        <span className={cn(
-                                            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium",
-                                            user.is_authorized
-                                                ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-300"
-                                                : "border-amber-300/20 bg-amber-300/10 text-amber-200",
-                                        )}>
-                                            {user.is_authorized ? (
-                                                <ShieldCheck className="h-3.5 w-3.5" />
-                                            ) : (
-                                                <ShieldOff className="h-3.5 w-3.5" />
-                                            )}
-                                            {user.is_authorized ? "Autorizado" : "Sin acceso"}
-                                        </span>
-                                    </td>
-                                    <td className="px-6 py-4 text-white/40 tabular-nums">
-                                        {new Date(user.created_at).toLocaleDateString("es-AR", { timeZone: "America/Argentina/Cordoba" })}
-                                    </td>
-                                    <td className="px-6 py-4 text-right">
-                                        <div className="flex items-center justify-end gap-1">
-                                            <button
-                                                type="button"
-                                                onClick={() => handleAuthorizationChange(user, !user.is_authorized)}
-                                                disabled={authorizationIds.has(user.id) || (user.id === currentUserId && user.is_authorized)}
-                                                title={user.is_authorized ? "Revocar acceso" : "Autorizar acceso"}
-                                                className={cn(
-                                                    "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-35",
-                                                    user.is_authorized
-                                                        ? "text-amber-200 hover:bg-amber-300/10"
-                                                        : "bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/20",
-                                                )}
-                                            >
-                                                {authorizationIds.has(user.id) ? (
-                                                    <Loader2 className="h-4 w-4 animate-spin" />
-                                                ) : user.is_authorized ? (
-                                                    <ShieldOff className="h-4 w-4" />
-                                                ) : (
-                                                    <ShieldCheck className="h-4 w-4" />
-                                                )}
-                                                {user.is_authorized ? "Bloquear" : "Autorizar"}
-                                            </button>
-                                            {user.id !== currentUserId && (
-                                                <button
-                                                    onClick={() => handleDeactivate(user)}
-                                                    title="Desactivar usuario"
-                                                    className="p-2 text-white/40 hover:text-red-400 hover:bg-red-400/10 rounded-lg transition-colors"
-                                                >
-                                                    <Trash2 className="h-4 w-4" />
-                                                </button>
-                                            )}
-                                        </div>
-                                    </td>
-                                </tr>
-                            ))}
+                                        </td>
+                                    </tr>
+                                )
+                            })}
                         </tbody>
                     </table>
-                </div>
+                )}
             </div>
 
-            {/* Create User Modal */}
             {isCreateModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-                    <div
-                        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-                        onClick={() => setIsCreateModalOpen(false)}
-                    />
-                    <div className="relative bg-[#1a1a1a] w-full h-[100svh] sm:h-auto sm:max-w-md p-4 sm:p-6 border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl shadow-2xl">
-                        <h2 className="text-xl font-bold text-white mb-6">Agregar Usuario</h2>
-
-                        <div className="space-y-4">
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">
-                                    Nombre
-                                </label>
-                                <input
-                                    type="text"
-                                    value={newName}
-                                    onChange={(e) => setNewName(e.target.value)}
-                                    placeholder="Ej: Juan Pérez"
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-purple transition-colors"
-                                />
-                            </div>
-
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">
-                                    Email
-                                </label>
-                                <input
-                                    type="email"
-                                    value={newEmail}
-                                    onChange={(e) => setNewEmail(e.target.value)}
-                                    placeholder="ejemplo@quepia.com"
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-purple transition-colors"
-                                />
-                            </div>
-
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">
-                                    Rol Inicial
-                                </label>
-                                <div className="flex gap-2">
-                                    {(['user', 'manager', 'admin'] as const).map((role) => (
-                                        <button
-                                            key={role}
-                                            onClick={() => setNewRole(role)}
-                                            className={cn(
-                                                "flex-1 px-3 py-2 rounded-lg text-sm border transition-colors capitalize",
-                                                newRole === role
-                                                    ? "bg-quepia-purple/20 border-quepia-purple text-quepia-purple"
-                                                    : "bg-white/5 border-white/10 text-white/60 hover:bg-white/10"
-                                            )}
-                                        >
-                                            {role === 'user' ? 'Miembro' : role === 'manager' ? 'Manager' : 'Admin'}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            <button
-                                onClick={handleCreateUser}
-                                disabled={!newName.trim() || !newEmail.trim() || isCreating}
-                                className="w-full mt-2 px-4 py-3 bg-quepia-purple text-white font-medium rounded-lg hover:bg-quepia-purple/90 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-                            >
-                                {isCreating ? (
-                                    <Loader2 className="h-5 w-5 animate-spin" />
-                                ) : (
-                                    "Crear e Invitar"
-                                )}
-                            </button>
+                <Modal
+                    title="Agregar usuario"
+                    description="Si todavía no tiene cuenta, le llega una invitación por correo."
+                    size="sm"
+                    onClose={() => setIsCreateModalOpen(false)}
+                    footer={
+                        <>
+                            <Button variant="ghost" onClick={() => setIsCreateModalOpen(false)}>Cancelar</Button>
+                            <Button variant="primary" type="submit" form="new-user-form" disabled={!newName.trim() || !newEmail.trim()} loading={isCreating}>Agregar e invitar</Button>
+                        </>
+                    }
+                >
+                    <form id="new-user-form" onSubmit={(event) => { event.preventDefault(); void handleCreateUser() }} className="space-y-5">
+                        <Field label="Nombre">
+                            <input type="text" data-autofocus value={newName} onChange={(e) => setNewName(e.target.value)} className={INPUT} />
+                        </Field>
+                        <Field label="Correo">
+                            <input type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="nombre@quepia.com" className={INPUT} />
+                        </Field>
+                        <div>
+                            <p className="mb-1.5 text-[12px] text-sys-dim">Rol</p>
+                            <Segmented label="Rol" items={ROLES} value={newRole} onChange={setNewRole} />
+                            {newRole === "admin" && <p className="mt-1.5 text-[12px] text-sys-dim">Va a poder ver y cambiar la contabilidad, los usuarios y la web.</p>}
                         </div>
-                    </div>
-                </div>
+                    </form>
+                </Modal>
             )}
-        </div>
+        </Page>
     )
 }

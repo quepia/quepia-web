@@ -1,11 +1,12 @@
 "use client"
 
 import dynamic from "next/dynamic"
-import { useMemo } from "react"
-import { Bot, Building2, ChartLine, Inbox, LayoutList, PlugZap, Workflow } from "lucide-react"
+import { useMemo, useState } from "react"
+import { ListFilter } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { Button, INPUT, Page, TabBar } from "../ui"
 import { shiftDate, todayLocal, useSocialData, useSocialScope, type SocialScope } from "./social-api"
-import { ErrorState, Loading, PLATFORM_LABEL, Select } from "./social-ui"
+import { ErrorState, Loading, Notice, PLATFORM_LABEL, Select } from "./social-ui"
 
 export type ScopesResult = {
   result: {
@@ -27,14 +28,14 @@ const AutomationsTab = dynamic(() => import("./tabs/automations-tab").then((mod)
 const ConnectionsTab = dynamic(() => import("./tabs/connections-tab").then((mod) => mod.ConnectionsTab), { loading: tabFallback })
 const AiTab = dynamic(() => import("./tabs/ai-tab").then((mod) => mod.AiTab), { loading: tabFallback })
 
-const TABS = [
-  { id: "agency", label: "Agencia", icon: Building2 },
-  { id: "analytics", label: "Analítica", icon: ChartLine },
-  { id: "content", label: "Contenido", icon: LayoutList },
-  { id: "inbox", label: "Bandeja", icon: Inbox },
-  { id: "automations", label: "Automatizaciones", icon: Workflow },
-  { id: "ai", label: "Análisis con IA", icon: Bot },
-  { id: "connections", label: "Conexiones", icon: PlugZap },
+const TABS: Array<{ id: string; label: string }> = [
+  { id: "agency", label: "Agencia" },
+  { id: "analytics", label: "Analítica" },
+  { id: "content", label: "Contenido" },
+  { id: "inbox", label: "Bandeja" },
+  { id: "automations", label: "Automatizaciones" },
+  { id: "ai", label: "Análisis con IA" },
+  { id: "connections", label: "Conexiones" },
 ]
 
 const PERIODS = [
@@ -69,28 +70,19 @@ export function SocialModule() {
   // anterior antes de permitir otra acción (especialmente enviar respuestas).
   const scopeKey = JSON.stringify(scope)
 
+  const [showFilters, setShowFilters] = useState(false)
+  const extraFilters = [selected.project, selected.platform, selected.account].filter(Boolean).length
+  const extra = cn(!showFilters && "hidden sm:block")
+
   return (
-    <div className="flex h-full min-w-0 flex-1 flex-col bg-[#0a0a0a] text-white">
-      <div className="border-b border-white/[0.06] px-4 pt-4 sm:px-6">
-        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold">Gestión social</h1>
-            <p className="text-xs text-[#a3a3a3]">Exclusivo de administradores globales · datos locales sincronizados desde Zernio</p>
-          </div>
-          <div className="flex flex-wrap items-end gap-2">
-            <Select label="Cliente" value={selected.client} onChange={(value) => update({ client: value || null })}
-              options={[{ value: "", label: "Todos (agencia)" }, ...options.clients.map((client) => ({ value: client.id, label: client.name }))]} />
-            <Select label="Proyecto" value={selected.project} onChange={(value) => update({ project: value || null })}
-              options={[{ value: "", label: "Todos" }, ...options.projects.map((project) => ({ value: project.id, label: project.name }))]} />
-            {selected.project && (
-              <Select label="Proyecto significa" value={selected.mode} onChange={(value) => update({ mode: value === "accounts" ? "accounts" : null })}
-                options={[{ value: "attributed", label: "Contenido atribuido" }, { value: "accounts", label: "Cuentas vinculadas" }]} />
-            )}
-            <Select label="Plataforma" value={selected.platform} onChange={(value) => update({ platform: value || null })}
-              options={[{ value: "", label: "Todas" }, ...options.platforms.map((platform) => ({ value: platform, label: PLATFORM_LABEL[platform] ?? platform }))]} />
-            <Select label="Cuenta" value={selected.account} onChange={(value) => update({ account: value || null })}
-              options={[{ value: "", label: "Todas" }, ...options.accounts.map((account) => ({ value: account.id, label: `@${account.username ?? account.id.slice(0, 6)}` }))]} />
-            <Select label="Período" value={period} onChange={(value) => {
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-[#0a0a0a] text-sys-strong">
+      <div className="shrink-0 border-b border-sys-line">
+        <div className="mx-auto w-full max-w-6xl px-4 pt-4 sm:px-6 sm:pt-5">
+          <h1 className="text-xl font-semibold">Gestión social</h1>
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center" role="group" aria-label="Filtros">
+            <Select inline label="Cliente" value={selected.client} onChange={(value) => update({ client: value || null })}
+              options={[{ value: "", label: "Todos los clientes" }, ...options.clients.map((client) => ({ value: client.id, label: client.name }))]} />
+            <Select inline label="Período" value={period} onChange={(value) => {
               if (value === "custom") {
                 update({ period: "custom", from: scope.from, to: scope.to })
                 return
@@ -99,38 +91,36 @@ export function SocialModule() {
             }} options={PERIODS} />
             {period === "custom" && (
               <>
-                <label className="flex flex-col gap-1 text-[11px] text-[#a3a3a3]">Desde
-                  <input type="date" value={scope.from} max={scope.to} onChange={(event) => update({ from: event.target.value || null })}
-                    className="h-8 rounded-md border border-white/10 bg-[#141414] px-2 text-sm text-white/85" />
-                </label>
-                <label className="flex flex-col gap-1 text-[11px] text-[#a3a3a3]">Hasta
-                  <input type="date" value={scope.to} min={scope.from} onChange={(event) => update({ to: event.target.value || null })}
-                    className="h-8 rounded-md border border-white/10 bg-[#141414] px-2 text-sm text-white/85" />
-                </label>
+                <input type="date" aria-label="Desde" value={scope.from} max={scope.to} onChange={(event) => update({ from: event.target.value || null })} className={cn(INPUT, "h-8 py-0 sm:w-36 [@media(pointer:coarse)]:h-10")} />
+                <input type="date" aria-label="Hasta" value={scope.to} min={scope.from} onChange={(event) => update({ to: event.target.value || null })} className={cn(INPUT, "h-8 py-0 sm:w-36 [@media(pointer:coarse)]:h-10")} />
               </>
             )}
+            <Button className="col-span-2 sm:hidden" aria-expanded={showFilters} onClick={() => setShowFilters((value) => !value)}>
+              <ListFilter className="h-3.5 w-3.5" aria-hidden /> {showFilters ? "Menos filtros" : "Más filtros"}{extraFilters > 0 && ` (${extraFilters})`}
+            </Button>
+            <Select inline className={extra} label="Proyecto" value={selected.project} onChange={(value) => update({ project: value || null })}
+              options={[{ value: "", label: "Todos los proyectos" }, ...options.projects.map((project) => ({ value: project.id, label: project.name }))]} />
+            {selected.project && (
+              <Select inline className={extra} label="Qué se cuenta del proyecto" value={selected.mode} onChange={(value) => update({ mode: value === "accounts" ? "accounts" : null })}
+                options={[{ value: "attributed", label: "Contenido atribuido" }, { value: "accounts", label: "Cuentas vinculadas" }]} />
+            )}
+            <Select inline className={extra} label="Plataforma" value={selected.platform} onChange={(value) => update({ platform: value || null })}
+              options={[{ value: "", label: "Todas las redes" }, ...options.platforms.map((platform) => ({ value: platform, label: PLATFORM_LABEL[platform] ?? platform }))]} />
+            <Select inline className={extra} label="Cuenta" value={selected.account} onChange={(value) => update({ account: value || null })}
+              options={[{ value: "", label: "Todas las cuentas" }, ...options.accounts.map((account) => ({ value: account.id, label: `@${account.username ?? account.id.slice(0, 6)}` }))]} />
           </div>
+          <TabBar label="Secciones de gestión social" items={TABS} value={tab} onChange={(id) => update({ tab: id === "agency" ? null : id })} className="mt-2 border-b-0 [&>button]:mb-0" />
         </div>
-        <nav className="-mb-px flex gap-1 overflow-x-auto" aria-label="Secciones de gestión social">
-          {TABS.map((item) => (
-            <button key={item.id} onClick={() => update({ tab: item.id === "agency" ? null : item.id })}
-              aria-current={tab === item.id ? "page" : undefined}
-              className={cn("flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-sm transition-colors",
-                tab === item.id ? "border-white text-white" : "border-transparent text-[#a3a3a3] hover:text-white/80")}>
-              <item.icon className="h-4 w-4" /> {item.label}
-            </button>
-          ))}
-        </nav>
       </div>
-      <div className="flex-1 overflow-auto px-4 py-4 sm:px-6">
-        {scopes.loading && !scopes.data && <Loading label="Cargando alcance" />}
+      <Page>
+        {scopes.loading && !scopes.data && <Loading label="Cargando cuentas" />}
         <ErrorState error={scopes.error} onRetry={scopes.reload} />
         {scopes.data && (
           <>
             {scopes.data.result.unassigned.accounts > 0 && tab !== "connections" && (
-              <p className="mb-3 rounded-md border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs text-amber-200">
-                Hay {scopes.data.result.unassigned.accounts} cuenta(s) sin cliente asignado: no entran en analítica ni bandeja hasta asignarlas en Conexiones.
-              </p>
+              <Notice tone="warn" className="mb-5" action={<Button onClick={() => update({ tab: "connections" })}>Ir a Conexiones</Button>}>
+                {scopes.data.result.unassigned.accounts === 1 ? "Hay 1 cuenta sin cliente asignado: no entra" : `Hay ${scopes.data.result.unassigned.accounts} cuentas sin cliente asignado: no entran`} en analítica ni bandeja.
+              </Notice>
             )}
             {tab === "agency" && <AgencyTab scope={scope} scopes={scopes.data.result} />}
             {tab === "analytics" && <AnalyticsTab scope={scope} scopes={scopes.data.result} />}
@@ -141,7 +131,7 @@ export function SocialModule() {
             {tab === "connections" && <ConnectionsTab scope={scope} scopes={scopes.data.result} onScopesChanged={scopes.reload} />}
           </>
         )}
-      </div>
+      </Page>
     </div>
   )
 }

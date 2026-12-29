@@ -3,7 +3,8 @@
 import { useMemo } from "react"
 import { diffDateKeys, formatRelativeDateKey, getLocalDateKey } from "@/lib/sistema/task-deadlines"
 import type { TaskWithProject } from "@/lib/sistema/hooks/useAllTasks"
-import { EmptyState, ListViewLayout, TaskList, TaskListRow } from "./task-list-row"
+import { EmptyState } from "@/components/sistema/ui"
+import { ListViewLayout, TaskList, TaskListRow } from "./task-list-row"
 
 interface CompletedViewProps {
   tasks: TaskWithProject[]
@@ -34,7 +35,7 @@ export function CompletedView({ tasks, onTaskClick, onToggleComplete }: Complete
 
   return (
     <ListViewLayout title="Completadas" subtitle={total === 1 ? "1 tarea" : `${total} tareas`}>
-      {groups.length === 0 && <EmptyState>Todavía no hay tareas completadas.</EmptyState>}
+      {groups.length === 0 && <EmptyState title="Todavía no hay tareas completadas" description="Cuando marques una con el tilde, queda acá y la podés reabrir." />}
       {groups.map(({ label, items }) => (
         <TaskList
           key={label}

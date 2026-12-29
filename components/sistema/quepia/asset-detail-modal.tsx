@@ -1,17 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import {
-    X,
-    MessageSquare,
-    CheckCircle2,
-    AlertCircle,
-    Send,
-    Maximize2,
-    Minimize2,
-    GitCompare,
-    Download,
-} from "lucide-react"
+import { Download, MessageSquare, X } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 import {
     isExternalAssetSource,
@@ -26,7 +16,7 @@ import VersionComparison, { comparableVersions } from "./version-comparison"
 import { useToast } from "@/components/ui/toast-provider"
 import { currentVersionOf } from "@/lib/sistema/hooks/useAssets"
 import { useAnnotationDraft } from "@/lib/sistema/hooks/useAnnotationDraft"
-import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
+import { useDialog } from "@/lib/sistema/hooks/useDialog"
 import { getAnnotations, createAnnotation, resolveAnnotation } from "@/lib/sistema/actions/assets"
 import {
     type AssetWithVersions,
@@ -34,9 +24,18 @@ import {
     type FeedbackType,
     FEEDBACK_TYPE_LABELS,
     FEEDBACK_TYPE_COLORS,
+    type ApprovalStatus,
     APPROVAL_STATUS_LABELS,
-    APPROVAL_STATUS_COLORS
 } from "@/types/sistema"
+import { Button, EmptyState, IconButton, INPUT, Loading, Segmented, Status, type Tone } from "@/components/sistema/ui"
+
+export const STATUS_TONES: Record<ApprovalStatus, Tone> = {
+    pending_review: "warn",
+    changes_requested: "danger",
+    approved_internal: "default",
+    approved_final: "ok",
+    published: "dim",
+}
 
 interface AssetDetailModalProps {
     asset: AssetWithVersions
@@ -69,7 +68,7 @@ export function AssetDetailModal({
     const [showComparison, setShowComparison] = useState(false)
     const canCompare = comparableVersions(asset.versions).length > 1
 
-    useEscapeLayer(isOpen, onClose)
+    const dialogRef = useDialog<HTMLDivElement>(isOpen, onClose)
 
     useEffect(() => {
         if (!isOpen || !activeVersionId) return
@@ -141,257 +140,175 @@ export function AssetDetailModal({
         ? toGoogleDrivePreviewUrl(sourcePath || originalUrl) || originalUrl
         : (sourcePath || originalUrl)
 
-    // Group annotations
-    const activeAnnotations = annotations
-    const pendingReview = activeAnnotations.filter(a => !a.resolved)
-    const resolved = activeAnnotations.filter(a => a.resolved)
+    const pending = annotations.filter(a => !a.resolved)
+    const resolved = annotations.filter(a => a.resolved)
+    const renderNote = (ann: Annotation) => (
+        <AnnotationItem
+            key={ann.id}
+            annotation={ann}
+            isSelected={selectedAnnotationId === ann.id}
+            onSelect={() => setSelectedAnnotationId(ann.id)}
+            onResolve={() => handleResolveToggle(ann)}
+        />
+    )
 
     return (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 backdrop-blur-sm">
-            <div className="relative w-full h-full flex flex-col md:flex-row overflow-hidden">
-
-                {/* Main Canvas Area */}
-                <div className="flex-1 relative bg-[#050505] flex flex-col">
-                    {/* Header Overlay */}
-                    <div className="absolute top-0 left-0 right-0 p-4 z-10 flex items-center justify-between bg-gradient-to-b from-black/80 to-transparent pointer-events-none">
-                        <div className="pointer-events-auto flex items-center gap-3">
-                            <button onClick={onClose} className="p-2 bg-black/50 hover:bg-white/10 rounded-full text-white transition-colors">
-                                <X className="w-5 h-5" />
-                            </button>
-                            <div>
-                                <h2 className="text-white font-medium text-lg drop-shadow-md">{asset.nombre}</h2>
-                                <div className="flex items-center gap-2">
-                                    <span className="text-xs text-white/60 bg-black/40 px-2 py-0.5 rounded">v{activeVersion.version_number}</span>
-                                    <span
-                                        className="text-[10px] px-1.5 py-0.5 rounded font-medium"
-                                        style={{
-                                            backgroundColor: APPROVAL_STATUS_COLORS[asset.approval_status] + '30',
-                                            color: APPROVAL_STATUS_COLORS[asset.approval_status] // Use 100% opacity color for text
-                                        }}
-                                    >
-                                        {APPROVAL_STATUS_LABELS[asset.approval_status]}
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="pointer-events-auto flex items-center gap-2">
-                            {asset.versions && asset.versions.length > 1 && (
-                                <>
-                                    {canCompare && <button
-                                        onClick={() => setShowComparison(true)}
-                                        className="flex items-center gap-1.5 px-3 py-1.5 bg-black/50 hover:bg-white/10 rounded-lg text-white/70 hover:text-white transition-colors border border-white/10 text-xs"
-                                        title="Comparar versiones"
-                                    >
-                                        <GitCompare className="w-3.5 h-3.5" />
-                                        Comparar
-                                    </button>}
-                                    <div className="bg-black/50 rounded-lg p-1 flex items-center gap-1 border border-white/10">
-                                        {asset.versions.map(v => (
-                                            <button
-                                                key={v.id}
-                                                onClick={() => setActiveVersionId(v.id)}
-                                                className={cn(
-                                                    "px-2 py-1 text-xs rounded hover:bg-white/10 transition-colors",
-                                                    v.id === activeVersionId ? "bg-quepia-cyan/20 text-quepia-cyan font-medium" : "text-white/60"
-                                                )}
-                                            >
-                                                v{v.version_number}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </>
-                            )}
-                            <button
-                                onClick={() => {
-                                    if (!originalUrl) return
-
-                                    if (isExternalSource) {
-                                        window.open(sourcePath || originalUrl, "_blank", "noopener,noreferrer")
-                                        return
-                                    }
-
-                                    const link = document.createElement("a")
-                                    link.href = originalUrl
-                                    link.download = activeVersion.original_filename || asset.nombre
-                                    link.target = "_blank"
-                                    document.body.appendChild(link)
-                                    link.click()
-                                    document.body.removeChild(link)
-                                }}
-                                className="flex items-center gap-1.5 px-3 py-1.5 bg-black/50 hover:bg-white/10 rounded-lg text-white/70 hover:text-white transition-colors border border-white/10 text-xs"
-                                title="Descargar"
-                            >
-                                <Download className="w-3.5 h-3.5" />
-                                Descargar
-                            </button>
-                            <button
-                                onClick={() => setShowSidebar(!showSidebar)}
-                                className="p-2 bg-black/50 hover:bg-white/10 rounded-lg text-white/70 hover:text-white transition-colors border border-white/10"
-                                title={showSidebar ? "Ocultar panel" : "Ver panel"}
-                            >
-                                {showSidebar ? <Maximize2 className="w-4 h-4" /> : <Minimize2 className="w-4 h-4" />}
-                            </button>
-                        </div>
-                    </div>
-
-                    <div className="flex-1 w-full h-full relative bg-black flex items-center justify-center">
-                        {isImage ? (
-                            <AnnotationCanvasWrapper
-                                imageUrl={previewUrl}
-                                annotations={annotations.filter(ann => ann.x_percent >= 0 && ann.y_percent >= 0)}
-                                onAddAnnotation={startNote}
-                                onSelectAnnotation={(ann) => {
-                                    setSelectedAnnotationId(ann.id)
-                                    if (!showSidebar) setShowSidebar(true)
-                                }}
-                                selectedAnnotationId={selectedAnnotationId}
-                            />
-                        ) : isVideo ? (
-                            <video
-                                src={previewUrl}
-                                poster={activeVersion.thumbnail_url || undefined}
-                                controls
-                                playsInline
-                                className="w-full h-full object-contain bg-black"
-                            />
-                        ) : shouldUseIframePreview && iframeUrl ? (
-                            <div className="w-full h-full">
-                                <iframe
-                                    src={iframeUrl}
-                                    className="w-full h-full border-0"
-                                    allow="autoplay; fullscreen"
-                                    title="Asset Preview"
-                                />
-                            </div>
-                        ) : (
-                            <div className="w-full h-full flex items-center justify-center flex-col gap-4">
-                                <p className="text-white/50">Vista previa no disponible para este formato</p>
-                                <a
-                                    href={originalUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-quepia-cyan hover:underline"
-                                >
-                                    Abrir archivo original
-                                </a>
-                            </div>
-                        )}
+        <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={asset.nombre} className="fixed inset-0 z-[60] flex flex-col bg-sys-panel">
+            <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-sys-line px-2 py-2 sm:px-3">
+                <div className="flex min-w-0 flex-1 basis-72 items-center gap-2">
+                    <IconButton label="Cerrar" onClick={onClose}><X className="h-4 w-4" /></IconButton>
+                    <div className="flex min-w-0 flex-1 items-baseline gap-3">
+                        <h2 className="truncate text-[15px] font-semibold text-sys-strong">{asset.nombre}</h2>
+                        <Status tone={STATUS_TONES[asset.approval_status]} className="shrink-0">{APPROVAL_STATUS_LABELS[asset.approval_status]}</Status>
                     </div>
                 </div>
 
-                {/* Right Sidebar */}
+                <div className="flex w-full items-center gap-1 sm:w-auto">
+                    <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+                        {asset.versions && asset.versions.length > 1 ? (
+                            <>
+                                <Segmented
+                                    label="Versión"
+                                    className="shrink-0"
+                                    items={asset.versions.map(v => ({ id: v.id, label: `v${v.version_number}` }))}
+                                    value={activeVersionId}
+                                    onChange={setActiveVersionId}
+                                />
+                                {canCompare && <Button variant="ghost" className="px-2.5" onClick={() => setShowComparison(true)}>Comparar</Button>}
+                            </>
+                        ) : <span className="px-2 text-[12px] tabular-nums text-sys-dim">v{activeVersion.version_number}</span>}
+                    </div>
+                    <IconButton
+                        label="Descargar"
+                        onClick={() => {
+                            if (!originalUrl) return
+
+                            if (isExternalSource) {
+                                window.open(sourcePath || originalUrl, "_blank", "noopener,noreferrer")
+                                return
+                            }
+
+                            const link = document.createElement("a")
+                            link.href = originalUrl
+                            link.download = activeVersion.original_filename || asset.nombre
+                            link.target = "_blank"
+                            document.body.appendChild(link)
+                            link.click()
+                            document.body.removeChild(link)
+                        }}
+                    >
+                        <Download className="h-4 w-4" />
+                    </IconButton>
+                    <Button variant="ghost" className="px-2.5" aria-expanded={showSidebar} onClick={() => setShowSidebar(!showSidebar)}>
+                        <MessageSquare className="h-4 w-4" />
+                        Notas
+                        {pending.length > 0 && <span className="tabular-nums text-sys-dim">{pending.length}</span>}
+                    </Button>
+                </div>
+            </header>
+
+            <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+                <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-[#050505]">
+                    {isImage ? (
+                        <AnnotationCanvasWrapper
+                            imageUrl={previewUrl}
+                            annotations={annotations.filter(ann => ann.x_percent >= 0 && ann.y_percent >= 0)}
+                            onAddAnnotation={startNote}
+                            onSelectAnnotation={(ann) => {
+                                setSelectedAnnotationId(ann.id)
+                                if (!showSidebar) setShowSidebar(true)
+                            }}
+                            selectedAnnotationId={selectedAnnotationId}
+                        />
+                    ) : isVideo ? (
+                        <video
+                            src={previewUrl}
+                            poster={activeVersion.thumbnail_url || undefined}
+                            controls
+                            playsInline
+                            className="h-full w-full object-contain"
+                        />
+                    ) : shouldUseIframePreview && iframeUrl ? (
+                        <iframe
+                            src={iframeUrl}
+                            className="h-full w-full border-0"
+                            allow="autoplay; fullscreen"
+                            title={`Vista previa de ${asset.nombre}`}
+                        />
+                    ) : (
+                        <EmptyState
+                            title="Este formato no tiene vista previa"
+                            action={<a href={originalUrl} target="_blank" rel="noopener noreferrer" className="text-[13px] text-sys-accent hover:underline">Abrir el archivo original</a>}
+                        />
+                    )}
+                </div>
+
                 {showSidebar && (
-                    <div className="w-full md:w-[350px] bg-[#111] border-l border-white/10 flex flex-col h-[50vh] md:h-full shadow-2xl z-20">
-                        <div className="p-4 border-b border-white/10 flex items-center justify-between">
-                            <h3 className="text-white font-medium flex items-center gap-2">
-                                <MessageSquare className="w-4 h-4 text-quepia-cyan" />
-                                Comentarios
+                    <aside aria-label="Notas" className="flex h-[42svh] w-full shrink-0 flex-col border-t border-sys-line md:h-auto md:w-[340px] md:border-l md:border-t-0">
+                        <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 pl-4 pr-2">
+                            <h3 className="text-[13px] font-semibold text-sys-strong">
+                                Notas {pending.length > 0 && <span className="ml-1 font-normal tabular-nums text-sys-dim">{pending.length}</span>}
                             </h3>
-                            {!draft && (
-                                <button type="button" onClick={() => startNote(-1, -1)} className="text-xs text-quepia-cyan hover:underline">
-                                    Comentario general
-                                </button>
-                            )}
+                            {!draft && <Button variant="ghost" className="px-2" onClick={() => startNote(-1, -1)}>Comentario general</Button>}
                         </div>
 
-                        <div className="flex-1 overflow-y-auto p-4 space-y-6">
-                            {/* Creation Form */}
+                        <div className="min-h-0 flex-1 overflow-y-auto pb-4">
                             {draft && (
-                                <div className="bg-white/[0.05] border border-quepia-cyan/50 rounded-lg p-3 animate-in slide-in-from-right-2 fade-in duration-200">
-                                    <div className="flex items-center justify-between mb-2">
-                                        <span className="text-xs font-medium text-white/70">{draft.x < 0 ? "Comentario general" : "Nota en la imagen"}</span>
-                                        <button type="button" aria-label="Descartar nota" onClick={() => setDraft(null)} className="text-white/30 hover:text-white">
-                                            <X className="w-3 h-3" />
-                                        </button>
+                                <div className="space-y-3 border-y border-sys-line px-4 py-3">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[13px] font-medium text-sys-strong">{draft.x < 0 ? "Comentario general" : "Nota en la imagen"}</span>
+                                        <IconButton label="Descartar nota" className="-mr-2" onClick={() => setDraft(null)}><X className="h-4 w-4" /></IconButton>
                                     </div>
-
-                                    <div className="space-y-3">
-                                        <div>
-                                            <label className="text-[10px] text-white/40 mb-1 block">Tipo de comentario</label>
-                                            <select
-                                                value={draft.type}
-                                                onChange={(e) => setDraft({ ...draft, type: e.target.value as FeedbackType })}
-                                                className="w-full bg-black/40 border border-white/10 rounded px-2 py-1.5 text-xs text-white/80 outline-none focus:border-quepia-cyan"
-                                            >
-                                                {(Object.entries(FEEDBACK_TYPE_LABELS) as [FeedbackType, string][]).map(([key, label]) => (
-                                                    <option key={key} value={key}>{label}</option>
-                                                ))}
-                                            </select>
-                                        </div>
-
-                                        <textarea
-                                            value={draft.content}
-                                            onChange={(e) => setDraft({ ...draft, content: e.target.value })}
-                                            placeholder="Escribí tu comentario"
-                                            autoFocus
-                                            className="w-full bg-black/40 border border-white/10 rounded px-3 py-2 text-sm text-white placeholder:text-white/20 min-h-[80px] outline-none focus:border-quepia-cyan resize-none"
-                                        />
-
-                                        <div className="flex justify-end pt-1">
-                                            <button
-                                                onClick={handleSaveAnnotation}
-                                                disabled={!draft.content.trim() || submitting}
-                                                className="bg-quepia-cyan text-black text-xs font-semibold px-4 py-2 rounded-md hover:bg-quepia-cyan/90 disabled:opacity-50 flex items-center gap-2"
-                                            >
-                                                {submitting ? "Guardando..." : "Guardar nota"}
-                                                {!submitting && <Send className="w-3 h-3" />}
-                                            </button>
-                                        </div>
+                                    <textarea
+                                        aria-label="Comentario"
+                                        value={draft.content}
+                                        onChange={(e) => setDraft({ ...draft, content: e.target.value })}
+                                        placeholder="Escribí tu comentario"
+                                        autoFocus
+                                        rows={3}
+                                        className={cn(INPUT, "resize-y leading-5")}
+                                    />
+                                    <div className="flex items-center gap-2">
+                                        <select
+                                            aria-label="Tipo de comentario"
+                                            value={draft.type}
+                                            onChange={(e) => setDraft({ ...draft, type: e.target.value as FeedbackType })}
+                                            className={cn(INPUT, "min-w-0 flex-1")}
+                                        >
+                                            {(Object.entries(FEEDBACK_TYPE_LABELS) as [FeedbackType, string][]).map(([key, label]) => (
+                                                <option key={key} value={key}>{label}</option>
+                                            ))}
+                                        </select>
+                                        <Button variant="primary" onClick={handleSaveAnnotation} disabled={!draft.content.trim()} loading={submitting}>Guardar nota</Button>
                                     </div>
                                 </div>
                             )}
 
-                            {/* List - Pending */}
-                            {pendingReview.length > 0 && (
-                                <div className="space-y-3">
-                                    {pendingReview.map(ann => (
-                                        <AnnotationItem
-                                            key={ann.id}
-                                            annotation={ann}
-                                            isSelected={selectedAnnotationId === ann.id}
-                                            onSelect={() => setSelectedAnnotationId(ann.id)}
-                                            onResolve={() => handleResolveToggle(ann)}
-                                        />
-                                    ))}
-                                </div>
-                            )}
+                            {pending.length > 0 && <ul className="divide-y divide-sys-line">{pending.map(renderNote)}</ul>}
 
-                            {/* List - Resolved */}
                             {resolved.length > 0 && (
-                                <div className="space-y-3 pt-4 border-t border-white/5">
-                                    <h4 className="text-xs font-semibold text-white/30 uppercase tracking-wider mb-2">Resueltos</h4>
-                                    {resolved.map(ann => (
-                                        <AnnotationItem
-                                            key={ann.id}
-                                            annotation={ann}
-                                            isSelected={selectedAnnotationId === ann.id}
-                                            onSelect={() => setSelectedAnnotationId(ann.id)}
-                                            onResolve={() => handleResolveToggle(ann)}
-                                        />
-                                    ))}
-                                </div>
+                                <>
+                                    <h4 className="border-t border-sys-line px-4 pb-1 pt-4 text-[12px] text-sys-dim">Resueltas <span className="tabular-nums">{resolved.length}</span></h4>
+                                    <ul className="divide-y divide-sys-line">{resolved.map(renderNote)}</ul>
+                                </>
                             )}
 
-                            {!activeNotes && <p className="text-xs text-white/40">Cargando notas…</p>}
+                            {!activeNotes && <Loading label="Cargando notas" />}
                             {activeNotes === "error" && (
-                                <p role="alert" className="text-xs text-red-300">
+                                <p role="alert" className="px-4 py-3 text-[13px] text-sys-danger">
                                     No se pudieron cargar las notas.{" "}
                                     <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Reintentar</button>
                                 </p>
                             )}
 
                             {!draft && Array.isArray(activeNotes) && annotations.length === 0 && (
-                                <div className="text-center py-10 text-white/20">
-                                    <div className="w-12 h-12 rounded-full bg-white/5 mx-auto flex items-center justify-center mb-3">
-                                        <AlertCircle className="w-6 h-6 opacity-30" />
-                                    </div>
-                                    <p className="text-sm">Sin anotaciones</p>
-                                    <p className="text-xs mt-1 max-w-[200px] mx-auto opacity-60">{isImage ? "Hacé clic en la imagen para marcar un punto o dejá un comentario general." : "Dejá un comentario general sobre este archivo."}</p>
-                                </div>
+                                <EmptyState
+                                    title="Sin notas en esta versión"
+                                    description={isImage ? "Tocá la imagen para marcar un punto o dejá un comentario general." : "Dejá un comentario general sobre este archivo."}
+                                />
                             )}
                         </div>
-                    </div>
+                    </aside>
                 )}
             </div>
 
@@ -418,55 +335,23 @@ function AnnotationItem({
     onSelect: () => void,
     onResolve: () => void
 }) {
-    const color = FEEDBACK_TYPE_COLORS[annotation.feedback_type]
-
     return (
-        <div
-            onClick={onSelect}
-            className={cn(
-                "p-3 rounded-lg border transition-all cursor-pointer group relative",
-                isSelected
-                    ? "bg-white/[0.08] border-quepia-cyan/30"
-                    : "bg-white/[0.02] border-white/[0.06] hover:bg-white/[0.04]",
-                annotation.resolved && "opacity-50 hover:opacity-100"
-            )}
-            style={isSelected ? { borderLeft: `3px solid ${color}` } : { borderLeft: `3px solid transparent` }}
-        >
-            <div className="flex items-start gap-2 mb-1">
-                <span
-                    className="w-2 h-2 rounded-full mt-1.5 shrink-0"
-                    style={{ backgroundColor: color }}
-                />
-                <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-white/90 truncate">
-                            {FEEDBACK_TYPE_LABELS[annotation.feedback_type]}
-                        </span>
-                        <span className="text-[10px] text-white/30">
-                            {new Date(annotation.created_at).toLocaleString("es-AR", { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Cordoba' })}
-                        </span>
-                    </div>
-                </div>
-            </div>
-
-            <p className="text-sm text-white/70 pl-4 break-words leading-relaxed">
+        <li className={cn("relative px-4 py-3 transition-colors", isSelected ? "bg-sys-line/60" : "hover:bg-sys-line/30")}>
+            {/* El botón cubre la fila: marca la nota en la imagen. */}
+            <button type="button" aria-pressed={isSelected} onClick={onSelect} className="flex w-full items-center gap-2 text-left text-[12px] text-sys-dim after:absolute after:inset-0">
+                {/* Mismo color que el punto sobre la imagen. */}
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: FEEDBACK_TYPE_COLORS[annotation.feedback_type] }} />
+                <span className="min-w-0 flex-1 truncate">{FEEDBACK_TYPE_LABELS[annotation.feedback_type]}</span>
+                <span className="shrink-0 tabular-nums">
+                    {new Date(annotation.created_at).toLocaleString("es-AR", { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Argentina/Cordoba' })}
+                </span>
+            </button>
+            <p className={cn("mt-1 whitespace-pre-line break-words text-[13px] leading-5", annotation.resolved ? "text-sys-dim" : "text-sys-strong")}>
                 {annotation.contenido}
             </p>
-
-            <div className="flex items-center justify-end mt-2 pt-2 border-t border-white/[0.03] gap-2">
-                <button
-                    onClick={(e) => { e.stopPropagation(); onResolve() }}
-                    className={cn(
-                        "text-[10px] flex items-center gap-1 px-2 py-1 rounded transition-colors",
-                        annotation.resolved
-                            ? "bg-white/10 text-white/60 hover:text-white"
-                            : "bg-green-500/10 text-green-400 hover:bg-green-500/20"
-                    )}
-                >
-                    <CheckCircle2 className="w-3 h-3" />
-                    {annotation.resolved ? "Reabrir" : "Resolver"}
-                </button>
-            </div>
-        </div>
+            <Button variant="ghost" className="relative -ml-2 mt-1 h-7 px-2 text-[12px]" onClick={onResolve}>
+                {annotation.resolved ? "Reabrir" : "Resolver"}
+            </Button>
+        </li>
     )
 }

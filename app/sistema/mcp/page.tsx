@@ -3,7 +3,6 @@ import { redirect } from "next/navigation"
 import {
   AlertTriangle,
   CheckCircle2,
-  History,
 } from "lucide-react"
 import { McpShell } from "@/components/sistema/mcp/mcp-shell"
 import { OAuthLifecycleList } from "@/components/sistema/mcp/oauth-lifecycle-list"
@@ -78,7 +77,6 @@ export default async function McpControlPage({
 
   return (
     <McpShell
-      eyebrow="Seguridad"
       title="Conexiones MCP"
       description="Aplicaciones que trabajan en Quepia en tu nombre. Cada persona ve y corta las suyas."
     >
@@ -92,16 +90,16 @@ export default async function McpControlPage({
         </StatusCard>
       ) : null}
 
-      <p className={`text-sm text-white/55 ${notice ? "mt-4" : ""}`}>
+      <p className={`text-[13px] text-sys-soft ${notice ? "mt-4" : ""}`}>
         Entraste como {session.user.email ?? session.user.id}. Lo que cargan las
         aplicaciones se aplica al instante:{" "}
         <Link
           href="/sistema/mcp/actividad"
-          className="inline-flex items-center gap-1 text-quepia-cyan underline underline-offset-4 hover:text-[#63efed]"
+          className="text-sys-accent underline underline-offset-4"
         >
-          <History className="h-3.5 w-3.5" aria-hidden="true" />
           revisar y anular lo registrado
         </Link>
+        .
       </p>
 
       <OAuthLifecycleList lifecycle={lifecycle} />
@@ -118,7 +116,6 @@ function LifecycleError({
 }) {
   return (
     <McpShell
-      eyebrow="Seguridad"
       title="Conexiones MCP"
       description="No se muestran conexiones hasta poder verificar tu acceso."
     >

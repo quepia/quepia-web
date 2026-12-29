@@ -509,9 +509,9 @@ export function KanbanBoard({
             )}
 
             {loaded && loadError && (
-                <div role="alert" className="flex items-center gap-3 border-b border-white/[0.06] px-4 py-2 text-xs text-white/60 sm:px-6">
+                <div role="alert" className="flex items-center gap-3 border-b border-sys-line px-4 py-2 text-xs text-sys-soft sm:px-6">
                     <span>No se pudo actualizar. {loadError} Estás viendo la última versión cargada.</span>
-                    <button type="button" onClick={() => { void refresh() }} className="rounded border border-white/15 px-2 py-1 text-white hover:bg-white/10">
+                    <button type="button" onClick={() => { void refresh() }} className="rounded border border-sys-line px-2 py-1 text-sys-strong hover:bg-sys-line/60">
                         Reintentar
                     </button>
                 </div>
@@ -524,7 +524,7 @@ export function KanbanBoard({
                         <button
                             type="button"
                             onClick={() => { void refresh() }}
-                            className="rounded-lg border border-white/15 px-4 py-2 text-sm text-white hover:bg-white/10"
+                            className="rounded-lg border border-sys-line px-4 py-2 text-sm text-sys-strong hover:bg-sys-line/60"
                         >
                             Volver a intentar
                         </button>

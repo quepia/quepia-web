@@ -1,9 +1,9 @@
 "use client"
 
 import { useRef, useState } from "react"
-import { Bot, Check, FlaskConical, Lightbulb, ListChecks, OctagonAlert, Square, X } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 import { formatDateTime, socialFetch, useSocialData, SocialApiError } from "../social-api"
+import { INPUT, SURFACE } from "../../ui"
 import { Button, ErrorState, Loading, Panel } from "../social-ui"
 import type { TabProps } from "../social-module"
 
@@ -23,6 +23,9 @@ const SUGGESTED = [
   "¿Qué cuentas requieren atención y qué datos faltan para sacar conclusiones?",
   "¿Qué hipótesis conviene probar en el próximo calendario de contenido?",
 ]
+
+const RUN_LABEL: Record<string, string> = { completed: "Listo", failed: "Falló", cancelled: "Cancelado", running: "En curso" }
+const REVIEW_LABEL: Record<string, string> = { accepted: "Aceptar", rejected: "Descartar", done: "Hecho" }
 
 const OP_LABEL: Record<string, string> = {
   coverage: "Cobertura y frescura", compare_periods: "Comparación de períodos", rank_posts: "Ranking", overview: "Resumen",
@@ -61,36 +64,42 @@ export function AiTab({ scope, scopes }: TabProps) {
   }
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
-      <div className="space-y-4">
-        <Panel title="Preguntar sobre las métricas" description="La IA solo consulta la capa de métricas de Quepia (solo lectura). No recibe mensajes directos, notas internas ni credenciales, y no puede publicar, responder ni activar reglas.">
-          <p className="mb-2 text-xs text-[#a3a3a3]">
-            Alcance: <strong className="text-white/75">{clientLabel}</strong>{projectLabel ? ` · proyecto ${projectLabel}` : ""}{accountLabel ? ` · @${accountLabel}` : ""}{scope.platforms?.length ? ` · ${scope.platforms.join(", ")}` : ""} · {scope.from} → {scope.to} · America/Argentina/Cordoba
+    <div className="grid gap-x-8 lg:grid-cols-[minmax(0,1fr)_280px]">
+      <div className="min-w-0">
+        <Panel first title="Preguntar sobre las métricas">
+          <textarea aria-label="Pregunta" value={question} onChange={(event) => setQuestion(event.target.value)} rows={3} maxLength={2000} placeholder="¿Qué querés entender?" className={cn(INPUT, "py-2")} />
+          <p className="mt-1.5 text-[12px] text-sys-dim">
+            Sobre <span className="text-sys-soft">{clientLabel}</span>{projectLabel ? ` · proyecto ${projectLabel}` : ""}{accountLabel ? ` · @${accountLabel}` : ""}{scope.platforms?.length ? ` · ${scope.platforms.join(", ")}` : ""}, del {scope.from} al {scope.to}, hora de Córdoba.
           </p>
-          <textarea value={question} onChange={(event) => setQuestion(event.target.value)} rows={3} maxLength={2000} placeholder="¿Qué querés entender?"
-            className="w-full rounded-md border border-white/10 bg-[#141414] p-2 text-sm text-white/85 outline-none focus:border-white/25" />
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {SUGGESTED.map((text) => (
-              <button key={text} onClick={() => setQuestion(text)} className="rounded-full border border-white/10 px-2.5 py-1 text-xs text-[#a3a3a3] hover:bg-white/[0.05]">{text}</button>
-            ))}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button variant="primary" loading={running} disabled={question.trim().length < 3} onClick={run}>{running ? "Analizando…" : "Analizar"}</Button>
+            {running && <Button variant="ghost" onClick={() => controller.current?.abort()}>Cancelar</Button>}
           </div>
-          <div className="mt-3 flex gap-2">
-            <Button variant="primary" disabled={running || question.trim().length < 3} onClick={run}><Bot className="h-4 w-4" /> {running ? "Analizando…" : "Analizar"}</Button>
-            {running && <Button variant="ghost" onClick={() => controller.current?.abort()}><Square className="h-3.5 w-3.5" /> Cancelar</Button>}
-          </div>
-          {running && <p className="mt-2 text-xs text-[#a3a3a3]">Consultando métricas, comparando y verificando cada cifra contra la evidencia…</p>}
-          <ErrorState error={error} />
+          {running && <p role="status" className="mt-2 text-[12px] text-sys-dim">Consultando métricas, comparando y verificando cada cifra contra la evidencia…</p>}
+          <ErrorState error={error} className="mt-3" />
+          {!openRun && (
+            <>
+              <h3 className="mb-1.5 mt-6 text-[12px] text-sys-dim">Para empezar</h3>
+              <ul className={cn(SURFACE, "divide-y divide-sys-line overflow-hidden")}>
+                {SUGGESTED.map((text) => (
+                  <li key={text}><button type="button" onClick={() => setQuestion(text)} className="min-h-11 w-full px-3 py-2 text-left text-[13px] text-sys-soft transition-colors hover:bg-sys-hover hover:text-sys-strong focus-visible:!outline-offset-[-2px]">{text}</button></li>
+                ))}
+              </ul>
+            </>
+          )}
+          <p className="mt-4 max-w-[75ch] text-[12px] text-sys-dim">La IA solo lee las métricas de Quepia. No recibe mensajes directos, notas internas ni credenciales, y no puede publicar, responder ni activar reglas.</p>
         </Panel>
         {openRun && <AnalysisReport key={openRun} runId={openRun} />}
       </div>
-      <Panel title="Análisis anteriores">
+      <Panel first title="Análisis anteriores" className="border-t border-sys-line pt-6 lg:border-0 lg:pt-0">
         {history.loading && !history.data ? <Loading /> : <ErrorState error={history.error} onRetry={history.reload} />}
-        <ul className="space-y-1">
+        {history.data?.length === 0 && <p className="text-[13px] text-sys-dim">Todavía no hay análisis.</p>}
+        <ul className="-mx-2 space-y-0.5">
           {history.data?.map((row) => (
             <li key={row.id}>
-              <button onClick={() => setOpenRun(row.id)} className={cn("w-full rounded-md px-2 py-1.5 text-left hover:bg-white/[0.04]", openRun === row.id && "bg-white/[0.06]")}>
-                <div className="line-clamp-2 text-sm text-white/80">{row.question}</div>
-                <div className="text-[11px] text-[#a3a3a3]">{formatDateTime(row.started_at)} · {row.actor_name} · {row.status}</div>
+              <button type="button" aria-pressed={openRun === row.id} onClick={() => setOpenRun(row.id)} className={cn("w-full rounded-md px-2 py-2 text-left transition-colors hover:bg-sys-line/60", openRun === row.id && "bg-sys-line/60")}>
+                <span className="line-clamp-2 text-[13px] text-sys-strong">{row.question}</span>
+                <span className="mt-0.5 block text-[12px] text-sys-dim">{formatDateTime(row.started_at)} · {row.actor_name}{row.status !== "completed" && <span className={cn(row.status === "failed" && "text-sys-danger")}> · {RUN_LABEL[row.status] ?? row.status}</span>}</span>
               </button>
             </li>
           ))}
@@ -100,27 +109,27 @@ export function AiTab({ scope, scopes }: TabProps) {
   )
 }
 
-function Section({ title, icon: Icon, items, kind, onRef }: { title: string; icon: typeof Bot; items: Item[]; kind: string; onRef: (seq: number) => void }) {
+function Findings({ title, items, onRef }: { title: string; items: Item[]; onRef: (seq: number) => void }) {
   if (!items.length) return null
   return (
-    <div>
-      <h4 className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-white/85"><Icon className="h-4 w-4 text-[#a3a3a3]" /> {title}</h4>
-      <ul className="space-y-1.5">
+    <section>
+      <h3 className="mb-1.5 text-[13px] font-semibold text-sys-strong">{title}</h3>
+      <ul className="divide-y divide-sys-line border-y border-sys-line">
         {items.map((item, index) => (
-          <li key={index} className={cn("rounded-md border px-3 py-2 text-sm", kind === "finding" ? "border-white/10" : "border-white/[0.05] text-white/75")}>
-            {item.statement}
-            {item.rationale && <div className="mt-1 text-xs text-[#a3a3a3]">Por qué: {item.rationale}</div>}
-            {item.evaluation_metric && <div className="text-xs text-[#a3a3a3]">Cómo evaluarlo: {item.evaluation_metric}</div>}
-            {item.success_criterion && <div className="text-xs text-[#a3a3a3]">Criterio de éxito: {item.success_criterion}</div>}
-            {item.evidence_refs.length > 0 && (
-              <div className="mt-1 flex gap-1">{item.evidence_refs.map((ref) => (
-                <button key={ref} onClick={() => onRef(ref)} className="rounded bg-white/[0.06] px-1.5 text-[11px] text-[#a3a3a3] hover:bg-white/[0.12]">[{ref}]</button>
-              ))}</div>
-            )}
+          <li key={index} className="py-2.5 text-[13px] text-sys-soft">
+            <p className="max-w-[75ch]">
+              {item.statement}
+              {item.evidence_refs.map((ref) => (
+                <button key={ref} type="button" onClick={() => onRef(ref)} aria-label={`Ver evidencia ${ref}`} className="ml-1 rounded px-1 text-[12px] tabular-nums text-sys-accent hover:underline [@media(pointer:coarse)]:px-2 [@media(pointer:coarse)]:py-2">[{ref}]</button>
+              ))}
+            </p>
+            {item.rationale && <p className="mt-1 max-w-[75ch] text-[12px] text-sys-dim">Por qué: {item.rationale}</p>}
+            {item.evaluation_metric && <p className="text-[12px] text-sys-dim">Cómo evaluarlo: {item.evaluation_metric}</p>}
+            {item.success_criterion && <p className="text-[12px] text-sys-dim">Criterio de éxito: {item.success_criterion}</p>}
           </li>
         ))}
       </ul>
-    </div>
+    </section>
   )
 }
 
@@ -143,61 +152,59 @@ function AnalysisReport({ runId }: { runId: string }) {
       setReviewError(failure instanceof SocialApiError ? failure : new SocialApiError(0, "network", "No se pudo guardar. Reintentá."))
     } finally { setReviewing(null) }
   }
+  const followUps = insights.filter((insight) => insight.kind === "recommendation" || insight.kind === "experiment")
   return (
-    <Panel title={run.question} description={`${formatDateTime(run.started_at)} · ${run.actor_name} · modelo ${run.model ?? "—"} · ${run.prompt_version ?? ""} · tokens ${run.input_tokens ?? "—"}/${run.output_tokens ?? "—"}${run.estimated_cost_usd !== null ? ` · USD ${run.estimated_cost_usd}` : " · costo no configurado"}`}>
-      {run.error && <p className="mb-2 text-sm text-red-300">{run.error}</p>}
+    <Panel title={run.question} description={`${formatDateTime(run.started_at)} · ${run.actor_name}`}>
+      {run.error && <p className="mb-3 text-[13px] text-sys-danger">{run.error}</p>}
       {report && (
-        <div className="space-y-4">
-          <div className="rounded-md bg-white/[0.03] p-3 text-sm text-white/80">
-            {report.summary}
-            <div className={cn("mt-1 text-xs", report.data_sufficiency === "suficiente" ? "text-[#a3a3a3]" : "text-amber-300")}>
+        <div className="space-y-6">
+          <div>
+            <p className="max-w-[75ch] text-[13px] leading-6 text-sys-strong">{report.summary}</p>
+            <p className={cn("mt-1 text-[12px]", report.data_sufficiency === "suficiente" ? "text-sys-dim" : "text-sys-warn")}>
               Evidencia {report.data_sufficiency}{report.removed_findings ? ` · ${report.removed_findings} hallazgo(s) retirado(s) por cifras no rastreables` : ""}
-            </div>
+            </p>
           </div>
-          <Section title="Hallazgos (hechos verificables)" icon={ListChecks} items={report.findings} kind="finding" onRef={setEvidenceOpen} />
-          <Section title="Interpretaciones posibles (hipótesis)" icon={Lightbulb} items={report.interpretations} kind="interpretation" onRef={setEvidenceOpen} />
-          <Section title="Limitaciones" icon={OctagonAlert} items={report.limitations} kind="limitation" onRef={setEvidenceOpen} />
-          <Section title="Recomendaciones" icon={Check} items={report.recommendations} kind="recommendation" onRef={setEvidenceOpen} />
-          <Section title="Próximo experimento" icon={FlaskConical} items={report.next_experiments} kind="experiment" onRef={setEvidenceOpen} />
+          <Findings title="Hallazgos (hechos verificables)" items={report.findings} onRef={setEvidenceOpen} />
+          <Findings title="Interpretaciones posibles (hipótesis)" items={report.interpretations} onRef={setEvidenceOpen} />
+          <Findings title="Recomendaciones" items={report.recommendations} onRef={setEvidenceOpen} />
+          <Findings title="Próximo experimento" items={report.next_experiments} onRef={setEvidenceOpen} />
+          <Findings title="Limitaciones" items={report.limitations} onRef={setEvidenceOpen} />
         </div>
       )}
-      {insights.some((insight) => insight.kind === "recommendation" || insight.kind === "experiment") && (
-        <div className="mt-4">
-          <div className="mb-1 text-xs text-[#a3a3a3]">Seguimiento de recomendaciones</div>
-          <ul className="space-y-1 text-xs">
-            {insights.filter((insight) => insight.kind === "recommendation" || insight.kind === "experiment").map((insight) => (
-              <li key={insight.id} className="flex items-center justify-between gap-2">
-                <span className="truncate text-[#a3a3a3]">{insight.statement}</span>
-                <span className="flex shrink-0 gap-1">
+      {followUps.length > 0 && (
+        <section className="mt-6">
+          <h3 className="mb-1.5 text-[13px] font-semibold text-sys-strong">Seguimiento de recomendaciones</h3>
+          <ul className="divide-y divide-sys-line border-y border-sys-line">
+            {followUps.map((insight) => (
+              <li key={insight.id} className="flex flex-col gap-2 py-2 text-[13px] sm:flex-row sm:items-center sm:justify-between">
+                <span className="min-w-0 text-sys-soft">{insight.statement}</span>
+                <span className="flex shrink-0 gap-1" role="group" aria-label="Decisión">
                   {["accepted", "rejected", "done"].map((status) => (
-                    <button key={status} disabled={reviewing === insight.id} onClick={() => void review(insight.id, status)}
-                      className={cn("rounded px-1.5 py-0.5 disabled:opacity-40", insight.review_status === status ? "bg-white/15 text-white" : "text-[#a3a3a3] hover:bg-white/[0.06]")}>
-                      {status === "accepted" ? "Aceptar" : status === "rejected" ? "Descartar" : "Hecho"}
-                    </button>
+                    <Button key={status} variant="ghost" aria-pressed={insight.review_status === status} disabled={reviewing === insight.id} onClick={() => void review(insight.id, status)}
+                      className={cn("px-2", insight.review_status === status && "bg-sys-line font-medium text-sys-strong")}>
+                      {REVIEW_LABEL[status]}
+                    </Button>
                   ))}
                 </span>
               </li>
             ))}
           </ul>
-          <ErrorState error={reviewError} />
-        </div>
+          <ErrorState error={reviewError} className="mt-2" />
+        </section>
       )}
-      <details className="mt-4" open={evidenceOpen !== null}>
-        <summary className="cursor-pointer text-xs text-[#a3a3a3]">Evidencia ({evidence.length} consultas deterministas)</summary>
-        <ul className="mt-2 space-y-2">
+      <details className="mt-6 text-[12px] text-sys-dim" open={evidenceOpen !== null}>
+        <summary className="w-fit cursor-pointer py-1 hover:text-sys-strong">Evidencia y datos técnicos ({evidence.length} consultas)</summary>
+        <p className="mt-1">Modelo {run.model ?? "—"}{run.prompt_version ? ` · ${run.prompt_version}` : ""} · tokens {run.input_tokens ?? "—"}/{run.output_tokens ?? "—"} · {run.estimated_cost_usd !== null ? `USD ${run.estimated_cost_usd}` : "costo no configurado"}</p>
+        <ul className="mt-2 divide-y divide-sys-line border-y border-sys-line">
           {evidence.map((item) => (
-            <li key={item.seq} className={cn("rounded-md border p-2 text-xs", evidenceOpen === item.seq ? "border-white/30" : "border-white/[0.06]")}>
-              <div className="flex items-center justify-between">
-                <span className="text-white/70">[{item.seq}] {OP_LABEL[item.op] ?? item.op}</span>
-                <span className="text-[#a3a3a3]">hash {item.query_hash?.slice(0, 10)} · datos al {formatDateTime(item.evidence?.data_as_of as string)}</span>
+            <li key={item.seq} className="py-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-3">
+                <span className="text-[13px] text-sys-soft">[{item.seq}] {OP_LABEL[item.op] ?? item.op}</span>
+                <span className="flex items-center gap-2">datos al {formatDateTime(item.evidence?.data_as_of as string)} · {item.query_hash?.slice(0, 10)}
+                  <Button variant="ghost" className="px-2 text-[12px]" aria-expanded={evidenceOpen === item.seq} onClick={() => setEvidenceOpen(evidenceOpen === item.seq ? null : item.seq)}>{evidenceOpen === item.seq ? "Ocultar" : "Ver datos"}</Button>
+                </span>
               </div>
-              {evidenceOpen === item.seq && (
-                <>
-                  <button onClick={() => setEvidenceOpen(null)} className="float-right text-[#a3a3a3]"><X className="h-3 w-3" /></button>
-                  <pre className="mt-1 max-h-72 overflow-auto rounded bg-black/40 p-2 text-[11px] text-[#a3a3a3]">{JSON.stringify({ params: item.params, result: item.result }, null, 2)}</pre>
-                </>
-              )}
-              {evidenceOpen !== item.seq && <button onClick={() => setEvidenceOpen(item.seq)} className="text-[#a3a3a3] underline">Ver datos</button>}
+              {evidenceOpen === item.seq && <pre className="mt-1 max-h-72 overflow-auto rounded-md bg-sys-column p-3 text-[11px] text-sys-soft">{JSON.stringify({ params: item.params, result: item.result }, null, 2)}</pre>}
             </li>
           ))}
         </ul>

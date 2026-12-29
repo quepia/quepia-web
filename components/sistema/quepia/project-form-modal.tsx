@@ -1,12 +1,11 @@
 "use client"
 
 import { useState } from "react"
-import { Loader2 } from "lucide-react"
 import { useToast } from "@/components/ui/toast-provider"
-import { useDialog } from "@/lib/sistema/hooks/useDialog"
 import { collectProjectIds } from "@/lib/sistema/project-tree"
 import { cn } from "@/lib/sistema/utils"
 import type { ProjectIcon, ProjectTemplate, ProjectWithChildren } from "@/types/sistema"
+import { Button, Field, INPUT, Modal, Segmented } from "../ui"
 import { LogoPicker } from "./logo-picker"
 
 const COLORS = [
@@ -53,7 +52,6 @@ export function ProjectFormModal({ project, projects, templates, onSave, onClose
   const close = () => {
     if (!saving) onClose()
   }
-  const dialogRef = useDialog<HTMLFormElement>(true, close)
 
   // Un proyecto no puede colgar de sí mismo ni de algo que ya cuelga de él.
   const excluded = new Set(project ? collectProjectIds(project) : [])
@@ -85,107 +83,83 @@ export function ProjectFormModal({ project, projects, templates, onSave, onClose
     })
   }
 
-  const labelClass = "mb-2 block text-sm text-white/70"
-  const choiceClass = (active: boolean) => cn(
-    "min-h-10 rounded-lg border px-3 py-1.5 text-sm transition-colors",
-    active ? "border-quepia-cyan/60 text-white" : "border-white/10 text-white/60 hover:border-white/20"
-  )
+  const legendClass = "mb-1.5 text-[12px] text-sys-dim"
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
-      <div className="absolute inset-0 bg-black/60" onClick={close} />
-      <form
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="project-form-title"
-        onSubmit={submit}
-        className="relative flex max-h-[100svh] w-full flex-col border-white/10 bg-[#141414] sm:max-h-[90svh] sm:max-w-md sm:rounded-xl sm:border"
-      >
-        <h2 id="project-form-title" className="px-4 pb-2 pt-5 text-lg font-semibold text-white sm:px-6">
-          {project ? `Editar ${project.nombre}` : isFolder ? "Nueva carpeta" : "Nuevo cliente"}
-        </h2>
+    <Modal
+      title={project ? `Editar ${project.nombre}` : isFolder ? "Nueva carpeta" : "Nuevo cliente"}
+      size="sm"
+      onClose={close}
+      footer={
+        <>
+          <Button variant="ghost" onClick={close} disabled={saving}>Cancelar</Button>
+          <Button variant="primary" type="submit" form="project-form" disabled={!name.trim()} loading={saving}>
+            {saving ? "Guardando" : project ? "Guardar" : isFolder ? "Crear carpeta" : "Crear cliente"}
+          </Button>
+        </>
+      }
+    >
+      <form id="project-form" onSubmit={submit} className="space-y-5">
+        <Field label="Nombre">
+          <input data-autofocus value={name} onChange={(event) => setName(event.target.value)} className={INPUT} />
+        </Field>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-4 py-3 sm:px-6">
-          <div>
-            <label htmlFor="project-name" className={labelClass}>Nombre</label>
-            <input
-              id="project-name"
-              data-autofocus
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              className="h-11 w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 text-white outline-none transition-colors focus:border-quepia-cyan/60"
-            />
-          </div>
+        <div>
+          <p className={legendClass}>Tipo</p>
+          <Segmented
+            label="Tipo"
+            items={[{ id: "client", label: "Cliente" }, { id: "folder", label: "Carpeta" }]}
+            value={isFolder ? "folder" : "client"}
+            onChange={(type) => {
+              if (type === "folder") setIcon("folder")
+              else if (isFolder) setIcon("hash")
+            }}
+          />
+          {isFolder && !project && <p className="mt-1.5 text-[12px] text-sys-dim">Sirve para agrupar clientes. Se crea sin columnas de tareas.</p>}
+        </div>
 
-          <fieldset>
-            <legend className={labelClass}>Tipo</legend>
-            <div className="flex gap-2">
-              <button type="button" aria-pressed={!isFolder} onClick={() => isFolder && setIcon("hash")} className={cn(choiceClass(!isFolder), "flex-1")}>Cliente</button>
-              <button type="button" aria-pressed={isFolder} onClick={() => setIcon("folder")} className={cn(choiceClass(isFolder), "flex-1")}>Carpeta</button>
-            </div>
-            {isFolder && !project && <p className="mt-1.5 text-xs text-white/40">Sirve para agrupar clientes. Se crea sin columnas de tareas.</p>}
-          </fieldset>
+        {!project && !isFolder && templates.length > 0 && (
+          <Field label="Plantilla">
+            <select value={templateId || ""} onChange={(event) => setTemplateId(event.target.value || null)} className={INPUT}>
+              <option value="">En blanco</option>
+              {templates.map((template) => <option key={template.id} value={template.id}>{template.nombre}</option>)}
+            </select>
+          </Field>
+        )}
 
-          <div>
-            <span className={labelClass}>Logo o ícono</span>
-            <LogoPicker currentLogo={logo} currentIcon={icon} onLogoChange={setLogo} onIconChange={(value) => setIcon(value as ProjectIcon)} />
-          </div>
+        {parentOptions.length > 0 && (
+          <Field label="Dentro de">
+            <select value={parentId || ""} onChange={(event) => setParentId(event.target.value || null)} className={INPUT}>
+              <option value="">Ninguna carpeta</option>
+              {parentOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+            </select>
+          </Field>
+        )}
 
-          {!project && !isFolder && templates.length > 0 && (
-            <fieldset>
-              <legend className={labelClass}>Plantilla</legend>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" aria-pressed={!templateId} onClick={() => setTemplateId(null)} className={choiceClass(!templateId)}>En blanco</button>
-                {templates.map((template) => (
-                  <button key={template.id} type="button" aria-pressed={templateId === template.id} onClick={() => setTemplateId(template.id)} className={choiceClass(templateId === template.id)}>
-                    {template.nombre}
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-          )}
+        <LogoPicker currentLogo={logo} currentIcon={icon} onLogoChange={setLogo} onIconChange={(value) => setIcon(value as ProjectIcon)} />
 
-          <fieldset>
-            <legend className={labelClass}>Color</legend>
-            <div className="flex flex-wrap gap-2">
-              {colors.map((item) => (
-                <button
-                  key={item.value}
-                  type="button"
-                  aria-label={item.label}
-                  aria-pressed={color === item.value}
-                  onClick={() => setColor(item.value)}
-                  className={cn("h-9 w-9 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-quepia-cyan", color === item.value && "ring-2 ring-white")}
-                  style={{ backgroundColor: item.value }}
-                />
-              ))}
-            </div>
-          </fieldset>
-
-          {parentOptions.length > 0 && (
-            <div>
-              <label htmlFor="project-parent" className={labelClass}>Dentro de</label>
-              <select
-                id="project-parent"
-                value={parentId || ""}
-                onChange={(event) => setParentId(event.target.value || null)}
-                className="h-11 w-full rounded-lg border border-white/10 bg-[#141414] px-3 text-white outline-none focus:border-quepia-cyan/60"
+        <fieldset>
+          <legend className={legendClass}>Color</legend>
+          <div className="flex flex-wrap gap-1">
+            {colors.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                title={item.label}
+                aria-label={item.label}
+                aria-pressed={color === item.value}
+                onClick={() => setColor(item.value)}
+                className={cn(
+                  "flex h-8 w-8 items-center justify-center rounded-md border transition-colors [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10",
+                  color === item.value ? "border-sys-strong" : "border-transparent hover:bg-sys-line/60",
+                )}
               >
-                <option value="">Ninguno</option>
-                {parentOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-              </select>
-            </div>
-          )}
-        </div>
-
-        <div className="flex justify-end gap-2 border-t border-white/[0.08] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
-          <button type="button" onClick={close} disabled={saving} className="min-h-11 rounded-lg px-4 text-sm text-white/70 hover:bg-white/[0.06] disabled:opacity-50">Cancelar</button>
-          <button type="submit" disabled={!name.trim() || saving} className="flex min-h-11 min-w-24 items-center justify-center rounded-lg bg-quepia-cyan px-4 text-sm font-medium text-black hover:bg-quepia-cyan/90 disabled:opacity-50">
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" aria-label="Guardando" /> : project ? "Guardar" : "Crear"}
-          </button>
-        </div>
+                <span className="h-4 w-4 rounded-full" style={{ backgroundColor: item.value }} />
+              </button>
+            ))}
+          </div>
+        </fieldset>
       </form>
-    </div>
+    </Modal>
   )
 }

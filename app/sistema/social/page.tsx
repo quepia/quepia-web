@@ -13,7 +13,7 @@ export default async function SocialPage() {
   const admin = await getSocialAdminOrNull()
   if (!admin) notFound()
   return (
-    <main className="flex min-h-screen flex-col bg-[#0a0a0a]">
+    <main className="flex h-[100svh] flex-col bg-[#0a0a0a]">
       <Suspense>
         <SocialModule />
       </Suspense>

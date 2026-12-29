@@ -3,10 +3,11 @@
 import { useVisiblePolling } from "@/lib/hooks/use-visible-polling"
 
 import { useEffect, useMemo, useState } from "react"
-import { Bot, Lock, MessageCircle, MessagesSquare, Send, StickyNote, User } from "lucide-react"
+import { ArrowLeft, Lock, Send } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 import { formatDateTime, paramsQuery, relativeAge, socialFetch, useSocialData, SocialApiError } from "../social-api"
-import { Button, Empty, ErrorState, Loading, MetricTile, PLATFORM_LABEL, Select } from "../social-ui"
+import { EmptyState, INPUT, SURFACE } from "../../ui"
+import { Button, Checkbox, ErrorState, Loading, Metrics, PLATFORM_LABEL, Select } from "../social-ui"
 import { friendlyZernioError } from "@/lib/zernio/friendly-error"
 import type { TabProps } from "../social-module"
 
@@ -63,57 +64,52 @@ export function InboxTab({ scope }: TabProps) {
 
   const sla = attention.data?.result
   return (
-    <div className="space-y-3">
+    <div>
       {sla && (
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-          <MetricTile label="Pendientes ahora" value={sla.pending_now.threads} hint={`Más antiguo: ${sla.pending_now.oldest_pending_minutes ?? "—"} min`} />
-          <MetricTile label="1ª resp. humana · mediana (h. laboral)" value={sla.first_human_response_minutes.median_business} hint={sla.definitions.human_response} />
-          <MetricTile label="1ª resp. humana · p90 (h. laboral)" value={sla.first_human_response_minutes.p90_business} />
-          <MetricTile label="Dentro del objetivo" value={`${sla.first_human_response_minutes.within_target}/${sla.episodes_with_human_response}`} hint={`Objetivo: ${sla.first_human_response_minutes.target_minutes_business} min laborales`} />
-          <MetricTile label="Solo automatización" value={sla.episodes_answered_only_by_automation} hint="Atendidos por automatizaciones sin respuesta humana; se miden por separado." />
-        </div>
+        <Metrics className="mb-5" columns={5} items={[
+          { label: "Sin responder", value: sla.pending_now.threads, tone: sla.pending_now.threads ? "warn" : "default", note: sla.pending_now.oldest_pending_minutes !== null ? `El más viejo: ${sla.pending_now.oldest_pending_minutes.toLocaleString("es-AR")} min` : undefined },
+          { label: "Primera respuesta (min)", value: sla.first_human_response_minutes.median_business, note: "Mediana, horario laboral", definition: sla.definitions.human_response },
+          { label: "Primera respuesta, p90 (min)", value: sla.first_human_response_minutes.p90_business, note: "Horario laboral" },
+          { label: "Dentro del objetivo", value: `${sla.first_human_response_minutes.within_target}/${sla.episodes_with_human_response}`, note: `Hasta ${sla.first_human_response_minutes.target_minutes_business} min laborales` },
+          { label: "Solo automatización", value: sla.episodes_answered_only_by_automation, definition: "atendidos por automatizaciones sin respuesta humana; se miden por separado." },
+        ]} />
       )}
-      <div className="grid min-h-[560px] gap-3 lg:grid-cols-[320px_1fr_280px]">
-        <aside className="rounded-lg border border-white/[0.08] bg-white/[0.02]">
-          <div className="flex flex-wrap gap-2 border-b border-white/[0.06] p-3">
-            <Select label="Estado" value={status} onChange={(value) => { setStatus(value); setSelected(null) }} options={[
-              { value: "open", label: "Abiertos" }, { value: "new", label: "Nuevos" }, { value: "waiting", label: "Esperando" },
-              { value: "resolved", label: "Resueltos" }, { value: "", label: "Todos" },
-            ]} />
-            <Select label="Tipo" value={kind} onChange={(value) => { setKind(value); setSelected(null) }} options={[{ value: "", label: "DMs y comentarios" }, { value: "dm", label: "DMs" }, { value: "comment", label: "Comentarios" }]} />
-            <label className="flex items-center gap-1.5 self-end pb-1.5 text-xs text-[#a3a3a3]">
-              <input type="checkbox" checked={onlyMine} onChange={(event) => { setOnlyMine(event.target.checked); setSelected(null) }} /> Asignados a mí
-            </label>
-          </div>
-          {threads.loading && !threads.data ? <Loading /> : <ErrorState error={threads.error} onRetry={threads.reload} />}
-          {threads.data && threads.data.threads.length === 0 && <Empty>No hay hilos con estos filtros.</Empty>}
-          <ul className="max-h-[640px] divide-y divide-white/[0.04] overflow-y-auto">
+      <div className={cn("mb-3 grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center", selected ? "hidden sm:flex" : "grid")}>
+        <Select inline label="Estado" value={status} onChange={(value) => { setStatus(value); setSelected(null) }} options={[
+          { value: "open", label: "Abiertos" }, { value: "new", label: "Nuevos" }, { value: "waiting", label: "Esperando" },
+          { value: "resolved", label: "Resueltos" }, { value: "", label: "Todos los estados" },
+        ]} />
+        <Select inline label="Tipo" value={kind} onChange={(value) => { setKind(value); setSelected(null) }} options={[{ value: "", label: "Mensajes y comentarios" }, { value: "dm", label: "Mensajes" }, { value: "comment", label: "Comentarios" }]} />
+        <Checkbox className="sm:ml-1" checked={onlyMine} onChange={(event) => { setOnlyMine(event.target.checked); setSelected(null) }}>Asignados a mí</Checkbox>
+      </div>
+      <div className={cn(SURFACE, "overflow-hidden lg:grid lg:h-[680px] lg:grid-cols-[300px_minmax(0,1fr)_260px]")}>
+        <aside className={cn("min-h-0 flex-col border-sys-line lg:flex lg:border-r", selected ? "hidden" : "flex")} aria-label="Conversaciones">
+          {threads.loading && !threads.data ? <Loading /> : <ErrorState className="m-3" error={threads.error} onRetry={threads.reload} />}
+          {threads.data && threads.data.threads.length === 0 && <EmptyState title="No hay conversaciones" description="Probá con otro estado o con todos los clientes." />}
+          <ul className="min-h-0 flex-1 divide-y divide-sys-line overflow-y-auto">
             {threads.data?.threads.map((thread) => (
               <li key={thread.id}>
-                <button onClick={() => setSelected(thread.id)} className={cn("w-full px-3 py-2.5 text-left hover:bg-white/[0.03]", selected === thread.id && "bg-white/[0.05]")}>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-1.5 truncate text-sm text-white/85">
-                      {thread.kind === "dm" ? <MessageCircle className="h-3.5 w-3.5 shrink-0 text-[#a3a3a3]" /> : <MessagesSquare className="h-3.5 w-3.5 shrink-0 text-[#a3a3a3]" />}
-                      {thread.participant_name || (thread.participant_username ? `@${thread.participant_username}` : "Participante")}
-                    </span>
-                    {thread.pending_since && <span className="shrink-0 text-[11px] text-amber-300">{relativeAge(thread.pending_since)}</span>}
-                  </div>
-                  <div className="mt-0.5 truncate text-xs text-[#a3a3a3]">{thread.last_message || thread.post_caption || "—"}</div>
-                  <div className="mt-1 text-[11px] text-[#a3a3a3]">{thread.client_name} · @{thread.account_username} · {STATUS_LABEL[thread.attention_status]}{thread.claimed_by ? " · en respuesta" : ""}</div>
+                <button type="button" aria-pressed={selected === thread.id} onClick={() => setSelected(thread.id)} className={cn("w-full px-3 py-2.5 text-left transition-colors hover:bg-sys-hover focus-visible:!outline-offset-[-2px]", selected === thread.id && "bg-sys-line/60")}>
+                  <span className="flex items-baseline justify-between gap-2 text-[13px]">
+                    <span className="min-w-0 truncate font-medium text-sys-strong">{thread.participant_name || (thread.participant_username ? `@${thread.participant_username}` : "Participante")}</span>
+                    {thread.pending_since && <span className="shrink-0 text-[12px] tabular-nums text-sys-warn">{relativeAge(thread.pending_since)}</span>}
+                  </span>
+                  <span className="mt-0.5 block truncate text-[13px] text-sys-soft">{thread.last_message || thread.post_caption || "—"}</span>
+                  <span className="mt-0.5 block truncate text-[12px] text-sys-dim">{thread.kind === "dm" ? "Mensaje" : "Comentario"} · {STATUS_LABEL[thread.attention_status]}{thread.claimed_by ? " · en respuesta" : ""} · {thread.client_name} @{thread.account_username}</span>
                 </button>
               </li>
             ))}
           </ul>
         </aside>
-        {selected ? <ThreadPanel key={selected} threadId={selected} onChanged={threads.reload} /> : (
-          <div className="flex items-center justify-center rounded-lg border border-white/[0.08] text-sm text-[#a3a3a3] lg:col-span-2">Elegí un hilo para ver la conversación.</div>
+        {selected ? <ThreadPanel key={selected} threadId={selected} onChanged={threads.reload} onBack={() => setSelected(null)} /> : (
+          <div className="hidden items-center justify-center text-[13px] text-sys-dim lg:col-span-2 lg:flex">Elegí una conversación para verla.</div>
         )}
       </div>
     </div>
   )
 }
 
-function ThreadPanel({ threadId, onChanged }: { threadId: string; onChanged: () => void }) {
+function ThreadPanel({ threadId, onChanged, onBack }: { threadId: string; onChanged: () => void; onBack: () => void }) {
   const detail = useSocialData<ThreadDetail>(`/api/admin/social/threads/${threadId}`)
   const [text, setText] = useState("")
   const [note, setNote] = useState("")
@@ -152,8 +148,9 @@ function ThreadPanel({ threadId, onChanged }: { threadId: string; onChanged: () 
     }
   }
 
-  if (detail.loading && !data) return <div className="lg:col-span-2"><Loading /></div>
-  if (!data) return <div className="lg:col-span-2"><ErrorState error={detail.error} /></div>
+  const back = <Button variant="ghost" className="-ml-1 px-2 lg:hidden" onClick={onBack}><ArrowLeft className="h-4 w-4" aria-hidden /> Conversaciones</Button>
+  if (detail.loading && !data) return <div className="lg:col-span-2">{back}<Loading /></div>
+  if (!data) return <div className="space-y-3 p-3 lg:col-span-2">{back}<ErrorState error={detail.error} onRetry={detail.reload} /></div>
   const thread = data.thread
   const canReply = data.account.is_active && !data.account.needs_reconnection
   const isComment = thread.kind === "comment"
@@ -169,75 +166,77 @@ function ThreadPanel({ threadId, onChanged }: { threadId: string; onChanged: () 
 
   return (
     <>
-      <section className="flex flex-col rounded-lg border border-white/[0.08] bg-white/[0.02]">
-        <header className="border-b border-white/[0.06] px-4 py-3">
-          <div className="text-sm text-white/85">{thread.participant_name || `@${thread.participant_username ?? "participante"}`}</div>
-          <div className="text-xs text-[#a3a3a3]">{isComment ? "Comentarios públicos" : "Mensajes directos"} · {data.client.name} · {PLATFORM_LABEL[data.account.platform]} @{data.account.username}</div>
-          {data.post?.caption_excerpt && <div className="mt-1 truncate text-xs text-[#a3a3a3]">Publicación: {data.post.caption_excerpt}</div>}
+      <section className="flex min-h-0 min-w-0 flex-col">
+        <header className="border-b border-sys-line px-4 py-3">
+          {back}
+          <h2 className="text-[13px] font-semibold text-sys-strong">{thread.participant_name || `@${thread.participant_username ?? "participante"}`}</h2>
+          <p className="mt-0.5 text-[12px] text-sys-dim">{isComment ? "Comentarios públicos" : "Mensajes directos"} · {data.client.name} · {PLATFORM_LABEL[data.account.platform]} @{data.account.username}</p>
+          {data.post?.caption_excerpt && <p className="mt-0.5 truncate text-[12px] text-sys-dim">Publicación: {data.post.caption_excerpt}</p>}
         </header>
-        <ol className="flex-1 space-y-2 overflow-y-auto p-4" aria-label="Conversación">
+        <ol className="max-h-[50svh] min-h-0 flex-1 space-y-2 overflow-y-auto p-4 lg:max-h-none" aria-label="Conversación" tabIndex={0}>
           {data.interactions.map((item) => (
-            <li key={item.id} className={cn("max-w-[80%] rounded-lg px-3 py-2 text-sm", item.direction === "inbound" ? "bg-white/[0.05]" : "ml-auto bg-[#159e9b]/15")}>
-              <div className="mb-0.5 flex items-center gap-1 text-[11px] text-[#a3a3a3]">
-                {item.origin === "zernio_automation" ? <Bot className="h-3 w-3" /> : <User className="h-3 w-3" />}
+            <li key={item.id} className={cn("w-fit max-w-[85%] rounded-lg px-3 py-2 text-[13px]", item.direction === "inbound" ? "border border-sys-line bg-sys-card" : "ml-auto bg-sys-line")}>
+              <p className="mb-0.5 text-[12px] text-sys-dim">
                 {item.direction === "inbound" ? (item.author_name || `@${item.author_username ?? "contacto"}`) : ORIGIN_LABEL[item.origin]}
-                · {formatDateTime(item.occurred_at)}{item.delivery_status ? ` · ${DELIVERY_LABEL[item.delivery_status] ?? item.delivery_status}` : ""}
-              </div>
-              {item.is_deleted ? <em className="text-[#a3a3a3]">Mensaje eliminado por el remitente</em> : <p className="whitespace-pre-wrap text-white/85">{item.body}</p>}
-              {item.attachments.length > 0 && <div className="mt-1 text-[11px] text-[#a3a3a3]">Adjuntos: {item.attachments.map((attachment) => attachment.original_type || attachment.type).join(", ")}</div>}
+                {" "}· {formatDateTime(item.occurred_at)}{item.delivery_status ? <span className={cn(item.delivery_status === "failed" && "text-sys-danger")}> · {DELIVERY_LABEL[item.delivery_status] ?? item.delivery_status}</span> : ""}
+              </p>
+              {item.is_deleted ? <em className="text-sys-dim">Mensaje eliminado por el remitente</em> : <p className="whitespace-pre-wrap break-words text-sys-strong">{item.body}</p>}
+              {item.attachments.length > 0 && <p className="mt-1 text-[12px] text-sys-dim">Adjuntos: {item.attachments.map((attachment) => attachment.original_type || attachment.type).join(", ")}</p>}
               {isComment && item.direction === "inbound" && (
-                <button onClick={() => setReplyTo(item.external_id)} className={cn("mt-1 text-[11px] underline", replyTo === item.external_id ? "text-white" : "text-[#a3a3a3]")}>Responder a este</button>
+                <button type="button" aria-pressed={replyTo === item.external_id} onClick={() => setReplyTo(item.external_id)} className={cn("mt-1 text-[12px] hover:underline [@media(pointer:coarse)]:min-h-10", replyTo === item.external_id ? "font-medium text-sys-accent" : "text-sys-dim")}>{replyTo === item.external_id ? "Respondiendo a este" : "Responder a este"}</button>
               )}
             </li>
           ))}
         </ol>
-        <div className="border-t border-white/[0.06] p-3">
-          <div className="mb-1 text-[11px] text-[#a3a3a3]">
-            Responde como <strong className="text-white/70">@{data.account.username}</strong> ({PLATFORM_LABEL[data.account.platform]}).{" "}
-            {!canReply && <span className="text-red-300">La cuenta necesita reconexión: no se puede responder.</span>}
-          </div>
-          <textarea value={text} onChange={(event) => setText(event.target.value)} maxLength={2000} rows={3} placeholder={isComment ? "Respuesta pública o privada…" : "Mensaje directo…"}
-            className="w-full resize-none rounded-md border border-white/10 bg-[#141414] p-2 text-sm text-white/85 outline-none focus:border-white/25" />
+        <div className="border-t border-sys-line p-3">
+          <p className="mb-2 text-[12px] text-sys-dim">
+            Respondés como <strong className="font-medium text-sys-strong">@{data.account.username}</strong> ({PLATFORM_LABEL[data.account.platform]}).{" "}
+            {!canReply && <span className="text-sys-danger">La cuenta necesita reconexión: no se puede responder.</span>}
+          </p>
+          <textarea aria-label={isComment ? "Respuesta" : "Mensaje directo"} value={text} onChange={(event) => setText(event.target.value)} maxLength={2000} rows={3} placeholder={isComment ? "Respuesta pública o privada…" : "Mensaje directo…"}
+            className={cn(INPUT, "resize-none bg-sys-panel")} />
           <div className="mt-2 flex flex-wrap gap-2">
-            {!isComment && <Button variant="primary" disabled={busy || !text.trim() || !canReply} onClick={() => send("send_dm")}><Send className="h-4 w-4" /> Enviar DM</Button>}
-            {isComment && <Button variant="primary" disabled={busy || !text.trim() || !canReply} onClick={() => send("reply_comment")}><Send className="h-4 w-4" /> Responder en público</Button>}
+            {!isComment && <Button variant="primary" disabled={busy || !text.trim() || !canReply} onClick={() => send("send_dm")}><Send className="h-3.5 w-3.5" aria-hidden /> Enviar mensaje</Button>}
+            {isComment && <Button variant="primary" disabled={busy || !text.trim() || !canReply} onClick={() => send("reply_comment")}><Send className="h-3.5 w-3.5" aria-hidden /> Responder en público</Button>}
             {privateAllowed && <Button disabled={busy || !text.trim() || !canReply} onClick={() => send("private_reply")} title="Una sola vez por comentario, dentro de 7 días">
-              <Lock className="h-4 w-4" /> Responder en privado</Button>}
+              <Lock className="h-3.5 w-3.5" aria-hidden /> Responder en privado</Button>}
           </div>
           {data.outbox.filter((item) => item.status !== "sent").map((item) => (
-            <p key={item.id} className={cn("mt-2 text-xs", item.status === "failed" ? "text-red-300" : "text-amber-300")}>
+            <p key={item.id} role="status" className={cn("mt-2 text-[12px]", item.status === "failed" ? "text-sys-danger" : "text-sys-warn")}>
               {item.status === "ambiguous" ? "Envío sin confirmar: se está conciliando con Zernio antes de permitir reenviar." : item.status === "failed" ? `No enviado: ${friendlyZernioError(item.last_error)}` : slow ? "Está tardando más de lo normal. Sigue en cola y se reintenta solo: no hace falta escribirlo de nuevo." : "Enviando…"}
             </p>
           ))}
-          <ErrorState error={error} />
+          <ErrorState error={error} className="mt-2" />
         </div>
       </section>
-      <aside className="space-y-3 rounded-lg border border-white/[0.08] bg-white/[0.02] p-3">
-        <Select label="Estado de atención" value={thread.attention_status} onChange={(value) => update({ status: value })}
+      <aside aria-label="Atención" className="min-h-0 space-y-4 overflow-y-auto border-t border-sys-line p-3 lg:border-l lg:border-t-0">
+        {thread.pending_since && <p className="text-[13px] text-sys-warn">Sin responder desde {formatDateTime(thread.pending_since)}</p>}
+        <Select label="Estado" value={thread.attention_status} onChange={(value) => update({ status: value })}
           options={Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label }))} />
         <Select label="Responsable (solo admins globales)" value={thread.assignee_id ?? ""} onChange={(value) => update({ assignee_id: value || null })}
           options={[{ value: "", label: "Sin asignar" }, ...data.assignable_admins.map((admin) => ({ value: admin.id, label: admin.name }))]} />
         <Select label="Proyecto (opcional)" value={thread.project_id ?? ""} onChange={(value) => update({ project_id: value || null })}
           options={[{ value: "", label: "Sin proyecto" }, ...data.projects.map((project) => ({ value: project.id, label: project.name }))]} />
-        {thread.pending_since && <p className="text-xs text-amber-300">Sin responder desde {formatDateTime(thread.pending_since)}</p>}
-        <div>
-          <div className="mb-1 flex items-center gap-1 text-xs text-[#a3a3a3]"><StickyNote className="h-3.5 w-3.5" /> Notas internas (no se envían al cliente ni a la IA)</div>
-          <ul className="mb-2 max-h-48 space-y-1.5 overflow-y-auto">
+        <div className="border-t border-sys-line pt-3">
+          <h3 className="text-[13px] font-semibold text-sys-strong">Notas internas</h3>
+          <p className="mb-2 text-[12px] text-sys-dim">No se envían al cliente ni a la IA.</p>
+          <ul className="mb-3 space-y-2">
             {data.notes.map((item) => (
-              <li key={item.id} className="rounded-md bg-amber-400/[0.06] px-2 py-1.5 text-xs text-white/75">
-                <div className="text-[10px] text-[#a3a3a3]">{item.author_name} · {formatDateTime(item.created_at)}</div>{item.body}
+              <li key={item.id} className="text-[13px] text-sys-soft">
+                <p className="whitespace-pre-wrap break-words">{item.body}</p>
+                <p className="text-[12px] text-sys-dim">{item.author_name} · {formatDateTime(item.created_at)}</p>
               </li>
             ))}
           </ul>
-          <textarea value={note} onChange={(event) => setNote(event.target.value)} rows={2} maxLength={5000} placeholder="Nota interna…"
-            className="w-full resize-none rounded-md border border-white/10 bg-[#141414] p-2 text-xs text-white/85 outline-none" />
+          <textarea aria-label="Nota interna" value={note} onChange={(event) => setNote(event.target.value)} rows={2} maxLength={5000} placeholder="Escribir una nota"
+            className={cn(INPUT, "mb-2 resize-none bg-sys-panel")} />
           <Button disabled={busy || !note.trim()} onClick={() => act(async () => {
             await socialFetch(`/api/admin/social/threads/${threadId}/notes`, { method: "POST", json: { body: note } })
             setNote("")
           })}>Guardar nota</Button>
         </div>
-        <details className="text-xs text-[#a3a3a3]">
-          <summary className="cursor-pointer">Historial de atención</summary>
+        <details className="border-t border-sys-line pt-2 text-[12px] text-sys-dim">
+          <summary className="cursor-pointer py-1 hover:text-sys-strong">Historial de atención</summary>
           <ul className="mt-1 space-y-0.5">{data.events.map((event, index) => <li key={index}>{formatDateTime(event.occurred_at)} · {event.event}</li>)}</ul>
         </details>
       </aside>

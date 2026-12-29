@@ -1,8 +1,9 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { BarChart3, Loader2, MapPin, Music2, Plus, RefreshCw, Trash2, Users } from "lucide-react"
+import { ChevronDown, Music2, Plus, Trash2 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { Button, Field, IconButton, INPUT, Segmented, SURFACE } from "../ui"
 
 export type InstagramAudioAsset = {
   audioId: string
@@ -62,7 +63,18 @@ export const DEFAULT_INSTAGRAM_OPTIONS: InstagramOptionsDraft = {
   firstComment: "",
 }
 
-const fieldClass = "w-full rounded-lg border border-white/10 bg-black/15 px-3 py-2 text-xs text-white/75 outline-none placeholder:text-white/25 focus:border-quepia-cyan/40"
+/** Opción de sí o no, con su explicación. */
+function Option({ checked, onChange, hint, children }: { checked: boolean; onChange: (next: boolean) => void; hint?: string; children: React.ReactNode }) {
+  return (
+    <label className="flex min-h-10 cursor-pointer items-start gap-2.5 py-2.5 text-[13px]">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[rgb(var(--sys-accent))]" />
+      <span>
+        <span className="block text-sys-soft">{children}</span>
+        {hint && <span className="block text-[12px] text-sys-dim">{hint}</span>}
+      </span>
+    </label>
+  )
+}
 
 export function InstagramPublishingOptions({
   taskId,
@@ -161,128 +173,122 @@ export function InstagramPublishingOptions({
   }
 
   return (
-    <details open className="rounded-xl border border-pink-300/12 bg-pink-300/[0.025]">
-      <summary className="cursor-pointer list-none px-3 py-3 text-xs font-medium text-white/70">
+    <details open className="group border-t border-sys-line pt-4">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-1 text-[13px] font-semibold text-sys-strong [&::-webkit-details-marker]:hidden">
         Opciones de Instagram
+        <ChevronDown className="h-4 w-4 text-sys-dim transition-transform group-open:rotate-180" aria-hidden />
       </summary>
-      <div className="space-y-4 border-t border-white/[0.06] px-3 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-black/10 p-2.5">
-          <div className="flex gap-1.5">
-            <button type="button" onClick={() => update("publicationType", "feed")} className={cn("rounded-md border px-2.5 py-1 text-[11px]", !isStory ? "border-quepia-cyan/35 bg-quepia-cyan/10 text-quepia-cyan" : "border-white/10 text-white/40")}>{isReel ? "Reel" : "Feed"}</button>
-            <button type="button" onClick={() => update("publicationType", "story")} className={cn("rounded-md border px-2.5 py-1 text-[11px]", isStory ? "border-quepia-cyan/35 bg-quepia-cyan/10 text-quepia-cyan" : "border-white/10 text-white/40")}>Story</button>
-          </div>
-          {quotas.length > 0 ? (
-            <span className="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 text-[10px] text-white/35"><BarChart3 className="h-3 w-3" />{quotas.map((quota) => <span key={quota.accountId}>{quota.label}: {Math.max(0, quota.quotaTotal - quota.quotaUsage)}/{quota.quotaTotal}</span>)}</span>
-          ) : quotaError ? <span className="text-[10px] text-amber-200/55">Cuota no disponible</span> : <Loader2 className="h-3 w-3 animate-spin text-white/25" />}
+      <div className="space-y-4 pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <Segmented
+            label="Tipo de publicación"
+            items={[{ id: "feed", label: isReel ? "Reel" : "Feed" }, { id: "story", label: "Historia" }]}
+            value={value.publicationType}
+            onChange={(next) => update("publicationType", next)}
+          />
+          <p className="text-[12px] tabular-nums text-sys-dim">
+            {quotas.length > 0
+              ? <>Publicaciones disponibles: {quotas.map((quota) => `${accounts.length > 1 ? `${quota.label} ` : ""}${Math.max(0, quota.quotaTotal - quota.quotaUsage)} de ${quota.quotaTotal}`).join(", ")}</>
+              : quotaError ? <span className="text-sys-warn">Cuota no disponible</span> : "Consultando cuota…"}
+          </p>
         </div>
-        {isStory ? <p className="text-[10px] text-white/30">Las Stories no llevan caption, ubicación, colaboradores, comentarios ni colaboración pagada. Instagram las elimina después de 24 horas.</p> : null}
+        {isStory ? <p className="text-[12px] text-sys-dim">Las historias no llevan texto, ubicación, colaboradores, comentarios ni colaboración pagada. Instagram las elimina después de 24 horas.</p> : null}
 
         {isReel && !isStory ? (
-          <div className="space-y-3">
-            <label className="flex cursor-pointer items-center justify-between gap-3">
-              <span>
-                <span className="block text-xs text-white/65">Mostrar también en el feed</span>
-                <span className="block text-[10px] text-white/30">El Reel también aparecerá en el feed principal.</span>
-              </span>
-              <input type="checkbox" checked={value.shareToFeed} onChange={(event) => update("shareToFeed", event.target.checked)} className="accent-[#2ae7e4]" />
-            </label>
-
-            <div className="rounded-lg border border-white/[0.07] bg-black/10 p-3">
-              <div className="mb-2 flex items-center gap-2">
-                <Music2 className="h-3.5 w-3.5 text-pink-200/70" />
-                <p className="text-xs font-medium text-white/60">Música de Instagram</p>
+          <section>
+            <h4 className="mb-2 text-[12px] text-sys-dim">Música de Instagram</h4>
+            {accounts.length > 1 ? <select value={audioAccountId} onChange={(event) => setAudioAccountId(event.target.value)} className={cn(INPUT, "mb-2")} aria-label="Cuenta usada para buscar música">{accounts.map((account) => <option key={account.id} value={account.id}>{account.label}</option>)}</select> : null}
+            <div className="flex gap-2">
+              <input aria-label="Buscar música" value={audioQuery} onChange={(event) => setAudioQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchAudio() } }} placeholder="Canción o artista; vacío muestra tendencias" className={cn(INPUT, "min-w-0")} />
+              <Button loading={audioLoading} onClick={() => void searchAudio()} className="h-auto">Buscar</Button>
+            </div>
+            {audioError ? (
+              <div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[13px] text-sys-warn">
+                <p className="min-w-0 flex-1 basis-52">{audioError}</p>
+                <Button loading={reconnecting} onClick={onReconnect}>Reconectar Instagram con Facebook</Button>
               </div>
-              {accounts.length > 1 ? <select value={audioAccountId} onChange={(event) => setAudioAccountId(event.target.value)} className={cn(fieldClass, "mb-2")} aria-label="Cuenta usada para buscar música">{accounts.map((account) => <option key={account.id} value={account.id}>{account.label}</option>)}</select> : null}
-              <div className="flex gap-2">
-                <input value={audioQuery} onChange={(event) => setAudioQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchAudio() } }} placeholder="Canción o artista; vacío muestra tendencias" className={fieldClass} />
-                <button type="button" onClick={() => void searchAudio()} disabled={audioLoading} className="rounded-lg border border-white/10 px-3 text-xs text-white/60 hover:text-white disabled:opacity-40">
-                  {audioLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Buscar"}
-                </button>
-              </div>
-              {audioError ? (
-                <div className="mt-2 rounded-lg border border-amber-300/10 bg-amber-300/[0.04] p-2 text-[11px] text-amber-200/70">
-                  <p>{audioError}</p>
-                  <button type="button" onClick={onReconnect} disabled={reconnecting} className="mt-1.5 inline-flex items-center gap-1 text-quepia-cyan hover:underline disabled:opacity-40">
-                    {reconnecting ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-                    Reconectar Instagram con Facebook
+            ) : null}
+            {audioResults.length > 0 ? (
+              <div className={cn(SURFACE, "mt-2 max-h-56 divide-y divide-sys-line overflow-y-auto")}>
+                {audioResults.map((audio) => (
+                  <button key={audio.audioId} type="button" aria-pressed={value.audio?.audioId === audio.audioId} onClick={() => update("audio", audio)} className={cn("flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-sys-hover focus-visible:!outline-offset-[-2px]", value.audio?.audioId === audio.audioId && "bg-sys-line/60")}>
+                    {audio.coverArtworkThumbnailUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={audio.coverArtworkThumbnailUrl} alt="" className="h-8 w-8 shrink-0 rounded object-cover" />
+                    ) : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-sys-line text-sys-dim"><Music2 className="h-4 w-4" aria-hidden /></span>}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] text-sys-strong">{audio.title || "Audio de Instagram"}</span>
+                      <span className="block truncate text-[12px] text-sys-dim">{audio.displayArtist || (audio.igUsername ? `@${audio.igUsername}` : "Instagram")}</span>
+                    </span>
                   </button>
+                ))}
+              </div>
+            ) : null}
+            {value.audio ? (
+              <div className="mt-3 space-y-2 text-[13px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 truncate text-sys-strong"><span className="text-sys-dim">Elegida:</span> {value.audio.title || "Audio seleccionado"}</span>
+                  <Button variant="ghost" onClick={() => update("audio", null)}>Quitar</Button>
                 </div>
-              ) : null}
-              {audioResults.length > 0 ? (
-                <div className="mt-2 max-h-44 space-y-1 overflow-y-auto">
-                  {audioResults.map((audio) => (
-                    <button key={audio.audioId} type="button" onClick={() => update("audio", audio)} className={cn("flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left", value.audio?.audioId === audio.audioId ? "border-quepia-cyan/35 bg-quepia-cyan/[0.07]" : "border-white/[0.07] hover:border-white/15")}>
-                      {audio.coverArtworkThumbnailUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={audio.coverArtworkThumbnailUrl} alt="" className="h-8 w-8 rounded object-cover" />
-                      ) : <Music2 className="h-5 w-5 text-white/25" />}
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-xs text-white/70">{audio.title || "Audio de Instagram"}</span>
-                        <span className="block truncate text-[10px] text-white/30">{audio.displayArtist || (audio.igUsername ? `@${audio.igUsername}` : "Instagram")}</span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-              {value.audio ? (
-                <div className="mt-3 space-y-2 rounded-lg bg-white/[0.025] p-2.5">
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="truncate text-quepia-cyan">{value.audio.title || "Audio seleccionado"}</span>
-                    <button type="button" onClick={() => update("audio", null)} className="text-white/35 hover:text-white">Quitar</button>
-                  </div>
-                  {value.audio.downloadUrl ? <audio controls preload="none" src={value.audio.downloadUrl} className="h-8 w-full" /> : null}
-                  <label className="block text-[10px] text-white/35">Volumen de música: {value.audioVolume}%<input type="range" min="0" max="100" value={value.audioVolume} onChange={(event) => update("audioVolume", Number(event.target.value))} className="mt-1 w-full accent-[#2ae7e4]" /></label>
-                  <label className="block text-[10px] text-white/35">Volumen original del video: {value.videoVolume}%<input type="range" min="0" max="100" value={value.videoVolume} onChange={(event) => update("videoVolume", Number(event.target.value))} className="mt-1 w-full accent-[#2ae7e4]" /></label>
-                </div>
-              ) : null}
-              <p className="mt-2 text-[10px] text-white/25">El catálogo de música y las colaboraciones pagadas requieren conexión mediante Facebook.</p>
-            </div>
+                {value.audio.downloadUrl ? <audio controls preload="none" src={value.audio.downloadUrl} className="h-8 w-full" /> : null}
+                <label className="block text-[12px] text-sys-dim">Volumen de música: {value.audioVolume}%<input type="range" min="0" max="100" value={value.audioVolume} onChange={(event) => update("audioVolume", Number(event.target.value))} className="mt-1 w-full accent-[rgb(var(--sys-accent))]" /></label>
+                <label className="block text-[12px] text-sys-dim">Volumen original del video: {value.videoVolume}%<input type="range" min="0" max="100" value={value.videoVolume} onChange={(event) => update("videoVolume", Number(event.target.value))} className="mt-1 w-full accent-[rgb(var(--sys-accent))]" /></label>
+              </div>
+            ) : null}
+            <p className="mt-2 text-[12px] text-sys-dim">El catálogo de música y las colaboraciones pagadas requieren conexión mediante Facebook.</p>
+          </section>
+        ) : null}
 
-            <div className="grid gap-2 sm:grid-cols-2">
-              <label className="text-[11px] text-white/40">Nombre del audio original<input value={value.audioName} onChange={(event) => update("audioName", event.target.value)} maxLength={100} placeholder="Ej. Sonido original Quepia" className={cn(fieldClass, "mt-1")} /></label>
-              <label className="flex cursor-pointer items-center gap-2 self-end rounded-lg border border-white/[0.07] px-3 py-2 text-xs text-white/55"><input type="checkbox" checked={value.muteAudio} onChange={(event) => update("muteAudio", event.target.checked)} className="accent-[#2ae7e4]" />Silenciar audio original</label>
-            </div>
-
-            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-white/[0.07] px-3 py-2">
-              <span><span className="block text-xs text-white/60">Reel de prueba</span><span className="block text-[10px] text-white/28">Se muestra primero a personas que no siguen la cuenta.</span></span>
-              <input type="checkbox" checked={value.trialReel} onChange={(event) => update("trialReel", event.target.checked)} className="accent-[#2ae7e4]" />
-            </label>
-            {value.trialReel ? <select value={value.trialGraduationStrategy} onChange={(event) => update("trialGraduationStrategy", event.target.value as InstagramOptionsDraft["trialGraduationStrategy"])} className={fieldClass}><option value="MANUAL">Pasar al feed manualmente</option><option value="SS_PERFORMANCE">Pasar automáticamente si funciona bien</option></select> : null}
+        {!isStory ? (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Colaboradores" hint="Hasta 3, separados por coma."><input value={value.collaborators} onChange={(event) => update("collaborators", event.target.value)} placeholder="@cuenta1, @cuenta2" className={INPUT} /></Field>
+            <Field label="Ubicación" hint="Debe ser una página con dirección cargada."><input inputMode="numeric" value={value.locationId} onChange={(event) => update("locationId", event.target.value.replace(/\D/g, ""))} placeholder="ID de página de Facebook" className={INPUT} /></Field>
+            {isReel ? <Field label="Nombre del audio original"><input value={value.audioName} onChange={(event) => update("audioName", event.target.value)} maxLength={100} placeholder="Ej. Sonido original Quepia" className={INPUT} /></Field> : null}
+            <Field label="Primer comentario automático" className="sm:col-span-2"><textarea value={value.firstComment} onChange={(event) => update("firstComment", event.target.value)} rows={2} maxLength={2200} placeholder="Hashtags, información adicional o enlace" className={cn(INPUT, "resize-y")} /></Field>
           </div>
         ) : null}
 
-        {!isStory ? <div className="grid gap-3 sm:grid-cols-2">
-          <label className="text-[11px] text-white/40"><span className="flex items-center gap-1"><MapPin className="h-3 w-3" />Ubicación</span><input inputMode="numeric" value={value.locationId} onChange={(event) => update("locationId", event.target.value.replace(/\D/g, ""))} placeholder="ID de página de Facebook" className={cn(fieldClass, "mt-1")} /><span className="mt-1 block text-[9px] text-white/22">Debe ser una página con dirección cargada.</span></label>
-          <label className="text-[11px] text-white/40"><span className="flex items-center gap-1"><Users className="h-3 w-3" />Colaboradores</span><input value={value.collaborators} onChange={(event) => update("collaborators", event.target.value)} placeholder="@cuenta1, @cuenta2 (máx. 3)" className={cn(fieldClass, "mt-1")} /></label>
-        </div> : null}
-
-        <div>
-          <div className="mb-2 flex items-center justify-between gap-2"><p className="text-xs font-medium text-white/55">Etiquetar personas</p><button type="button" onClick={addTag} disabled={value.userTags.length >= 20} className="inline-flex items-center gap-1 text-[11px] text-quepia-cyan disabled:opacity-40"><Plus className="h-3 w-3" />Agregar</button></div>
+        <section>
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-[12px] text-sys-dim">Etiquetar personas</h4>
+            <Button variant="ghost" onClick={addTag} disabled={value.userTags.length >= 20}><Plus className="h-3.5 w-3.5" aria-hidden />Agregar</Button>
+          </div>
           <div className="space-y-2">
             {value.userTags.map((tag) => (
-              <div key={tag.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 rounded-lg border border-white/[0.07] p-2">
-                <div className={cn("grid gap-2", !isReel && "sm:grid-cols-4")}>
-                  <input value={tag.username} onChange={(event) => changeTag(tag.id, { username: event.target.value })} placeholder="@usuario" className={fieldClass} />
-                  {!isReel ? <><label className="text-[9px] text-white/30">X %<input type="number" min="0" max="100" value={tag.xPercent} onChange={(event) => changeTag(tag.id, { xPercent: Number(event.target.value) })} className={cn(fieldClass, "mt-0.5")} /></label><label className="text-[9px] text-white/30">Y %<input type="number" min="0" max="100" value={tag.yPercent} onChange={(event) => changeTag(tag.id, { yPercent: Number(event.target.value) })} className={cn(fieldClass, "mt-0.5")} /></label><label className="text-[9px] text-white/30">Asset<input type="number" min="1" max={Math.max(1, mediaCount)} value={tag.mediaIndex + 1} onChange={(event) => changeTag(tag.id, { mediaIndex: Math.max(0, Number(event.target.value) - 1) })} className={cn(fieldClass, "mt-0.5")} /></label></> : null}
+              <div key={tag.id} className="flex items-end gap-2">
+                <div className={cn("grid min-w-0 flex-1 gap-2", !isReel && "grid-cols-3 sm:grid-cols-[minmax(0,1fr)_72px_72px_72px]")}>
+                  <Field label="Usuario" className={cn(!isReel && "col-span-3 sm:col-span-1")}><input value={tag.username} onChange={(event) => changeTag(tag.id, { username: event.target.value })} placeholder="@usuario" className={INPUT} /></Field>
+                  {!isReel ? <>
+                    <Field label="X %"><input type="number" min="0" max="100" value={tag.xPercent} onChange={(event) => changeTag(tag.id, { xPercent: Number(event.target.value) })} className={INPUT} /></Field>
+                    <Field label="Y %"><input type="number" min="0" max="100" value={tag.yPercent} onChange={(event) => changeTag(tag.id, { yPercent: Number(event.target.value) })} className={INPUT} /></Field>
+                    <Field label="Archivo n.º"><input type="number" min="1" max={Math.max(1, mediaCount)} value={tag.mediaIndex + 1} onChange={(event) => changeTag(tag.id, { mediaIndex: Math.max(0, Number(event.target.value) - 1) })} className={INPUT} /></Field>
+                  </> : null}
                 </div>
-                <button type="button" onClick={() => update("userTags", value.userTags.filter((item) => item.id !== tag.id))} className="self-center rounded p-1.5 text-white/25 hover:bg-white/5 hover:text-red-300" aria-label={`Quitar etiqueta ${tag.username || "vacía"}`}><Trash2 className="h-3.5 w-3.5" /></button>
+                <IconButton label={`Quitar etiqueta ${tag.username || "vacía"}`} onClick={() => update("userTags", value.userTags.filter((item) => item.id !== tag.id))}><Trash2 className="h-4 w-4" /></IconButton>
               </div>
             ))}
           </div>
+        </section>
+
+        <div className="divide-y divide-sys-line border-y border-sys-line">
+          {isReel && !isStory ? <Option checked={value.shareToFeed} onChange={(next) => update("shareToFeed", next)} hint="El reel también aparece en el feed principal.">Mostrar también en el feed</Option> : null}
+          {!isStory ? <Option checked={value.commentsEnabled} onChange={(next) => update("commentsEnabled", next)}>Permitir comentarios</Option> : null}
+          {isReel && !isStory ? <Option checked={value.muteAudio} onChange={(next) => update("muteAudio", next)}>Silenciar audio original</Option> : null}
+          {isStory && hasVideo ? <Option checked={value.muteAudio} onChange={(next) => update("muteAudio", next)}>Silenciar video de la historia</Option> : null}
+          <Option checked={value.isAiGenerated} onChange={(next) => update("isAiGenerated", next)}>Etiquetar contenido generado con IA</Option>
+          {isReel && !isStory ? (
+            <div>
+              <Option checked={value.trialReel} onChange={(next) => update("trialReel", next)} hint="Se muestra primero a personas que no siguen la cuenta.">Reel de prueba</Option>
+              {value.trialReel ? <select aria-label="Cuándo pasa al feed" value={value.trialGraduationStrategy} onChange={(event) => update("trialGraduationStrategy", event.target.value as InstagramOptionsDraft["trialGraduationStrategy"])} className={cn(INPUT, "mb-3")}><option value="MANUAL">Pasar al feed manualmente</option><option value="SS_PERFORMANCE">Pasar automáticamente si funciona bien</option></select> : null}
+            </div>
+          ) : null}
+          {!isStory ? (
+            <div>
+              <Option checked={value.isPaidPartnership} onChange={(next) => update("isPaidPartnership", next)} hint="Muestra la etiqueta de colaboración pagada de Instagram.">Colaboración pagada</Option>
+              {value.isPaidPartnership ? <input aria-label="Marcas de la colaboración" value={value.brandedContentSponsors} onChange={(event) => update("brandedContentSponsors", event.target.value)} placeholder="@marca1, @marca2 (opcional)" className={cn(INPUT, "mb-3")} /> : null}
+            </div>
+          ) : null}
         </div>
-
-        {!isStory ? <label className="block text-[11px] text-white/40">Primer comentario automático<textarea value={value.firstComment} onChange={(event) => update("firstComment", event.target.value)} rows={2} maxLength={2200} placeholder="Hashtags, información adicional o enlace" className={cn(fieldClass, "mt-1 resize-y")} /></label> : null}
-
-        <div className="grid gap-2 sm:grid-cols-2">
-          {!isStory ? <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/[0.07] px-3 py-2 text-xs text-white/55"><input type="checkbox" checked={value.commentsEnabled} onChange={(event) => update("commentsEnabled", event.target.checked)} className="accent-[#2ae7e4]" />Permitir comentarios</label> : null}
-          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/[0.07] px-3 py-2 text-xs text-white/55"><input type="checkbox" checked={value.isAiGenerated} onChange={(event) => update("isAiGenerated", event.target.checked)} className="accent-[#2ae7e4]" />Etiquetar contenido generado con IA</label>
-          {isStory && hasVideo ? <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/[0.07] px-3 py-2 text-xs text-white/55"><input type="checkbox" checked={value.muteAudio} onChange={(event) => update("muteAudio", event.target.checked)} className="accent-[#2ae7e4]" />Silenciar video de la Story</label> : null}
-        </div>
-
-        {!isStory ? <div className="rounded-lg border border-white/[0.07] p-3">
-          <label className="flex cursor-pointer items-center justify-between gap-3"><span><span className="block text-xs text-white/60">Colaboración pagada</span><span className="block text-[10px] text-white/28">Muestra la etiqueta de partnership de Instagram.</span></span><input type="checkbox" checked={value.isPaidPartnership} onChange={(event) => update("isPaidPartnership", event.target.checked)} className="accent-[#2ae7e4]" /></label>
-          {value.isPaidPartnership ? <input value={value.brandedContentSponsors} onChange={(event) => update("brandedContentSponsors", event.target.value)} placeholder="@marca1, @marca2 (opcional)" className={cn(fieldClass, "mt-2")} /> : null}
-        </div> : null}
       </div>
     </details>
   )

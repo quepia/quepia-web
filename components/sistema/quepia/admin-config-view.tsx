@@ -8,7 +8,20 @@ import { LoadError } from "./load-error"
 import React, { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Configuracion, CONFIG_CATEGORIES } from '@/types/database';
-import { Save, Loader2, Check, Settings as SettingsIcon } from 'lucide-react';
+import { cn } from '@/lib/sistema/utils';
+import { Button, EmptyState, INPUT, Loading, Page, PageHeader, Section, Status, SURFACE } from '../ui';
+import { matches, SearchField } from './admin-parts';
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
+
+// Las claves se guardan sin tildes.
+const WORDS: Record<string, string> = {
+    telefono: 'teléfono', direccion: 'dirección', descripcion: 'descripción', titulo: 'título', subtitulo: 'subtítulo',
+    numero: 'número', pagina: 'página', sabado: 'sábado', sabados: 'sábados', ubicacion: 'ubicación', email: 'correo',
+};
+
+/** «telefono_principal» → «Teléfono principal». */
+const settingLabel = (key: string) => sentence(key.toLowerCase().split('_').map((word) => WORDS[word] ?? word).join(' '));
 
 export function AdminConfigView() {
     const [config, setConfig] = useState<Configuracion[]>([]);
@@ -18,6 +31,7 @@ export function AdminConfigView() {
     const { toast } = useToast();
     const announceSaved = useAnnounceSaved();
     const [loadError, setLoadError] = useState<string | null>(null);
+    const [query, setQuery] = useState('');
     const [editedValues, setEditedValues] = useState<Record<string, string>>({});
 
     const fetchConfig = useCallback(async () => {
@@ -92,107 +106,70 @@ export function AdminConfigView() {
     if (uncategorized.length > 0) {
         groupedConfig.push({
             id: 'otros',
-            label: 'Otros / Sin Categoría',
+            label: 'Otros',
             items: uncategorized
         });
     }
 
-    if (loading) {
-        return (
-            <div className="flex items-center justify-center h-64">
-                <Loader2 size={32} className="animate-spin text-quepia-cyan" />
-            </div>
-        );
-    }
+    const visibleGroups = groupedConfig
+        .map((group) => ({ ...group, items: group.items.filter((item) => matches(query, group.label, settingLabel(item.clave), item.descripcion)) }))
+        .filter((group) => group.items.length > 0);
 
     return (
-        <div className="flex-1 flex flex-col h-full bg-[#0a0a0a] text-white p-6 overflow-auto">
-            {/* Header */}
-            <div className="flex items-center gap-3 mb-8">
-                <div className="p-2 bg-quepia-purple/20 rounded-lg">
-                    <SettingsIcon className="h-6 w-6 text-quepia-purple" />
-                </div>
-                <div>
-                    <h1 className="text-2xl font-bold">Configuración del Sitio</h1>
-                    <p className="text-white/40 text-sm">
-                        Gestiona la información de contacto, horarios, redes sociales y textos del sitio
-                    </p>
-                </div>
-            </div>
+        <Page>
+            <PageHeader title="Configuración del sitio" description="Contacto, horarios, redes y textos de la web. Cada dato se guarda por separado." />
 
-            <div className="space-y-8 max-w-4xl">
-                {loadError && <LoadError message={`No se pudo cargar la configuración. ${loadError}`} onRetry={() => void fetchConfig()} />}
-                {groupedConfig.map(category => (
-                    <div key={category.id} className="admin-card p-6 border border-white/[0.06] rounded-xl bg-[#1a1a1a]">
-                        <h2 className="text-lg font-bold text-white mb-6 pb-3 border-b border-white/10">
-                            {category.label}
-                        </h2>
+            {loadError && <LoadError message={`No se pudo cargar la configuración. ${loadError}`} onRetry={() => void fetchConfig()} />}
 
-                        <div className="space-y-4">
-                            {category.items.map(item => (
-                                <div key={item.id} className="flex flex-col md:flex-row md:items-start gap-3">
-                                    <div className="md:w-1/3">
-                                        <label className="block text-sm font-medium text-white">
-                                            {item.clave.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
-                                        </label>
-                                        {item.descripcion && (
-                                            <p className="text-xs text-gray-500 mt-1">{item.descripcion}</p>
-                                        )}
-                                    </div>
-
-                                    <div className="flex-1 flex gap-2">
-                                        {item.tipo === 'textarea' ? (
-                                            <textarea
-                                                value={editedValues[item.clave] || ''}
-                                                onChange={(e) => handleChange(item.clave, e.target.value)}
-                                                className="w-full px-4 py-2 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-cyan transition-colors min-h-[80px]"
-                                                rows={3}
-                                            />
-                                        ) : (
-                                            <input
-                                                type={item.tipo === 'email' ? 'email' : item.tipo === 'url' ? 'url' : 'text'}
-                                                value={editedValues[item.clave] || ''}
-                                                onChange={(e) => handleChange(item.clave, e.target.value)}
-                                                className="w-full px-4 py-2 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-cyan transition-colors"
-                                                placeholder={item.tipo === 'url' ? 'https://...' : ''}
-                                            />
-                                        )}
-
-                                        <button
-                                            onClick={() => handleSave(item)}
-                                            aria-label="Guardar"
-                                            title="Guardar"
-                                            disabled={saving === item.clave || editedValues[item.clave] === item.valor}
-                                            className={`px-3 py-2 rounded-lg transition-all shrink-0 flex items-center justify-center ${saved === item.clave
-                                                ? 'bg-green-500/20 text-green-400'
-                                                : editedValues[item.clave] !== item.valor
-                                                    ? 'bg-quepia-cyan/20 text-quepia-cyan hover:bg-quepia-cyan/30'
-                                                    : 'bg-white/5 text-gray-500 cursor-not-allowed'
-                                                }`}
-                                        >
-                                            {saving === item.clave ? (
-                                                <Loader2 size={18} className="animate-spin" />
-                                            ) : saved === item.clave ? (
-                                                <Check size={18} />
-                                            ) : (
-                                                <Save size={18} />
-                                            )}
-                                        </button>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                ))}
-
-                {config.length === 0 && !loadError && (
-                    <div className="admin-card p-8 text-center border border-white/[0.06] rounded-xl">
-                        <p className="text-gray-400">
-                            No hay configuración cargada todavía.
-                        </p>
-                    </div>
-                )}
-            </div>
-        </div>
+            {loading ? <Loading label="Cargando configuración" /> : config.length === 0 ? !loadError && (
+                <div className={SURFACE}><EmptyState title="Todavía no hay datos de configuración" /></div>
+            ) : (
+                <>
+                    <SearchField value={query} onChange={setQuery} label="Buscar un dato" className="mb-5" />
+                    {visibleGroups.length === 0 && <div className={SURFACE}><EmptyState title="Ningún dato coincide con la búsqueda" /></div>}
+                    {visibleGroups.map((group, index) => (
+                        <Section key={group.id} className="max-w-4xl" title={sentence(group.label)} first={index === 0}>
+                            <div className="space-y-4">
+                                {group.items.map((item) => {
+                                    const id = `config-${item.id}`;
+                                    const label = settingLabel(item.clave);
+                                    const changed = editedValues[item.clave] !== item.valor;
+                                    const field = {
+                                        id,
+                                        value: editedValues[item.clave] || '',
+                                        'aria-describedby': item.descripcion ? `${id}-hint` : undefined,
+                                        onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => handleChange(item.clave, e.target.value),
+                                    };
+                                    return (
+                                        <div key={item.id} className="grid gap-x-6 gap-y-1.5 md:grid-cols-[14rem_1fr]">
+                                            <div className="md:pt-1.5">
+                                                <label htmlFor={id} className="block text-[13px] text-sys-soft">{label}</label>
+                                                {item.descripcion && <p id={`${id}-hint`} className="mt-0.5 text-[12px] text-sys-dim">{item.descripcion}</p>}
+                                            </div>
+                                            <div className="flex items-start gap-2">
+                                                {item.tipo === 'textarea' ? <textarea {...field} rows={3} className={INPUT} /> : (
+                                                    <input
+                                                        {...field}
+                                                        type={item.tipo === 'email' ? 'email' : item.tipo === 'url' ? 'url' : 'text'}
+                                                        placeholder={item.tipo === 'url' ? 'https://…' : ''}
+                                                        className={INPUT}
+                                                    />
+                                                )}
+                                                {/* El lugar queda reservado: el campo no salta al escribir. */}
+                                                <div role="status" className={cn('flex min-h-8 items-center md:w-24', !changed && saved !== item.clave && 'hidden md:flex')}>
+                                                    {changed ? (
+                                                        <Button onClick={() => handleSave(item)} loading={saving === item.clave} aria-label={`Guardar ${label}`}>Guardar</Button>
+                                                    ) : saved === item.clave && <Status tone="ok">Guardado</Status>}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </Section>
+                    ))}
+                </>
+            )}
+        </Page>
     );
 }

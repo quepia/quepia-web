@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation"
-import { AlertTriangle, History, ShieldX } from "lucide-react"
+import { AlertTriangle, ShieldX } from "lucide-react"
 import { ActivityList } from "@/components/sistema/mcp/activity-list"
 import { McpShell } from "@/components/sistema/mcp/mcp-shell"
 import { StatusCard } from "@/components/sistema/mcp/status-card"
@@ -18,24 +18,19 @@ export default async function McpActivityPage() {
 
     return (
       <McpShell
-        eyebrow="Control posterior"
         title="Actividad del MCP"
-        description="Los movimientos contables y los cambios en el tablero se escriben al instante, sin aprobación previa. Acá revisás lo que quedó escrito y anulás lo que no corresponda."
+        description={`Lo que escribieron las aplicaciones en las últimas ${activity.windowHours} horas. Se aplica al instante, sin aprobación previa; acá lo revisás y anulás lo que no corresponda.`}
       >
-        <StatusCard
-          icon={History}
-          title={`Últimas ${activity.windowHours} horas`}
-          tone="info"
-        >
-          Anular deshace lo que esa operación escribió: elimina las filas que
-          creó y devuelve a su estado previo las que cambió. Solo alcanza lo que
-          escribió el MCP, y se detiene si una persona editó la tarea después.
-        </StatusCard>
-
         <ActivityList
           entries={activity.entries}
           windowHours={activity.windowHours}
         />
+
+        <p className="mt-4 max-w-[75ch] text-[12px] leading-5 text-sys-dim">
+          Anular deshace lo que esa operación escribió: elimina las filas que
+          creó y devuelve a su estado previo las que cambió. Solo alcanza lo que
+          escribió el MCP, y se detiene si una persona editó la tarea después.
+        </p>
       </McpShell>
     )
   } catch (error) {
@@ -49,7 +44,7 @@ export default async function McpActivityPage() {
           <ActivityError
             icon={ShieldX}
             title="Acceso denegado"
-            message="La sesión está autenticada, pero el control plane no la reconoce como administradora del sistema."
+            message="Tu cuenta no figura como administradora del sistema."
             tone="danger"
           />
         )
@@ -63,7 +58,7 @@ export default async function McpActivityPage() {
           <ActivityError
             icon={AlertTriangle}
             title="Actividad no disponible"
-            message="No fue posible obtener la actividad mediante mcp_web_list_recent_operations. No se mostró información simulada."
+            message="La base no respondió. Probá de nuevo en unos minutos."
           />
         )
       }
@@ -86,9 +81,8 @@ function ActivityError({
 }) {
   return (
     <McpShell
-      eyebrow="Control posterior"
       title="Actividad del MCP"
-      description="El panel permanece cerrado si no puede obtener actividad autorizada desde el control plane."
+      description="No se muestra actividad hasta poder verificar tu acceso."
     >
       <StatusCard icon={icon} title={title} tone={tone}>
         {message}

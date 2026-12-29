@@ -2,7 +2,8 @@
 
 import { useMemo } from "react"
 import type { TaskWithProject } from "@/lib/sistema/hooks/useAllTasks"
-import { EmptyState, ListViewLayout, TaskList, TaskListRow } from "./task-list-row"
+import { EmptyState } from "@/components/sistema/ui"
+import { ListViewLayout, TaskList, TaskListRow } from "./task-list-row"
 
 interface InboxViewProps {
   tasks: TaskWithProject[]
@@ -31,7 +32,7 @@ export function InboxView({ tasks, onTaskClick }: InboxViewProps) {
   return (
     <ListViewLayout title="Actividad" subtitle="Tareas que cambiaron en los últimos 7 días">
       {recentTasks.length === 0
-        ? <EmptyState>Nadie cambió tareas en la última semana.</EmptyState>
+        ? <EmptyState title="Nadie cambió tareas en la última semana" />
         : (
           <TaskList
             items={recentTasks}

@@ -6,7 +6,8 @@ import { cn } from "@/lib/sistema/utils"
 import { compareTaskPriority, formatDateKey, getLocalDateKey, getTaskDeadlineDateKey, shiftDateKey } from "@/lib/sistema/task-deadlines"
 import type { TaskWithProject } from "@/lib/sistema/hooks/useAllTasks"
 import type { SistemaUser } from "@/types/sistema"
-import { EmptyState, TaskList, TaskListRow } from "./task-list-row"
+import { Button, IconButton, Loading, Page, PageHeader, Segmented, SURFACE } from "@/components/sistema/ui"
+import { TaskList, TaskListRow } from "./task-list-row"
 
 interface WorkloadViewProps {
   tasks: TaskWithProject[]
@@ -84,50 +85,54 @@ export function WorkloadView({ tasks, users, loading, onTaskClick }: WorkloadVie
   const selectedRow = rows.find((row) => row.id === selected?.row)
   const rangeLabel = `${formatDateKey(dateKeys[0])} – ${formatDateKey(dateKeys[dateKeys.length - 1], { day: "numeric", month: "short", year: "numeric" })}`
 
-  const segment = (isActive: boolean) => cn("min-h-9 rounded-md px-3 text-xs transition-colors", isActive ? "bg-white/[0.1] text-white" : "text-white/50 hover:text-white")
   const changeRange = (update: () => void) => {
     update()
     setSelected(null)
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-3 py-5 sm:px-6">
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold text-white">Carga</h2>
-        <div className="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="Qué contar" className="flex rounded-lg border border-white/[0.08] p-0.5">
-            {([["pending", "Pendiente"], ["completed", "Completado"]] as const).map(([value, label]) => (
-              <button key={value} aria-pressed={metric === value} onClick={() => changeRange(() => { setMetric(value); setOffset(0) })} className={segment(metric === value)}>{label}</button>
-            ))}
-          </div>
-          <div role="group" aria-label="Período" className="flex rounded-lg border border-white/[0.08] p-0.5">
-            {RANGES.map((value) => (
-              <button key={value} aria-pressed={days === value} onClick={() => changeRange(() => { setDays(value); setOffset(0) })} className={segment(days === value)}>{value} días</button>
-            ))}
-          </div>
-          <div className="flex items-center">
-            <button aria-label="Período anterior" onClick={() => changeRange(() => setOffset((value) => value - 1))} className="flex h-10 w-10 items-center justify-center rounded-lg text-white/50 hover:bg-white/[0.06] hover:text-white"><ChevronLeft className="h-4 w-4" /></button>
-            <span className="min-w-32 text-center text-xs tabular-nums text-white/60">{rangeLabel}</span>
-            <button aria-label="Período siguiente" onClick={() => changeRange(() => setOffset((value) => value + 1))} className="flex h-10 w-10 items-center justify-center rounded-lg text-white/50 hover:bg-white/[0.06] hover:text-white"><ChevronRight className="h-4 w-4" /></button>
-            {offset !== 0 && <button onClick={() => changeRange(() => setOffset(0))} className="min-h-10 rounded-lg px-2 text-xs text-quepia-cyan hover:bg-white/[0.06]">Hoy</button>}
-          </div>
-        </div>
-      </div>
+    <Page wide>
+      <PageHeader
+        title="Carga"
+        description={metric === "pending" ? "Tareas pendientes de cada persona, según el día en que vencen" : "Tareas que terminó cada persona por día"}
+        actions={
+          <>
+            <Segmented
+              label="Qué contar"
+              items={[{ id: "pending", label: "Pendiente" }, { id: "completed", label: "Completado" }]}
+              value={metric}
+              onChange={(value) => changeRange(() => { setMetric(value); setOffset(0) })}
+            />
+            <Segmented
+              label="Período"
+              items={RANGES.map((value) => ({ id: String(value), label: `${value} días` }))}
+              value={String(days)}
+              onChange={(value) => changeRange(() => { setDays(Number(value)); setOffset(0) })}
+            />
+            <div className="flex items-center">
+              <IconButton label="Período anterior" onClick={() => changeRange(() => setOffset((value) => value - 1))}><ChevronLeft className="h-4 w-4" /></IconButton>
+              <span className="min-w-36 text-center text-[13px] tabular-nums text-sys-soft">{rangeLabel}</span>
+              <IconButton label="Período siguiente" onClick={() => changeRange(() => setOffset((value) => value + 1))}><ChevronRight className="h-4 w-4" /></IconButton>
+              {offset !== 0 && <Button variant="ghost" onClick={() => changeRange(() => setOffset(0))} className="px-2">Hoy</Button>}
+            </div>
+          </>
+        }
+      />
 
-      {loading ? <EmptyState>Cargando el equipo…</EmptyState> : (
-        <div className="overflow-x-auto rounded-lg border border-white/[0.08]">
-          <table className="border-collapse text-xs tabular-nums">
+      {loading ? <Loading label="Cargando el equipo" /> : (
+        <div className={cn(SURFACE, "overflow-x-auto")}>
+          <table className="w-full border-separate border-spacing-0 text-[13px] tabular-nums [&_tbody_tr:not(:last-child)>*]:border-b [&_tbody_tr>*]:border-sys-line/60 [&_thead_th]:border-b [&_thead_th]:border-sys-line">
             <thead>
-              <tr className="border-b border-white/[0.08] text-white/45">
-                <th className="sticky left-0 z-10 min-w-32 bg-[#0a0a0a] px-3 py-2 text-left font-normal sm:min-w-44">Persona</th>
+              <tr className="text-[12px] text-sys-dim">
+                <th className="sticky left-0 z-10 min-w-32 bg-sys-column px-3 py-2 text-left align-bottom font-normal sm:min-w-44">Persona</th>
                 {columns.map((column, index) => {
                   const isDate = /^\d/.test(column)
                   const showMonth = isDate && (column === dateKeys[0] || column.endsWith("-01"))
                   return (
-                    <th key={column} title={isDate ? columnLabel(column) : undefined} className={cn("px-1 py-2 text-center font-normal", isDate ? "min-w-11" : "min-w-20", column === todayStr && "text-quepia-cyan", index > 0 && column === "undated" && "border-l border-white/[0.08]")}>
+                    <th key={column} title={isDate ? columnLabel(column) : undefined} className={cn("px-1 py-2 text-center align-bottom font-normal", isDate ? "min-w-11" : "min-w-20", column === todayStr && "bg-sys-card font-semibold text-sys-strong", index > 0 && column === "undated" && "border-l")}>
                       {isDate ? (
                         <>
-                          <span className="block text-[10px]">{formatDateKey(column, { weekday: "short" })}</span>
+                          <span className="block text-[11px]">{column === todayStr ? "hoy" : formatDateKey(column, { weekday: "short" })}</span>
                           <span className="block whitespace-nowrap">{formatDateKey(column, showMonth ? { day: "numeric", month: "short" } : { day: "numeric" })}</span>
                         </>
                       ) : columnLabel(column)}
@@ -138,22 +143,23 @@ export function WorkloadView({ tasks, users, loading, onTaskClick }: WorkloadVie
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={row.id} className="border-b border-white/[0.05] last:border-0">
-                  <th scope="row" className={cn("sticky left-0 z-10 max-w-32 truncate bg-[#0a0a0a] px-3 text-left text-sm font-normal sm:max-w-44", row.id === UNASSIGNED ? "text-white/50" : "text-white/85")}>{row.label}</th>
+                <tr key={row.id}>
+                  <th scope="row" className={cn("sticky left-0 z-10 max-w-32 truncate bg-sys-column px-3 text-left font-normal sm:max-w-44", row.id === UNASSIGNED ? "text-sys-dim" : "text-sys-strong")}>{row.label}</th>
                   {columns.map((column) => {
                     const count = cells.get(`${row.id}|${column}`)?.length || 0
                     const isSelected = selected?.row === row.id && selected.column === column
                     return (
-                      <td key={column} className={cn("p-0 text-center", column === "undated" && "border-l border-white/[0.08]")}>
-                        {count === 0 ? <span className="text-white/15">·</span> : (
+                      <td key={column} className={cn("h-10 p-0 text-center", column === todayStr && "bg-sys-card", column === "undated" && "border-l")}>
+                        {count === 0 ? <span className="text-sys-dim/60">·</span> : (
                           <button
                             aria-label={`${row.label}, ${columnLabel(column)}: ${count === 1 ? "1 tarea" : `${count} tareas`}`}
                             aria-pressed={isSelected}
                             onClick={() => setSelected(isSelected ? null : { row: row.id, column })}
                             className={cn(
-                              "h-11 w-full transition-colors hover:bg-white/[0.08]",
-                              column === "overdue" ? "text-red-400" : "text-white/80",
-                              isSelected && "bg-white/[0.12] ring-1 ring-inset ring-quepia-cyan/60"
+                              "h-10 w-full transition-colors hover:bg-sys-hover",
+                              column === "overdue" ? "text-sys-danger" : "text-sys-strong",
+                              column === "total" && "font-semibold",
+                              isSelected && "bg-sys-line hover:bg-sys-line"
                             )}
                           >
                             {count}
@@ -169,7 +175,7 @@ export function WorkloadView({ tasks, users, loading, onTaskClick }: WorkloadVie
         </div>
       )}
 
-      <div className="mt-6 max-w-4xl">
+      <div className="mt-6 max-w-5xl">
         {selected && selectedTasks.length > 0 ? (
           <TaskList
             key={`${selected.row}|${selected.column}`}
@@ -181,11 +187,11 @@ export function WorkloadView({ tasks, users, loading, onTaskClick }: WorkloadVie
             }}
           />
         ) : !loading && (
-          <p className="px-1 text-xs text-white/40">
+          <p className="max-w-[75ch] text-[12px] text-sys-dim">
             Tocá un número para ver esas tareas.{metric === "pending" && " El total suma todo lo pendiente de la persona, también lo que cae fuera de estas fechas."}
           </p>
         )}
       </div>
-    </div>
+    </Page>
   )
 }

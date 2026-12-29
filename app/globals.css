@@ -1126,6 +1126,23 @@ canvas {
    SISTEMA — Theme Tokens & Semantic Mapping (scoped to /sistema)
    ═══════════════════════════════════════════════════════════ */
 
+:root {
+  /* Base de los tokens del sistema, para lo que se dibuja sin tema (portales, enlaces). */
+  --sys-column: 15 19 25;
+  --sys-card: 24 31 40;
+  --sys-hover: 30 39 50;
+  --sys-panel: 21 27 35;
+  --sys-line: 43 54 67;
+  --sys-strong: 240 244 247;
+  --sys-soft: 190 199 209;
+  --sys-dim: 144 156 169;
+  --sys-danger: 255 122 115;
+  --sys-warn: 240 180 73;
+  --sys-ok: 98 201 142;
+  --sys-accent: 42 231 228;
+  --sys-on: 10 10 10;
+}
+
 body[data-sistema-theme="dark"] {
   color-scheme: dark;
   --s-ink: 184 184 184;

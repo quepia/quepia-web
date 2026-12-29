@@ -1,7 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react"
-import { Columns2, Layers, X, ZoomIn, ZoomOut } from "lucide-react"
+import { X } from "lucide-react"
+import { IconButton, INPUT, Segmented } from "@/components/sistema/ui"
 import { getAnnotations } from "@/lib/sistema/actions/assets"
 import { isLikelyImageAsset } from "@/lib/sistema/asset-link-utils"
 import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
@@ -104,7 +105,7 @@ export default function VersionComparison({ versions, currentVersionId, onClose,
       aria-label={label}
       value={version.id}
       onChange={(event) => onPick(event.target.value)}
-      className="rounded-md border border-white/10 bg-[#141414] px-2 py-1.5 text-xs text-white outline-none focus:border-quepia-cyan"
+      className={cn(INPUT, "w-auto min-w-0 max-w-full")}
     >
       {sorted.map((option) => (
         <option key={option.id} value={option.id}>v{option.version_number} · {formatDate(option.created_at)}</option>
@@ -112,35 +113,28 @@ export default function VersionComparison({ versions, currentVersionId, onClose,
     </select>
   )
 
-  const modeClass = (active: boolean) => cn(
-    "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors",
-    active ? "bg-white/10 text-white" : "text-white/50 hover:text-white/80"
-  )
-
   return (
-    <div role="dialog" aria-modal="true" aria-label={`Comparar versiones de ${assetName}`} className="fixed inset-0 z-[70] flex flex-col bg-[#0a0a0a]">
-      <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
-        <h2 className="min-w-0 truncate text-sm font-medium text-white">{assetName}</h2>
-        <div className="flex shrink-0 items-center gap-1">
-          <button type="button" aria-pressed={!diffMode} onClick={() => setDiffMode(false)} className={modeClass(!diffMode)}>
-            <Columns2 className="h-3.5 w-3.5" /> Lado a lado
-          </button>
-          <button type="button" aria-pressed={diffMode} onClick={() => setDiffMode(true)} className={modeClass(diffMode)}>
-            <Layers className="h-3.5 w-3.5" /> Superpuestas
-          </button>
-          <button type="button" onClick={onClose} aria-label="Cerrar comparación" className="ml-2 rounded-md p-1.5 text-white/50 hover:bg-white/10 hover:text-white">
-            <X className="h-4 w-4" />
-          </button>
+    <div role="dialog" aria-modal="true" aria-label={`Comparar versiones de ${assetName}`} className="fixed inset-0 z-[70] flex flex-col bg-sys-panel">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-sys-line px-2 py-2 sm:px-3">
+        <div className="flex min-w-0 flex-1 basis-60 items-center gap-2">
+          <IconButton label="Cerrar comparación" onClick={onClose}><X className="h-4 w-4" /></IconButton>
+          <h2 className="truncate text-[15px] font-semibold text-sys-strong">{assetName}</h2>
         </div>
-      </div>
+        <Segmented
+          label="Modo de comparación"
+          items={[{ id: "side", label: "Lado a lado" }, { id: "over", label: "Superpuestas" }]}
+          value={diffMode ? "over" : "side"}
+          onChange={(mode) => setDiffMode(mode === "over")}
+        />
+      </header>
 
-      <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-2">
+      <div className="flex shrink-0 items-center justify-between gap-3 px-3 py-2">
         {renderSelect("Versión de la izquierda", left, (id) => setPicked((prev) => ({ ...prev, left: id })))}
-        {notesFailed && <span role="alert" className="text-xs text-red-300">No se pudieron cargar todas las notas.</span>}
+        {notesFailed && <span role="alert" className="text-[12px] text-sys-danger">No se pudieron cargar todas las notas.</span>}
         {renderSelect("Versión de la derecha", right, (id) => setPicked((prev) => ({ ...prev, right: id })))}
       </div>
 
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden bg-[#050505]">
         {diffMode ? (
           <div className="relative flex-1 overflow-auto">
             <div className="relative inline-block" style={scale}>
@@ -155,34 +149,33 @@ export default function VersionComparison({ versions, currentVersionId, onClose,
         ) : (
           <>
             {renderPanel(left, leftPanelRef, "left")}
-            <div className="w-px shrink-0 bg-white/10" />
+            <div className="w-px shrink-0 bg-sys-line" />
             {renderPanel(right, rightPanelRef, "right")}
           </>
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-center gap-4 border-t border-white/10 px-4 py-3 text-xs text-white/50">
-        <label className="flex items-center gap-2">
-          <ZoomOut className="h-4 w-4" />
-          <input aria-label="Zoom" type="range" min={10} max={200} value={zoom} onChange={(event) => setZoom(Number(event.target.value))} className="w-32 accent-quepia-cyan" />
-          <ZoomIn className="h-4 w-4" />
-          <span className="w-10 text-center">{zoom}%</span>
+      <footer className="flex min-h-12 shrink-0 flex-wrap items-center justify-center gap-x-8 gap-y-1 border-t border-sys-line px-4 py-2 text-[12px] tabular-nums text-sys-dim">
+        <label className="flex min-h-8 items-center gap-2">
+          Zoom
+          <input type="range" min={10} max={200} value={zoom} onChange={(event) => setZoom(Number(event.target.value))} className="w-36 accent-sys-accent" />
+          <span className="w-10 text-right">{zoom}%</span>
         </label>
         {diffMode && (
-          <label className="flex items-center gap-2">
+          <label className="flex min-h-8 items-center gap-2">
             v{left.version_number}
-            <input aria-label="Mezcla entre versiones" type="range" min={0} max={100} value={opacity} onChange={(event) => setOpacity(Number(event.target.value))} className="w-32 accent-quepia-cyan" />
+            <input aria-label="Mezcla entre versiones" type="range" min={0} max={100} value={opacity} onChange={(event) => setOpacity(Number(event.target.value))} className="w-36 accent-sys-accent" />
             v{right.version_number}
           </label>
         )}
-      </div>
+      </footer>
     </div>
   )
 }
 
 function VersionImage({ version, className }: { version: AssetVersion; className: string }) {
   const [failed, setFailed] = useState(false)
-  if (failed) return <p className="p-6 text-xs text-white/50">No se pudo cargar la imagen de v{version.version_number}.</p>
+  if (failed) return <p className="p-6 text-[13px] text-sys-dim">No se pudo cargar la imagen de v{version.version_number}.</p>
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img src={imageOf(version)} alt={`v${version.version_number}`} className={className} draggable={false} onError={() => setFailed(true)} />

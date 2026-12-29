@@ -1,36 +1,14 @@
 "use client"
 
 import { useEffect, useState, useRef, type ReactNode } from "react"
-import {
-  Plus,
-  Upload,
-  Image as ImageIcon,
-  ChevronDown,
-  ChevronRight,
-  Trash2,
-  ExternalLink,
-  Loader2,
-  Eye,
-  CloudUpload,
-  Ban,
-  RotateCcw,
-  Layers,
-  Film,
-  Folder,
-  GripVertical,
-  Pencil,
-  PlusCircle,
-  Check,
-  X,
-  Mail,
-  Send,
-  Sparkles,
-} from "lucide-react"
+import { ChevronDown, ExternalLink, Folder, Image as ImageIcon, MoreHorizontal, Plus, X } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
 import { currentVersionOf, useAssets } from "@/lib/sistema/hooks/useAssets"
 import type { AssetWithVersions, ApprovalStatus } from "@/types/sistema"
 import { APPROVAL_STATUS_LABELS } from "@/types/sistema"
-import { AssetDetailModal } from "./asset-detail-modal"
+import { Button, Field, IconButton, INPUT, Loading, Segmented, Status, SURFACE } from "@/components/sistema/ui"
+import { AssetDetailModal, STATUS_TONES } from "./asset-detail-modal"
+import { BoardPopover, PanelDivider, PanelItem } from "./board-popover"
 import { uploadAssetFile, planCarousel, uploadReelFile, uploadReelFileToDrive, createReelFromLink, createDriveFolderFromLink, type UploadProgressUpdate } from "@/lib/sistema/asset-upload"
 import { renameCarouselAssets, deleteCarouselGroup, getNextGroupOrder } from "@/lib/sistema/actions/assets"
 import { notifyClientAssetDeliveryBatch, sendTaskAssetsToTelegram } from "@/lib/sistema/actions/notifications"
@@ -38,14 +16,6 @@ import { useToast } from "@/components/ui/toast-provider"
 import { useConfirm } from "@/components/ui/confirm-provider"
 import { ClientNotificationScheduler } from "./client-notification-scheduler"
 import { CreativeAIStudioModal } from "./creative-ai-studio-modal"
-
-const STATUS_TONE: Record<ApprovalStatus, string> = {
-  pending_review: "rgb(var(--sys-warn))",
-  changes_requested: "rgb(var(--sys-danger))",
-  approved_internal: "rgb(var(--sys-soft))",
-  approved_final: "rgb(var(--sys-ok))",
-  published: "rgb(var(--sys-dim))",
-}
 
 interface DeliveryNotificationWarning {
   message: string
@@ -626,259 +596,175 @@ export function AssetPanel({ taskId, projectId, userId, refreshKey = 0, onOpenAs
   const notifiableAssetCount = assets.filter(hasPendingLatestVersion).length
   const telegramEligibleAssetCount = assets.filter(isDeliverableAsset).length
 
-  if (loading) {
-    return (
-      <div className="py-4 flex justify-center">
-        <Loader2 className="h-4 w-4 animate-spin text-sys-dim" />
-      </div>
-    )
-  }
+  if (loading) return <Loading label="Cargando archivos" className="py-4" />
 
   if (loadError && assets.length === 0) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-sys-dim">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-sys-dim">
         <span>No se pudieron cargar los archivos: {loadError}</span>
-        <button type="button" onClick={() => void refresh()} className="text-sys-accent hover:underline">Reintentar</button>
+        <Button onClick={() => void refresh()}>Reintentar</Button>
       </div>
     )
   }
 
-  /** Estado, acceso, versiones y acciones de un archivo suelto o de una pieza de carrusel. */
+  const openStudio = (assetId: string | null) => {
+    setCreativeStudioAssetId(assetId)
+    setShowCreativeStudio(true)
+  }
+
+  /** Acciones, estado y versiones de un archivo suelto o de una pieza de carrusel. */
   const renderAssetControls = (asset: AssetWithVersions): ReactNode => {
     const nextStatuses = statusTransitions[asset.approval_status]
     return (
-      <>
-      {/* Status transitions */}
-      {nextStatuses.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {nextStatuses.map((status) => (
-            <button
-              key={status}
-              onClick={async () => { report("No se cambió el estado", await updateApprovalStatus(asset.id, status)) }}
-              className="rounded-md border border-sys-line px-2 py-1 text-[11px] transition-colors hover:bg-sys-line/60"
-              style={{ color: STATUS_TONE[status] }}
-            >
-              → {APPROVAL_STATUS_LABELS[status]}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div className="flex items-center gap-2">
-        <button
-          onClick={async () => { report("No se cambió el acceso", await setAccessRevoked(asset.id, !asset.access_revoked)) }}
-          className={cn(
-            "text-[11px] px-2 py-1 rounded-lg border transition-colors flex items-center gap-1",
-            asset.access_revoked
-              ? "border-sys-ok/30 text-sys-ok bg-sys-ok/10"
-              : "border-sys-danger/30 text-sys-danger bg-sys-danger/10"
-          )}
-        >
-          {asset.access_revoked ? (
-            <>
-              <RotateCcw className="h-3 w-3" /> Restaurar acceso
-            </>
-          ) : (
-            <>
-              <Ban className="h-3 w-3" /> Revocar acceso
-            </>
-          )}
-        </button>
-        <button
-          type="button"
-          onClick={async () => { report("No se guardó el cambio", await setReference(asset.id, !asset.is_reference)) }}
-          title={asset.is_reference ? "Pasa a ser una entrega que el cliente puede ver" : "El cliente deja de verlo y no se incluye en los avisos"}
-          className="rounded-lg border border-sys-line px-2 py-1 text-[11px] text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-strong"
-        >
-          {asset.is_reference ? "Convertir en entrega" : "Marcar como referencia interna"}
-        </button>
-      </div>
-
-      {/* Versions list */}
-      <div>
-        <p className="text-[11px] text-sys-dim font-semiboldr mb-1.5">Versiones</p>
-        <div className="space-y-1">
-          {(asset.versions || []).map((v) => (
-            <div key={v.id} className="flex items-center gap-2 py-1 px-1 rounded hover:bg-sys-line/60 group">
-              <span className="text-[11px] text-sys-dim w-6">v{v.version_number}</span>
-              {(v.thumbnail_url || isImageUrl(v.file_url)) && (
-                <div className="w-6 h-6 rounded overflow-hidden shrink-0 bg-sys-column">
-                  <img src={v.thumbnail_url || v.file_url} alt="" className="w-full h-full object-cover" />
-                </div>
-              )}
-              <span className="text-xs text-sys-soft flex-1 truncate">
-                {v.notes || v.file_url.split('/').pop()}
-              </span>
-              <button
-                onClick={(e) => { e.stopPropagation(); handleOpenAssetDetail(asset, v.id) }}
-                className="opacity-0 group-hover:opacity-100 p-1 hover:bg-sys-line/60 rounded transition-all"
-                title="Ver y anotar"
-              >
-                <Eye className="h-3 w-3 text-sys-accent" />
-              </button>
-              <a
-                href={v.file_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => e.stopPropagation()}
-                className="opacity-0 group-hover:opacity-100 p-1 hover:bg-sys-line/60 rounded transition-all"
-                title="Abrir archivo"
-              >
-                <ExternalLink className="h-3 w-3 text-sys-dim" />
-              </a>
-              {v.drive_month_folder_link && (
-                <a
-                  href={v.drive_month_folder_link}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  className="opacity-0 group-hover:opacity-100 p-1 hover:bg-sys-line/60 rounded transition-all"
-                  title="Abrir backup mensual en Drive"
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button onClick={() => handleOpenAssetDetail(asset)}>Ver y anotar</Button>
+          {uploadingVersion !== asset.id && <Button onClick={() => setUploadingVersion(asset.id)}>Subir v{asset.current_version + 1}</Button>}
+          <Button variant="ghost" onClick={() => openStudio(asset.id)}>Revisar con IA</Button>
+          <BoardPopover label={`Más acciones de ${asset.nombre}`} trigger={<MoreHorizontal className="h-4 w-4" />}>
+            {(close) => (
+              <>
+                <PanelItem
+                  title={asset.is_reference ? "Pasa a ser una entrega que el cliente puede ver" : "El cliente deja de verlo y no se incluye en los avisos"}
+                  onClick={async () => { close(); report("No se guardó el cambio", await setReference(asset.id, !asset.is_reference)) }}
                 >
-                  <CloudUpload className="h-3 w-3 text-sys-ok" />
-                </a>
-              )}
+                  {asset.is_reference ? "Convertir en entrega" : "Marcar como referencia interna"}
+                </PanelItem>
+                <PanelItem onClick={async () => { close(); report("No se cambió el acceso", await setAccessRevoked(asset.id, !asset.access_revoked)) }}>
+                  {asset.access_revoked ? "Devolver el acceso al cliente" : "Quitar el acceso al cliente"}
+                </PanelItem>
+                <PanelDivider />
+                <PanelItem
+                  danger
+                  onClick={async () => {
+                    close()
+                    const accepted = await confirm({ title: `¿Eliminar «${asset.nombre}»?`, description: "Se borran también sus versiones y comentarios.", confirmText: "Eliminar", tone: "danger" })
+                    if (accepted) report("No se pudo eliminar", await deleteAsset(asset.id))
+                  }}
+                >
+                  Eliminar
+                </PanelItem>
+              </>
+            )}
+          </BoardPopover>
+        </div>
+
+        {uploadingVersion === asset.id && (
+          <div className="space-y-2">
+            <input
+              ref={versionFileRef}
+              type="file"
+              aria-label="Archivo de la nueva versión"
+              accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
+              className={cn(INPUT, "file:mr-3 file:border-0 file:bg-transparent file:p-0 file:text-[13px] file:text-sys-soft")}
+            />
+            <input
+              type="text"
+              aria-label="Notas de la versión"
+              value={versionNotes}
+              onChange={(e) => setVersionNotes(e.target.value)}
+              placeholder="Qué cambió (opcional)"
+              className={INPUT}
+              onKeyDown={(e) => { if (e.key === "Enter") handleAddVersion(asset.id, asset.current_version) }}
+            />
+            <div className="flex gap-2">
+              <Button onClick={() => handleAddVersion(asset.id, asset.current_version)}>Subir v{asset.current_version + 1}</Button>
+              <Button variant="ghost" onClick={() => setUploadingVersion(null)}>Cancelar</Button>
             </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Upload new version */}
-      {uploadingVersion === asset.id ? (
-        <div className="space-y-2 pt-1">
-          <input
-            ref={versionFileRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
-            className="w-full text-xs bg-sys-column border border-sys-line rounded px-2 py-1.5 text-sys-strong placeholder:text-sys-dim outline-none focus:border-sys-accent"
-          />
-          <input
-            type="text"
-            value={versionNotes}
-            onChange={(e) => setVersionNotes(e.target.value)}
-            placeholder="Notas (opcional)"
-            className="w-full text-xs bg-sys-column border border-sys-line rounded px-2 py-1.5 text-sys-strong placeholder:text-sys-dim outline-none focus:border-sys-accent"
-            onKeyDown={(e) => { if (e.key === "Enter") handleAddVersion(asset.id, asset.current_version) }}
-          />
-          <div className="flex gap-2">
-            <button
-              onClick={() => handleAddVersion(asset.id, asset.current_version)}
-              className="px-2 py-1 text-[11px] rounded bg-sys-accent text-sys-on font-medium"
-            >
-              Subir v{asset.current_version + 1}
-            </button>
-            <button onClick={() => setUploadingVersion(null)} className="text-[11px] text-sys-dim">Cancelar</button>
           </div>
-        </div>
-      ) : (
-        <button
-          onClick={() => setUploadingVersion(asset.id)}
-          className="text-[11px] text-sys-accent hover:underline flex items-center gap-1"
-        >
-          <Upload className="h-3 w-3" /> Nueva versión
-        </button>
-      )}
+        )}
 
-      {/* Open detail view (annotations) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-sys-line">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => handleOpenAssetDetail(asset)}
-            className="text-[11px] text-sys-accent hover:underline flex items-center gap-1"
-          >
-            <Eye className="h-3 w-3" /> Ver y anotar
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setCreativeStudioAssetId(asset.id)
-              setShowCreativeStudio(true)
-            }}
-            className="flex items-center gap-1 text-[11px] text-sys-soft hover:text-sys-soft"
-          >
-            <Sparkles className="h-3 w-3" /> Revisar con IA
-          </button>
+        {nextStatuses.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[12px] text-sys-dim">Pasar a</span>
+            {nextStatuses.map((status) => (
+              <Button
+                key={status}
+                className="h-7 px-2.5 text-[12px]"
+                onClick={async () => { report("No se cambió el estado", await updateApprovalStatus(asset.id, status)) }}
+              >
+                {APPROVAL_STATUS_LABELS[status]}
+              </Button>
+            ))}
+          </div>
+        )}
+
+        <div>
+          <h4 className="mb-1 text-[12px] text-sys-dim">Versiones</h4>
+          <ul>
+            {(asset.versions || []).map((v) => (
+              <li key={v.id} className="flex items-center gap-2 text-[13px]">
+                <button type="button" onClick={() => handleOpenAssetDetail(asset, v.id)} title="Ver y anotar" className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 text-left text-sys-soft hover:text-sys-strong">
+                  <span className="w-6 shrink-0 tabular-nums text-sys-dim">v{v.version_number}</span>
+                  {(v.thumbnail_url || isImageUrl(v.file_url)) && (
+                    <img src={v.thumbnail_url || v.file_url} alt="" className="h-8 w-8 shrink-0 rounded bg-sys-line object-cover" />
+                  )}
+                  <span className="min-w-0 truncate">{v.notes || v.original_filename || v.file_url.split('/').pop()}</span>
+                </button>
+                {v.drive_month_folder_link && (
+                  <a href={v.drive_month_folder_link} target="_blank" rel="noopener noreferrer" aria-label={`Abrir la copia de v${v.version_number} en Drive`} title="Abrir la copia mensual en Drive" className={ICON_LINK}>
+                    <Folder className="h-3.5 w-3.5" />
+                  </a>
+                )}
+                <a href={v.file_url} target="_blank" rel="noopener noreferrer" aria-label={`Abrir el archivo de v${v.version_number}`} title="Abrir archivo" className={ICON_LINK}>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </li>
+            ))}
+          </ul>
         </div>
-        <button
-          onClick={async () => {
-            const accepted = await confirm({ title: `¿Eliminar «${asset.nombre}»?`, description: "Se borran también sus versiones y comentarios.", confirmText: "Eliminar", tone: "danger" })
-            if (accepted) report("No se pudo eliminar", await deleteAsset(asset.id))
-          }}
-          className="text-[11px] text-sys-danger hover:text-sys-danger flex items-center gap-1"
-        >
-          <Trash2 className="h-3 w-3" /> Eliminar
-        </button>
       </div>
-      </>
     )
   }
 
+  const closeUploadForm = () => {
+    setIsAdding(false)
+    setUploadMode('single')
+    setCarouselName("")
+    setReelInputMode("file")
+    setReelExternalUrl("")
+  }
+
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <h3 className="text-[13px] font-semibold text-sys-strong">Archivos</h3>
-            <span className="text-[12px] tabular-nums text-sys-dim">{assets.length}</span>
-          </div>
-        <button
-          type="button"
-          onClick={() => {
-            setIsAdding(true)
-            fileInputRef.current?.click()
-          }}
-          className="flex items-center gap-1 text-xs font-medium text-sys-accent transition-opacity hover:opacity-80"
-        >
-          <Plus className="h-3.5 w-3.5" /> Agregar
-        </button>
-      </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setCreativeStudioAssetId(null)
-              setShowCreativeStudio(true)
-            }}
-            className="flex items-center gap-1 rounded-md border border-sys-line px-2.5 py-1 text-xs text-sys-soft transition-colors hover:bg-sys-line/60"
-          >
-            <Sparkles className="h-3 w-3" /> Estudio IA
-          </button>
-          <button
-            onClick={handleSendAssetsToTelegram}
-            disabled={isSendingTelegramAssets || telegramEligibleAssetCount === 0}
-            title={telegramEligibleAssetCount === 0 ? "Disponible cuando haya entregas" : "Enviar entregas a Telegram"}
-            className={cn(
-              "text-xs flex items-center gap-1 rounded-md border px-2.5 py-1 transition-colors",
-              isSendingTelegramAssets || telegramEligibleAssetCount === 0
-                ? "border-sys-line text-sys-dim cursor-not-allowed"
-                : "border-sys-line text-sys-soft hover:bg-sys-line/60"
-            )}
-          >
-            {isSendingTelegramAssets ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : (
-              <Send className="h-3 w-3" />
-            )}
-            {isSendingTelegramAssets ? "Enviando..." : "Enviar a Telegram"}
-          </button>
-          <button
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <h3 className="flex items-baseline gap-2 text-[13px] font-semibold text-sys-strong">
+          Archivos <span className="font-normal tabular-nums text-sys-dim">{assets.length}</span>
+        </h3>
+        <div className="flex flex-wrap items-center gap-1">
+          <Button variant="ghost" className="px-2.5" onClick={() => openStudio(null)}>Estudio con IA</Button>
+          <Button
+            variant="ghost"
+            className="px-2.5"
             onClick={handleNotifyClient}
-            disabled={isSendingDeliveryNotification || notifiableAssetCount === 0}
-            title={notifiableAssetCount === 0 ? "Disponible cuando haya entregas nuevas" : "Notificar al cliente"}
-            className={cn(
-              "text-xs flex items-center gap-1 rounded-md border px-2.5 py-1 transition-colors",
-              isSendingDeliveryNotification || notifiableAssetCount === 0
-                ? "border-sys-line text-sys-dim cursor-not-allowed"
-                : "border-sys-line text-sys-soft hover:bg-sys-line/60"
-            )}
+            loading={isSendingDeliveryNotification}
+            disabled={notifiableAssetCount === 0}
+            title={notifiableAssetCount === 0 ? "Disponible cuando haya entregas nuevas" : "Avisar al cliente que hay entregas nuevas"}
           >
-            {isSendingDeliveryNotification ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : (
-              <Mail className="h-3 w-3" />
-            )}
-            {isSendingDeliveryNotification ? "Notificando..." : "Notificar cliente"}
-          </button>
+            {isSendingDeliveryNotification ? "Notificando…" : "Notificar al cliente"}
+            {notifiableAssetCount > 0 && !isSendingDeliveryNotification && <span className="tabular-nums text-sys-dim">{notifiableAssetCount}</span>}
+          </Button>
+          <Button
+            variant="ghost"
+            className="px-2.5"
+            onClick={handleSendAssetsToTelegram}
+            loading={isSendingTelegramAssets}
+            disabled={telegramEligibleAssetCount === 0}
+            title={telegramEligibleAssetCount === 0 ? "Disponible cuando haya entregas" : "Enviar las entregas a Telegram"}
+          >
+            {isSendingTelegramAssets ? "Enviando…" : "Enviar a Telegram"}
+          </Button>
+          <Button
+            className="ml-1"
+            onClick={() => {
+              setIsAdding(true)
+              fileInputRef.current?.click()
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" /> Agregar
+          </Button>
         </div>
+      </div>
 
       {/* Hidden input for adding slides to existing carousel */}
       <input
@@ -895,20 +781,9 @@ export function AssetPanel({ taskId, projectId, userId, refreshKey = 0, onOpenAs
         }}
       />
 
-      <ClientNotificationScheduler
-        taskId={taskId}
-        projectId={projectId}
-        userId={userId}
-        assets={assets}
-      />
-
-      {/* Add asset form */}
       {isAdding && (
         <div
-          className={cn(
-            "bg-sys-column border border-dashed rounded-lg p-4 space-y-3 transition-colors",
-            isDragOver && !isLinkMode ? "border-sys-accent/60 bg-sys-accent/5" : "border-sys-line"
-          )}
+          className={cn("space-y-3 rounded-lg border border-dashed p-4 transition-colors", isDragOver && !isLinkMode ? "border-sys-accent bg-sys-accent/5" : "border-sys-line")}
           onDragOver={(e) => {
             e.preventDefault()
             if (isLinkMode) return
@@ -940,226 +815,146 @@ export function AssetPanel({ taskId, projectId, userId, refreshKey = 0, onOpenAs
             }}
           />
 
-          {/* Upload mode selector */}
-          <div className="flex gap-1 bg-sys-column p-0.5 rounded-lg border border-sys-line">
-            {([
-              { key: 'single' as const, label: 'Individual', icon: <ImageIcon className="h-3 w-3" /> },
-              { key: 'carousel' as const, label: 'Carrusel', icon: <Layers className="h-3 w-3" /> },
-              { key: 'reel' as const, label: 'Reel', icon: <Film className="h-3 w-3" /> },
-              { key: 'folder' as const, label: 'Carpeta', icon: <Folder className="h-3 w-3" /> },
-            ]).map(({ key, label, icon }) => (
-              <button
-                key={key}
-                onClick={() => {
-                  setUploadMode(key)
-                  if (key === 'reel') {
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap gap-2">
+              <Segmented
+                label="Qué vas a agregar"
+                items={[
+                  { id: 'single', label: 'Archivos' },
+                  { id: 'carousel', label: 'Carrusel' },
+                  { id: 'reel', label: 'Reel' },
+                  { id: 'folder', label: 'Carpeta' },
+                ]}
+                value={uploadMode}
+                onChange={(mode) => {
+                  setUploadMode(mode)
+                  if (mode === 'reel') {
                     setReelInputMode("drive")
-                  } else if (key === 'folder') {
+                  } else if (mode === 'folder') {
                     setReelInputMode("file")
                   } else {
                     setReelInputMode("file")
                     setReelExternalUrl("")
                   }
                 }}
-                className={cn(
-                  "flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] font-medium rounded-md transition-colors",
-                  uploadMode === key
-                    ? "bg-sys-accent/20 text-sys-accent border border-sys-accent/30"
-                    : "text-sys-dim hover:text-sys-soft"
-                )}
-              >
-                {icon}
-                {label}
-              </button>
-            ))}
+              />
+              {uploadMode === "reel" && (
+                <Segmented
+                  label="Dónde guardar el reel"
+                  items={[
+                    { id: "drive", label: "Drive" },
+                    { id: "file", label: "Sistema" },
+                    { id: "link", label: "Enlace" },
+                  ]}
+                  value={reelInputMode}
+                  onChange={setReelInputMode}
+                />
+              )}
+            </div>
+            <IconButton label="Cerrar" className="-mr-2 -mt-0.5" onClick={closeUploadForm}><X className="h-4 w-4" /></IconButton>
           </div>
 
-          {/* Reel source mode selector */}
-          {uploadMode === "reel" && (
-            <div className="flex gap-1 bg-sys-column p-0.5 rounded-lg border border-sys-line">
-              {([
-                { key: "drive" as const, label: "Subir a Drive" },
-                { key: "file" as const, label: "Supabase" },
-                { key: "link" as const, label: "Pegar link" },
-              ]).map(({ key, label }) => (
-                <button
-                  key={key}
-                  onClick={() => setReelInputMode(key)}
-                  className={cn(
-                    "flex-1 px-2 py-1.5 text-[11px] font-medium rounded-md transition-colors",
-                    reelInputMode === key
-                      ? "bg-sys-accent/20 text-sys-accent border border-sys-accent/30"
-                      : "text-sys-dim hover:text-sys-soft"
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Name input for carousel / reel / folder */}
-          {(uploadMode === 'carousel' || uploadMode === 'reel' || uploadMode === 'folder') && (
-            <input
-              type="text"
-              value={carouselName}
-              onChange={(e) => setCarouselName(e.target.value)}
-              placeholder={
-                uploadMode === 'carousel'
-                  ? "Nombre del carrusel (opcional)"
-                  : uploadMode === 'folder'
-                    ? "Nombre de la carpeta (opcional)"
-                    : "Nombre del reel (opcional)"
-              }
-              className="w-full text-xs bg-sys-column border border-sys-line rounded px-2 py-1.5 text-sys-strong placeholder:text-sys-dim outline-none focus:border-sys-accent"
-            />
+          {uploadMode !== 'single' && (
+            <Field label={uploadMode === 'carousel' ? "Nombre del carrusel" : uploadMode === 'folder' ? "Nombre de la carpeta" : "Nombre del reel"}>
+              <input type="text" value={carouselName} onChange={(e) => setCarouselName(e.target.value)} placeholder="Opcional" className={INPUT} />
+            </Field>
           )}
 
           {isLinkMode ? (
-            <div className="space-y-2.5">
-              <input
-                type="url"
-                value={reelExternalUrl}
-                onChange={(e) => setReelExternalUrl(e.target.value)}
-                placeholder={isFolderLinkMode ? "https://drive.google.com/drive/folders/..." : "https://drive.google.com/file/d/.../view"}
-                className="w-full text-xs bg-sys-column border border-sys-line rounded px-2 py-1.5 text-sys-strong placeholder:text-sys-dim outline-none focus:border-sys-accent"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault()
-                    if (isFolderLinkMode) {
-                      handleCreateFolderFromLink()
-                    } else {
-                      handleCreateReelFromLink()
+            <div className="flex flex-wrap items-end gap-2">
+              <Field label={isFolderLinkMode ? "Enlace de la carpeta de Drive" : "Enlace de Drive u otra web"} className="min-w-0 flex-1 basis-60">
+                <input
+                  type="url"
+                  value={reelExternalUrl}
+                  onChange={(e) => setReelExternalUrl(e.target.value)}
+                  placeholder={isFolderLinkMode ? "https://drive.google.com/drive/folders/…" : "https://drive.google.com/file/d/…/view"}
+                  className={INPUT}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault()
+                      if (isFolderLinkMode) {
+                        handleCreateFolderFromLink()
+                      } else {
+                        handleCreateReelFromLink()
+                      }
                     }
-                  }
-                }}
-              />
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] text-sys-dim">
-                  {isFolderLinkMode
-                    ? "Pegá el link de una carpeta de Drive para guardarla en la tarea."
-                    : "Pegá un link de Drive (u otra URL) para crear el reel sin subir archivo."}
-                </p>
-                <button
-                  onClick={isFolderLinkMode ? handleCreateFolderFromLink : handleCreateReelFromLink}
-                  className="px-3 py-1 text-xs rounded bg-sys-accent text-sys-on font-medium hover:opacity-90 shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
-                  disabled={!reelExternalUrl.trim()}
-                >
-                  {isFolderLinkMode ? "Crear carpeta" : "Crear reel"}
-                </button>
-              </div>
+                  }}
+                />
+              </Field>
+              <Button variant="primary" onClick={isFolderLinkMode ? handleCreateFolderFromLink : handleCreateReelFromLink} disabled={!reelExternalUrl.trim()}>
+                {isFolderLinkMode ? "Agregar carpeta" : "Agregar reel"}
+              </Button>
             </div>
           ) : (
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-sys-column border border-sys-line flex items-center justify-center">
-                <CloudUpload className="h-4 w-4 text-sys-accent" />
-              </div>
-              <div className="flex-1">
-                <p className="text-sm text-sys-strong">
-                  {uploadMode === 'carousel'
-                    ? "Arrastrá las imágenes del carrusel"
-                    : uploadMode === 'reel'
-                      ? "Arrastrá el video del reel"
-                      : "Arrastrá archivos aquí"}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1 basis-60">
+                <p className="text-[13px] text-sys-strong">
+                  {uploadMode === 'carousel' ? "Arrastrá las imágenes del carrusel" : uploadMode === 'reel' ? "Arrastrá el video del reel" : "Arrastrá los archivos acá"}
                 </p>
-                <p className="text-[11px] text-sys-dim">
+                <p className="mt-0.5 text-[12px] text-sys-dim">
                   {uploadMode === 'reel'
                     ? reelInputMode === "drive"
-                      ? "MP4, MOV, WEBM · se guarda directo en Drive"
-                      : "MP4, MOV, WEBM (máx 100MB)"
+                      ? "MP4, MOV o WEBM. Se guarda en Drive."
+                      : "MP4, MOV o WEBM, hasta 100 MB."
                     : uploadMode === 'carousel'
-                      ? "2+ imágenes · se guardan juntas en Drive"
-                      : "JPG, PNG, WEBP, GIF, MP4, MOV, WEBM · originales en Drive"}
+                      ? "Dos imágenes o más. Se guardan juntas en Drive."
+                      : "JPG, PNG, WEBP, GIF, MP4, MOV o WEBM. Los originales van a Drive."}
                 </p>
               </div>
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                className="px-3 py-1 text-xs rounded bg-sys-accent text-sys-on font-medium hover:opacity-90"
-              >
-                Seleccionar
-              </button>
+              <Button variant="primary" onClick={() => fileInputRef.current?.click()}>Elegir {uploadMode === 'reel' ? "video" : uploadMode === 'carousel' ? "imágenes" : "archivos"}</Button>
             </div>
           )}
-
-          <div className="flex justify-end">
-            <button
-              onClick={() => {
-                setIsAdding(false)
-                setUploadMode('single')
-                setCarouselName("")
-                setReelInputMode("file")
-                setReelExternalUrl("")
-              }}
-              className="text-[11px] text-sys-dim hover:text-sys-strong"
-            >
-              Cerrar
-            </button>
-          </div>
         </div>
       )}
 
       {uploadQueue.length > 0 && (
-        <div className="space-y-2">
+        <ul className="space-y-3">
           {uploadQueue.map((u) => (
-            <div key={u.id} className="bg-sys-column border border-sys-line rounded-lg p-2">
-              <div className="flex items-center justify-between text-[11px] text-sys-soft mb-1">
+            <li key={u.id} className="text-[12px]">
+              <div className="flex items-center justify-between gap-3 text-sys-soft">
                 <span className="truncate">{u.fileName || u.id}</span>
-                <span>{u.stage === "error" ? "Error" : `${u.percent}%`}</span>
+                <span className={cn("shrink-0 tabular-nums", u.stage === "error" ? "text-sys-danger" : "text-sys-dim")}>{u.stage === "error" ? "No se subió" : `${u.percent}%`}</span>
               </div>
-              <div className="h-1.5 w-full bg-sys-column rounded-full overflow-hidden">
-                <div
-                  className={cn(
-                    "h-full transition-all",
-                    u.stage === "error" ? "bg-sys-danger/70" : "bg-sys-accent"
-                  )}
-                  style={{ width: `${Math.min(100, Math.max(0, u.percent))}%` }}
-                />
-              </div>
-              {u.message && (
-                <div className="mt-1 flex items-start justify-between gap-3 text-[11px]">
-                  <p className="text-sys-danger">{u.message}</p>
+              {u.stage !== "error" && (
+                <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-sys-line">
+                  <div className="h-full bg-sys-accent transition-[width]" style={{ width: `${Math.min(100, Math.max(0, u.percent))}%` }} />
+                </div>
+              )}
+              {(u.message || u.stage === "error") && (
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3">
+                  <p className={u.stage === "error" ? "text-sys-danger" : "text-sys-dim"}>{u.message}</p>
                   {u.stage === "error" && (
-                    <span className="flex shrink-0 gap-2">
-                      {failedUploads[u.id] && (
-                        <button type="button" onClick={failedUploads[u.id]} className="text-sys-accent hover:underline">Reintentar</button>
-                      )}
-                      <button type="button" onClick={() => dropUploadRow(u.id)} className="text-sys-dim hover:text-sys-strong">Descartar</button>
+                    <span className="flex shrink-0 gap-1">
+                      {failedUploads[u.id] && <Button className="h-7 px-2 text-[12px]" onClick={failedUploads[u.id]}>Reintentar</Button>}
+                      <Button variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => dropUploadRow(u.id)}>Descartar</Button>
                     </span>
                   )}
                 </div>
               )}
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
 
       {deliveryNotificationWarning && (
-        <div className="rounded-lg border border-sys-warn/30 bg-sys-warn/10 px-3 py-2 text-[11px] text-sys-warn">
-          <p>{deliveryNotificationWarning.message}</p>
+        <div role="alert" className="text-[12px] leading-5 text-sys-dim">
+          <p className="font-medium text-sys-warn">{deliveryNotificationWarning.message}</p>
           {deliveryNotificationWarning.details.length > 0 && (
-            <div className="mt-2 space-y-1 border-t border-sys-warn/10 pt-2 text-[11px] text-sys-warn">
+            <>
               {deliveryNotificationWarning.details.slice(0, 3).map((detail, index) => (
                 <p key={`${detail}-${index}`}>{detail}</p>
               ))}
-              {deliveryNotificationWarning.details.length > 3 && (
-                <p>+{deliveryNotificationWarning.details.length - 3} detalle(s) más</p>
-              )}
-              <p className="text-sys-warn">
-                Podés revisar estos accesos en Perfil del cliente y compartir un link directo si hace falta.
-              </p>
-            </div>
+              {deliveryNotificationWarning.details.length > 3 && <p>Y {deliveryNotificationWarning.details.length - 3} más.</p>}
+              <p>Podés revisar los accesos en el perfil del cliente y compartir un enlace directo.</p>
+            </>
           )}
         </div>
       )}
 
-      {/* Asset list */}
       {assets.length === 0 && !isAdding ? (
-        <div className="rounded-lg border border-dashed border-sys-line bg-sys-column px-4 py-4 text-center">
-          <p className="text-xs font-medium text-sys-dim">Todavía no hay archivos</p>
-          <p className="mt-1 text-[11px] text-sys-dim">Agregá el primer archivo para comenzar la entrega o revisión.</p>
-        </div>
-      ) : (
-        <div className="space-y-2">
+        <p className="text-[13px] text-sys-dim">Todavía no hay archivos. Agregá el primero para empezar la revisión.</p>
+      ) : assets.length > 0 && (
+        <ul className={cn(SURFACE, "divide-y divide-sys-line")}>
           {(() => {
             // Group carousel items together
             const groups: { groupId: string | null; items: AssetWithVersions[] }[] = []
@@ -1184,110 +979,60 @@ export function AssetPanel({ taskId, projectId, userId, refreshKey = 0, onOpenAs
             }
 
             return groups.map(({ groupId, items }) => {
+              const asset = items[0]
+              const rowId = groupId || asset.id
+              const isExpanded = expandedAsset === rowId
+              const toggle = () => setExpandedAsset(isExpanded ? null : rowId)
+
               if (groupId) {
                 const managedSlide = items.length === 1 ? items[0] : items.find((item) => item.id === managedSlideId)
-                // Render carousel group
-                const firstAsset = items[0]
-                const isGroupExpanded = expandedAsset === groupId
+                const name = carouselBaseName(asset.nombre) || "Carrusel"
+                // El estado más atrasado manda; si no son todas iguales, cuántas quedaron ahí.
+                const status = STATUS_ORDER.find((candidate) => items.some((item) => item.approval_status === candidate))
+                const inStatus = items.filter((item) => item.approval_status === status).length
                 return (
-                  <div key={groupId} className="bg-sys-column border border-sys-line rounded-lg overflow-hidden">
-                    <div
-                      className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-sys-line/60 transition-colors"
-                      onClick={() => setExpandedAsset(isGroupExpanded ? null : groupId)}
-                    >
-                      {isGroupExpanded ? (
-                        <ChevronDown className="h-3.5 w-3.5 text-sys-dim shrink-0" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5 text-sys-dim shrink-0" />
-                      )}
-
-                      {/* Stacked thumbnails */}
-                      <div className="relative w-10 h-8 shrink-0">
-                        {items.slice(0, 3).map((item, idx) => {
-                          const v = currentVersionOf(item)
-                          return (
-                            <div
-                              key={item.id}
-                              className="absolute rounded overflow-hidden bg-sys-column border border-sys-line"
-                              style={{
-                                width: 28, height: 28,
-                                left: idx * 5,
-                                top: 0,
-                                zIndex: 3 - idx,
+                  <li key={groupId}>
+                    <div className="flex items-center pr-1">
+                      <RowToggle
+                        expanded={isExpanded}
+                        onClick={toggle}
+                        thumb={thumbOf(asset)}
+                        name={name}
+                        meta={`Carrusel, ${items.length === 1 ? "1 imagen" : `${items.length} imágenes`}`}
+                        status={status}
+                        statusCount={inStatus < items.length ? inStatus : undefined}
+                      />
+                      <BoardPopover label={`Más acciones de ${name}`} align="right" trigger={<MoreHorizontal className="h-4 w-4" />}>
+                        {(close) => (
+                          <>
+                            <PanelItem onClick={() => { close(); setEditingCarouselId(groupId); setEditingCarouselName(carouselBaseName(asset.nombre)) }}>Cambiar el nombre</PanelItem>
+                            <PanelItem onClick={() => { close(); setAddingSlidesToGroup(groupId); setTimeout(() => carouselFileInputRef.current?.click(), 0) }}>Agregar imágenes</PanelItem>
+                            <PanelDivider />
+                            <PanelItem
+                              danger
+                              onClick={async () => {
+                                close()
+                                const accepted = await confirm({ title: "¿Eliminar este carrusel?", description: `Se borran sus ${items.length} imágenes, con versiones y comentarios.`, confirmText: "Eliminar", tone: "danger" })
+                                if (!accepted) return
+                                report("No se pudo eliminar el carrusel", await deleteCarouselGroup(groupId).catch(() => ({ success: false, error: undefined })))
+                                await refresh()
                               }}
                             >
-                              {v?.thumbnail_url ? (
-                                <img src={v.thumbnail_url} alt="" className="w-full h-full object-cover" />
-                              ) : (
-                                <div className="w-full h-full flex items-center justify-center">
-                                  <ImageIcon className="h-3 w-3 text-sys-dim" />
-                                </div>
-                              )}
-                            </div>
-                          )
-                        })}
-                      </div>
-
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <Layers className="h-3 w-3 text-sys-soft shrink-0" />
-                          <p className="text-xs text-sys-strong truncate">
-                            {carouselBaseName(firstAsset.nombre) || "Carrusel"}
-                          </p>
-                        </div>
-                        <p className="text-[11px] text-sys-dim">{items.length === 1 ? "1 imagen" : `${items.length} imágenes`}</p>
-                      </div>
-
-                      <span className="text-[11px] px-1.5 py-0.5 rounded-full font-medium shrink-0 bg-sys-line text-sys-soft">
-                        Carrusel
-                      </span>
-
-                      {/* Carousel action buttons */}
-                      <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          onClick={() => {
-                            setEditingCarouselId(groupId)
-                            setEditingCarouselName(carouselBaseName(firstAsset.nombre))
-                          }}
-                          className="p-1 hover:bg-sys-line/60 rounded transition-colors text-sys-dim hover:text-sys-strong"
-                          title="Editar nombre"
-                        >
-                          <Pencil className="h-3 w-3" />
-                        </button>
-                        <button
-                          onClick={() => {
-                            setAddingSlidesToGroup(groupId)
-                            setTimeout(() => carouselFileInputRef.current?.click(), 0)
-                          }}
-                          className="p-1 hover:bg-sys-line/60 rounded transition-colors text-sys-dim hover:text-sys-strong"
-                          title="Agregar slides"
-                        >
-                          <PlusCircle className="h-3 w-3" />
-                        </button>
-                        <button
-                          onClick={async () => {
-                            const accepted = await confirm({ title: "¿Eliminar este carrusel?", description: `Se borran sus ${items.length} imágenes, con versiones y comentarios.`, confirmText: "Eliminar", tone: "danger" })
-                            if (!accepted) return
-                            report("No se pudo eliminar el carrusel", await deleteCarouselGroup(groupId).catch(() => ({ success: false, error: undefined })))
-                            await refresh()
-                          }}
-                          className="p-1 hover:bg-sys-danger/10 rounded transition-colors text-sys-dim hover:text-sys-danger"
-                          title="Eliminar carrusel"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
+                              Eliminar el carrusel
+                            </PanelItem>
+                          </>
+                        )}
+                      </BoardPopover>
                     </div>
 
-                    {/* Inline edit name form */}
                     {editingCarouselId === groupId && (
-                      <div className="px-3 py-2 border-t border-sys-line flex items-center gap-2">
+                      <div className="flex items-center gap-2 px-3 pb-3">
                         <input
                           type="text"
+                          aria-label="Nombre del carrusel"
                           value={editingCarouselName}
                           onChange={(e) => setEditingCarouselName(e.target.value)}
-                          className="flex-1 text-xs bg-sys-column border border-sys-line rounded px-2 py-1.5 text-sys-strong placeholder:text-sys-dim outline-none focus:border-sys-accent"
-                          placeholder="Nombre del carrusel"
+                          className={cn(INPUT, "min-w-0 flex-1")}
                           autoFocus
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') void handleRenameCarousel(groupId)
@@ -1297,7 +1042,7 @@ export function AssetPanel({ taskId, projectId, userId, refreshKey = 0, onOpenAs
                             }
                           }}
                         />
-                        <button
+                        <Button
                           onClick={async () => {
                             if (editingCarouselName.trim()) {
                               await renameCarouselAssets(groupId, editingCarouselName.trim())
@@ -1305,29 +1050,18 @@ export function AssetPanel({ taskId, projectId, userId, refreshKey = 0, onOpenAs
                               await refresh()
                             }
                           }}
-                          className="p-1.5 bg-sys-accent/20 hover:bg-sys-accent/30 rounded text-sys-accent"
                         >
-                          <Check className="h-3 w-3" />
-                        </button>
-                        <button
-                          onClick={() => setEditingCarouselId(null)}
-                          className="p-1.5 bg-sys-column hover:bg-sys-line/60 rounded text-sys-dim"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
+                          Guardar
+                        </Button>
+                        <IconButton label="Cancelar" onClick={() => setEditingCarouselId(null)}><X className="h-4 w-4" /></IconButton>
                       </div>
                     )}
 
-                    {isGroupExpanded && (
-                      <div className="border-t border-sys-line px-3 py-3">
-                        <p className="text-[11px] text-sys-dim mb-2 flex items-center gap-1">
-                          <GripVertical className="h-3 w-3" /> Arrastrá para reordenar
-                        </p>
-                        {/* Horizontal carousel preview */}
-                        <div className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1 scrollbar-thin">
+                    {isExpanded && (
+                      <div className="px-3 pb-4">
+                        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 py-1">
                           {items.map((item, idx) => {
-                            const v = currentVersionOf(item)
-                            const thumbSrc = v?.thumbnail_url || v?.file_url
+                            const thumbSrc = thumbOf(item) || currentVersionOf(item)?.file_url
                             const isDragging = draggedItemId === item.id
                             const isDragTarget = dragOverItemId === item.id
                             return (
@@ -1350,172 +1084,100 @@ export function AssetPanel({ taskId, projectId, userId, refreshKey = 0, onOpenAs
                                 onDragLeave={() => {
                                   if (dragOverItemId === item.id) setDragOverItemId(null)
                                 }}
-                                className={cn(
-                                  "shrink-0 w-20 group cursor-grab active:cursor-grabbing transition-all",
-                                  isDragging && "opacity-50 scale-95",
-                                  isDragTarget && "border-l-2 border-sys-accent"
-                                )}
-                                onClick={() => handleOpenAssetDetail(item)}
+                                className={cn("w-28 shrink-0 cursor-grab active:cursor-grabbing", isDragging && "opacity-50")}
                               >
-                                <div className={cn(
-                                  "w-20 h-20 rounded-lg overflow-hidden bg-sys-column border border-sys-line group-hover:border-sys-accent/40 transition-colors relative",
-                                  isDragTarget && "ring-2 ring-sys-accent"
-                                )}>
-                                  {thumbSrc ? (
-                                    <img src={thumbSrc} alt="" className="w-full h-full object-cover" />
-                                  ) : (
-                                    <div className="w-full h-full flex items-center justify-center">
-                                      <ImageIcon className="h-5 w-5 text-sys-dim" />
-                                    </div>
-                                  )}
-                                  <span className="absolute bottom-1 left-1 text-[9px] bg-black/70 text-[#fff] px-1 rounded">
-                                    {idx + 1}
-                                  </span>
-                                  <div className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                    <GripVertical className="h-3 w-3 text-sys-soft" />
-                                  </div>
+                                <div
+                                  role="button"
+                                  tabIndex={0}
+                                  aria-label={`Ver y anotar la imagen ${idx + 1}`}
+                                  onClick={() => handleOpenAssetDetail(item)}
+                                  onKeyDown={(e) => {
+                                    if (e.key !== "Enter" && e.key !== " ") return
+                                    e.preventDefault()
+                                    handleOpenAssetDetail(item)
+                                  }}
+                                  className={cn("relative aspect-[4/5] overflow-hidden rounded-md bg-sys-line", isDragTarget && "ring-2 ring-sys-accent")}
+                                >
+                                  {thumbSrc
+                                    ? <img src={thumbSrc} alt="" className="h-full w-full object-cover" />
+                                    : <span className="flex h-full items-center justify-center text-[12px] text-sys-dim">Sin vista previa</span>}
+                                  <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1.5 text-[11px] tabular-nums text-[#fff]">{idx + 1}</span>
                                 </div>
-                                <div className="mt-1">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation()
-                                      setManagedSlideId(managedSlideId === item.id ? null : item.id)
-                                    }}
-                                    aria-expanded={managedSlide?.id === item.id}
-                                    title="Cambiar estado, versión o acceso"
-                                    className="text-[11px] px-1 py-0.5 rounded font-medium"
-                                    style={{ color: STATUS_TONE[item.approval_status] }}
-                                  >
+                                <button
+                                  type="button"
+                                  onClick={() => setManagedSlideId(managedSlideId === item.id ? null : item.id)}
+                                  aria-expanded={managedSlide?.id === item.id}
+                                  title="Cambiar estado, versión o acceso"
+                                  className={cn("mt-1 flex min-h-8 w-full items-center justify-between gap-1 rounded px-1 text-left hover:bg-sys-hover", managedSlide?.id === item.id && "bg-sys-hover")}
+                                >
+                                  <Status tone={item.is_reference ? "dim" : STATUS_TONES[item.approval_status]} className="min-w-0 truncate">
                                     {item.is_reference ? "Referencia" : APPROVAL_STATUS_LABELS[item.approval_status]}
-                                  </button>
-                                </div>
+                                  </Status>
+                                  <ChevronDown className="h-3 w-3 shrink-0 text-sys-dim" aria-hidden />
+                                </button>
                               </div>
                             )
                           })}
                         </div>
                         {managedSlide ? (
-                          <div className="mt-2 space-y-3 border-t border-sys-line pt-3">
-                            <div className="flex items-center justify-between gap-2 text-[11px] text-sys-soft">
-                              <span className="truncate">{managedSlide.nombre}</span>
-                              {items.length > 1 && (
-                                <span className="flex shrink-0 gap-1">
+                          <div className="mt-3 border-t border-sys-line pt-3">
+                            {items.length > 1 && (
+                              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                                <span className="font-medium text-sys-strong">Imagen {items.indexOf(managedSlide) + 1}</span>
+                                <span className="flex gap-1">
                                   {([["Mover antes", -1], ["Mover después", 1]] as const).map(([label, step]) => {
                                     const target = items.indexOf(managedSlide) + step
                                     return (
-                                      <button
-                                        key={label}
-                                        type="button"
-                                        disabled={target < 0 || target >= items.length}
-                                        onClick={() => void handleReorder(groupId, items, managedSlide.id, target)}
-                                        className="rounded border border-sys-line px-2 py-1 text-[11px] hover:bg-sys-line/60 disabled:opacity-30"
-                                      >
+                                      <Button key={label} variant="ghost" className="px-2 text-[12px]" disabled={target < 0 || target >= items.length} onClick={() => void handleReorder(groupId, items, managedSlide.id, target)}>
                                         {label}
-                                      </button>
+                                      </Button>
                                     )
                                   })}
                                 </span>
-                              )}
-                            </div>
+                              </div>
+                            )}
                             {renderAssetControls(managedSlide)}
                           </div>
                         ) : (
-                          <p className="text-[11px] text-sys-dim">Tocá el estado de una imagen para cambiarlo o subir otra versión.</p>
+                          <p className="mt-2 text-[12px] text-sys-dim">Arrastrá para reordenar. Tocá el estado de una imagen para cambiarlo o subir otra versión.</p>
                         )}
                       </div>
                     )}
-                  </div>
+                  </li>
                 )
               }
 
               // Regular single asset or reel
-              const asset = items[0]
-              const isExpanded = expandedAsset === asset.id
-              const latestVersion = currentVersionOf(asset)
-              const isReel = asset.asset_type === 'reel'
-
               return (
-                <div key={asset.id} className={cn(
-                  "bg-sys-column border border-sys-line rounded-lg overflow-hidden",
-                )}>
-                  {/* Asset header */}
-                  <div
-                    className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-sys-line/60 transition-colors"
-                    onClick={() => setExpandedAsset(isExpanded ? null : asset.id)}
-                  >
-                    {isExpanded ? (
-                      <ChevronDown className="h-3.5 w-3.5 text-sys-dim shrink-0" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 text-sys-dim shrink-0" />
-                    )}
-
-                    {/* Thumbnail */}
-                    {latestVersion?.thumbnail_url || (latestVersion && isImageUrl(latestVersion.file_url)) ? (
-                      <div className="w-8 h-8 rounded overflow-hidden shrink-0 bg-sys-column relative">
-                        <img
-                          src={latestVersion?.thumbnail_url || latestVersion?.file_url || ""}
-                          alt=""
-                          className="w-full h-full object-cover"
-                        />
-                        {isReel && (
-                          <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-                            <Film className="h-3 w-3 text-[#fff]" />
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="w-8 h-8 rounded bg-sys-column flex items-center justify-center shrink-0">
-                        {isReel ? <Film className="h-4 w-4 text-sys-soft" /> : <ImageIcon className="h-4 w-4 text-sys-dim" />}
-                      </div>
-                    )}
-
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs text-sys-strong truncate">{asset.nombre}</p>
-                      <p className="text-[11px] text-sys-dim">v{asset.current_version}</p>
-                    </div>
-
-                    {isReel && (
-                      <span className="text-[11px] px-1.5 py-0.5 rounded-full font-medium shrink-0 bg-sys-line text-sys-soft">
-                        Reel
-                      </span>
-                    )}
-
-                    {/* Status badge */}
-                    <span
-                      className="text-[11px] px-1.5 py-0.5 rounded-full font-medium shrink-0"
-                      style={{ color: STATUS_TONE[asset.approval_status] }}
-                    >
-                      {APPROVAL_STATUS_LABELS[asset.approval_status]}
-                    </span>
-
-                    {asset.is_reference && (
-                      <span className="shrink-0 rounded-full bg-sys-line px-1.5 py-0.5 text-[11px] font-medium text-sys-dim">Referencia</span>
-                    )}
-                    {asset.access_revoked && (
-                      <span className="text-[11px] px-1.5 py-0.5 rounded-full font-medium shrink-0 bg-sys-danger/10 text-sys-danger">
-                        Acceso revocado
-                      </span>
-                    )}
-
-                    {asset.iteration_count > 0 && (
-                      <span className="text-[11px] text-sys-danger shrink-0">
-                        ×{asset.iteration_count}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Expanded content */}
-                  {isExpanded && (
-                    <div className="border-t border-sys-line px-3 py-3 space-y-3">
-                      {renderAssetControls(asset)}
-                    </div>
-                  )}
-                </div>
+                <li key={asset.id}>
+                  <RowToggle
+                    expanded={isExpanded}
+                    onClick={toggle}
+                    thumb={thumbOf(asset)}
+                    name={asset.nombre}
+                    meta={[
+                      asset.asset_type === 'reel' ? "Reel" : asset.asset_type === 'folder' ? "Carpeta" : null,
+                      `v${asset.current_version}`,
+                      asset.is_reference && "referencia interna",
+                      asset.iteration_count > 0 && (asset.iteration_count === 1 ? "1 ronda de cambios" : `${asset.iteration_count} rondas de cambios`),
+                    ].filter(Boolean).join(", ")}
+                    warning={asset.access_revoked ? "Sin acceso del cliente" : undefined}
+                    status={asset.approval_status}
+                  />
+                  {isExpanded && <div className="px-3 pb-4 pt-1">{renderAssetControls(asset)}</div>}
+                </li>
               )
             })
           })()}
-        </div>
+        </ul>
       )}
+
+      <ClientNotificationScheduler
+        taskId={taskId}
+        projectId={projectId}
+        userId={userId}
+        assets={assets}
+      />
 
       {/* Detail Modal */}
       {selectedAssetForDetail && (
@@ -1541,6 +1203,44 @@ export function AssetPanel({ taskId, projectId, userId, refreshKey = 0, onOpenAs
       />
     </div>
   )
+}
+
+const ICON_LINK = "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-strong [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10"
+
+const STATUS_ORDER: ApprovalStatus[] = ["changes_requested", "pending_review", "approved_internal", "approved_final", "published"]
+
+function RowToggle({ expanded, onClick, thumb, name, meta, warning, status, statusCount }: {
+  expanded: boolean
+  onClick: () => void
+  thumb: string | null
+  name: string
+  meta: string
+  warning?: string
+  status?: ApprovalStatus
+  /** Cuántas piezas del carrusel están en ese estado, si no son todas. */
+  statusCount?: number
+}) {
+  const statusLabel = status && `${APPROVAL_STATUS_LABELS[status]}${statusCount ? ` (${statusCount})` : ""}`
+  return (
+    <button type="button" aria-expanded={expanded} onClick={onClick} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-3 text-left transition-colors hover:bg-sys-hover w-full">
+      {thumb
+        ? <img src={thumb} alt="" className="h-14 w-11 shrink-0 rounded bg-sys-line object-cover" />
+        : <span className="flex h-14 w-11 shrink-0 items-center justify-center rounded bg-sys-line text-sys-dim"><ImageIcon className="h-4 w-4" aria-hidden /></span>}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[13px] font-medium text-sys-strong">{name}</span>
+        <span className="mt-0.5 block truncate text-[12px] tabular-nums text-sys-dim">{meta}</span>
+        {warning && <Status tone="warn" className="block">{warning}</Status>}
+        {status && <Status tone={STATUS_TONES[status]} className="block sm:hidden">{statusLabel}</Status>}
+      </span>
+      {status && <Status tone={STATUS_TONES[status]} className="shrink-0 max-sm:hidden">{statusLabel}</Status>}
+      <ChevronDown className={cn("h-4 w-4 shrink-0 text-sys-dim transition-transform", expanded && "rotate-180")} aria-hidden />
+    </button>
+  )
+}
+
+function thumbOf(asset: AssetWithVersions): string | null {
+  const version = currentVersionOf(asset)
+  return version?.thumbnail_url || (version && isImageUrl(version.file_url) ? version.file_url : null)
 }
 
 function isImageUrl(url: string): boolean {

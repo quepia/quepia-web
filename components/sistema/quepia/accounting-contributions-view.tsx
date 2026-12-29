@@ -1,30 +1,12 @@
 "use client"
 
 import { useState, useEffect, useMemo } from "react"
-import {
-    HandCoins,
-    Plus,
-    Edit2,
-    Trash2,
-    X,
-    Loader2,
-    ChevronDown,
-    ChevronRight,
-    DollarSign,
-    User,
-    Clock,
-    CheckCircle2,
-    AlertCircle,
-    Wallet,
-    Calendar,
-    CreditCard,
-    ArrowDownLeft,
-    Banknote
-} from "lucide-react"
+import { Pencil, Plus, Trash2 } from "lucide-react"
 import { useConfirm } from "@/components/ui/confirm-provider"
 import { cn } from "@/lib/sistema/utils"
 import { moneyToInput, parseMoney } from "@/lib/sistema/money"
 import { getLocalDateKey } from "@/lib/sistema/task-deadlines"
+import { Button, EmptyState, Field, IconButton, INPUT, Loading, Modal, Page, ROW, Segmented, Stats, Status, SURFACE, type Tone } from "../ui"
 import { MoneyInput } from "./money-input"
 import type {
     PartnerContribution,
@@ -52,18 +34,21 @@ interface AccountingContributionsViewProps {
     onDeleteRepayment: (id: string) => Promise<boolean>
 }
 
-const STATUS_CONFIG: Record<ContributionStatus, { label: string; color: string; bgColor: string; icon: any }> = {
-    pending: { label: 'Pendiente', color: 'text-amber-400', bgColor: 'bg-amber-400/20', icon: Clock },
-    partial: { label: 'Parcial', color: 'text-blue-400', bgColor: 'bg-blue-400/20', icon: AlertCircle },
-    completed: { label: 'Completado', color: 'text-emerald-400', bgColor: 'bg-emerald-400/20', icon: CheckCircle2 },
+const STATUS_CONFIG: Record<ContributionStatus, { label: string; tone: Tone }> = {
+    pending: { label: 'Pendiente', tone: 'warn' },
+    partial: { label: 'Parcial', tone: 'warn' },
+    completed: { label: 'Completado', tone: 'ok' },
 }
 
-const REPAYMENT_TYPE_CONFIG: Record<RepaymentType, { label: string; icon: any }> = {
-    salary_deduction: { label: 'Descuento de sueldo', icon: Banknote },
-    manual_payment: { label: 'Pago manual', icon: CreditCard },
-    transfer: { label: 'Transferencia', icon: ArrowDownLeft },
-    other: { label: 'Otro', icon: Wallet },
+const REPAYMENT_TYPE_LABELS: Record<RepaymentType, string> = {
+    salary_deduction: 'Descuento de sueldo',
+    manual_payment: 'Pago manual',
+    transfer: 'Transferencia',
+    other: 'Otro',
 }
+
+const TH = "h-9 px-3 text-left text-[12px] font-normal text-sys-dim"
+const TD = "px-3 py-2"
 
 export function AccountingContributionsView({
     contributions,
@@ -211,7 +196,7 @@ export function AccountingContributionsView({
             confirmText: 'Eliminar aporte',
             tone: 'danger',
         })
-        if (accepted) await onDeleteContribution(contribution.id)
+        return accepted && await onDeleteContribution(contribution.id)
     }
 
     const handleSubmitRepayment = async () => {
@@ -266,525 +251,326 @@ export function AccountingContributionsView({
     // Get unique partner names for suggestions
     const uniquePartners = [...new Set(contributions.map(c => c.partner_name))]
 
-    if (loading) {
-        return (
-            <div className="flex items-center justify-center h-64">
-                <div className="animate-spin h-8 w-8 border-2 border-white/20 border-t-cyan-400 rounded-full" />
-            </div>
-        )
+    if (loading) return <Loading label="Cargando aportes" />
+
+    const closeRepayments = () => {
+        setSelectedContributionId(null)
+        resetRepaymentForm()
     }
 
+    const progressOf = (contribution: PartnerContribution) => contribution.amount > 0
+        ? (contribution.amount_repaid / contribution.amount) * 100
+        : 0
+
     return (
-        <div className="p-4 sm:p-6">
-            {/* Summary Cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-                <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4">
-                    <div className="flex items-center gap-2 text-white/40 text-sm mb-1">
-                        <HandCoins className="h-4 w-4 text-cyan-400" />
-                        Aportes Pendientes ARS
-                    </div>
-                    <p className="text-xl font-bold text-cyan-400">{formatMoney(totals?.total_pending_ars, 'ARS')}</p>
-                </div>
-                <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4">
-                    <div className="flex items-center gap-2 text-white/40 text-sm mb-1">
-                        <HandCoins className="h-4 w-4 text-cyan-400" />
-                        Aportes Pendientes USD
-                    </div>
-                    <p className="text-xl font-bold text-cyan-400">{formatMoney(totals?.total_pending_usd, 'USD')}</p>
-                </div>
-                <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4">
-                    <div className="flex items-center gap-2 text-white/40 text-sm mb-1">
-                        <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                        Total Devuelto ARS
-                    </div>
-                    <p className="text-xl font-bold text-emerald-400">{formatMoney(totals?.total_repaid_ars, 'ARS')}</p>
-                </div>
-                <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4">
-                    <div className="flex items-center gap-2 text-white/40 text-sm mb-1">
-                        <User className="h-4 w-4" />
-                        Socios / Aportes
-                    </div>
-                    <p className="text-xl font-bold text-white">
-                        {totals?.unique_partners ?? 0} / {totals?.total_contributions ?? 0}
-                    </p>
-                </div>
-            </div>
+        <Page>
+            <Stats
+                items={[
+                    {
+                        label: 'Falta devolver en pesos',
+                        value: totals ? formatMoney(totals.total_pending_ars, 'ARS') : '–',
+                        hint: totals && `${totals.pending_contributions} ${totals.pending_contributions === 1 ? 'aporte abierto' : 'aportes abiertos'}`,
+                    },
+                    { label: 'Falta devolver en dólares', value: totals ? formatMoney(totals.total_pending_usd, 'USD') : '–' },
+                    { label: 'Ya devuelto en pesos', value: totals ? formatMoney(totals.total_repaid_ars, 'ARS') : '–' },
+                    {
+                        label: 'Aportes',
+                        value: totals?.total_contributions ?? '–',
+                        hint: totals && `de ${totals.unique_partners} ${totals.unique_partners === 1 ? 'socio' : 'socios'}`,
+                    },
+                ]}
+            />
 
-            {/* Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-                <div>
-                    <h2 className="text-lg font-semibold text-white">Aportes de Socios</h2>
-                    <p className="text-white/40 text-sm">Gestiona los aportes y sus devoluciones</p>
-                </div>
-                <button
-                    onClick={openCreateModal}
-                    className="flex items-center gap-2 px-4 py-2 bg-cyan-500 hover:bg-cyan-600 text-white rounded-lg text-sm font-medium transition-colors"
-                >
-                    <Plus className="h-4 w-4" />
-                    Nuevo Aporte
-                </button>
-            </div>
-
-            {/* Filters */}
-            <div className="flex flex-wrap items-center gap-3 mb-6">
+            <div className="mb-3 mt-6 flex flex-wrap items-center gap-2">
+                <input
+                    type="text"
+                    aria-label="Buscar socio"
+                    value={filterPartner}
+                    onChange={(e) => setFilterPartner(e.target.value)}
+                    placeholder="Buscar socio"
+                    className={cn(INPUT, "w-auto min-w-0 flex-1 sm:w-56 sm:flex-none")}
+                />
                 <select
+                    aria-label="Estado"
                     value={filterStatus}
                     onChange={(e) => setFilterStatus(e.target.value as ContributionStatus | 'all')}
-                    className="px-3 py-1.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-sm text-white outline-none focus:border-cyan-500"
+                    className={cn(INPUT, "w-auto min-w-0 flex-1 px-2 sm:flex-none")}
                 >
                     <option value="all">Todos los estados</option>
                     <option value="pending">Pendiente</option>
                     <option value="partial">Parcial</option>
                     <option value="completed">Completado</option>
                 </select>
-                <input
-                    type="text"
-                    value={filterPartner}
-                    onChange={(e) => setFilterPartner(e.target.value)}
-                    placeholder="Buscar por socio..."
-                    className="px-3 py-1.5 bg-white/[0.05] border border-white/[0.1] rounded-lg text-sm text-white placeholder:text-white/40 outline-none focus:border-cyan-500"
-                />
+                <Button variant="primary" onClick={openCreateModal} className="ml-auto">
+                    <Plus className="h-4 w-4" aria-hidden /> Nuevo aporte
+                </Button>
             </div>
 
-            {/* Contributions List */}
-            <div className="space-y-3">
+            <div className={cn(SURFACE, "overflow-x-auto")}>
                 {filteredContributions.length === 0 ? (
-                    <div className="text-center py-12 text-white/40">
-                        {contributions.length === 0 ? 'No hay aportes registrados.' : 'Ningún aporte coincide con el filtro.'}
-                    </div>
+                    contributions.length === 0
+                        ? <EmptyState title="Todavía no hay aportes" description="Registrá la plata que pone cada socio para llevar la cuenta de lo que hay que devolverle." />
+                        : <EmptyState
+                            title="Ningún aporte coincide con el filtro"
+                            action={<Button onClick={() => { setFilterPartner(''); setFilterStatus('all') }}>Limpiar filtros</Button>}
+                        />
                 ) : (
-                    filteredContributions.map((contribution) => {
-                        const statusConfig = STATUS_CONFIG[contribution.status]
-                        const StatusIcon = statusConfig.icon
-                        const progress = contribution.amount > 0
-                            ? (contribution.amount_repaid / contribution.amount) * 100
-                            : 0
-
-                        return (
-                            <div
-                                key={contribution.id}
-                                className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4 hover:border-white/[0.1] transition-colors"
-                            >
-                                <div className="flex items-start gap-4">
-                                    {/* Icon */}
-                                    <div className={cn(
-                                        "w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0",
-                                        statusConfig.bgColor
-                                    )}>
-                                        <StatusIcon className={cn("h-6 w-6", statusConfig.color)} />
-                                    </div>
-
-                                    {/* Content */}
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex items-start justify-between gap-4">
-                                            <div className="min-w-0">
-                                                <div className="flex items-center gap-2 flex-wrap">
-                                                    <span className="font-medium text-white flex items-center gap-1.5">
-                                                        <User className="h-4 w-4 text-white/40" />
-                                                        {contribution.partner_name}
-                                                    </span>
-                                                    <span className={cn(
-                                                        "text-xs px-2 py-0.5 rounded-full",
-                                                        statusConfig.bgColor,
-                                                        statusConfig.color
-                                                    )}>
-                                                        {statusConfig.label}
-                                                    </span>
-                                                </div>
-
-                                                <div className="flex items-center gap-4 mt-2">
-                                                    <div>
-                                                        <p className="text-xs text-white/40">Aporte</p>
-                                                        <p className="text-lg font-semibold text-white">
-                                                            {formatMoney(contribution.amount, contribution.currency)}
-                                                        </p>
-                                                    </div>
-                                                    <div>
-                                                        <p className="text-xs text-white/40">Devuelto</p>
-                                                        <p className="text-lg font-semibold text-emerald-400">
-                                                            {formatMoney(contribution.amount_repaid, contribution.currency)}
-                                                        </p>
-                                                    </div>
-                                                    <div>
-                                                        <p className="text-xs text-white/40">Pendiente</p>
-                                                        <p className="text-lg font-semibold text-amber-400">
-                                                            {formatMoney(contribution.amount_pending, contribution.currency)}
-                                                        </p>
-                                                    </div>
-                                                </div>
-
-                                                {/* Progress bar */}
-                                                <div className="mt-3 w-full max-w-xs">
-                                                    <div className="h-2 bg-white/[0.1] rounded-full overflow-hidden">
-                                                        <div
-                                                            className="h-full bg-gradient-to-r from-cyan-500 to-emerald-500 rounded-full transition-all"
-                                                            style={{ width: `${Math.min(progress, 100)}%` }}
-                                                        />
-                                                    </div>
-                                                    <p className="text-xs text-white/40 mt-1">{progress.toFixed(0)}% devuelto</p>
-                                                </div>
-
-                                                <div className="flex items-center gap-3 mt-2 text-sm text-white/40">
-                                                    <span className="flex items-center gap-1">
-                                                        <Calendar className="h-3.5 w-3.5" />
-                                                        {formatDate(contribution.date)}
-                                                    </span>
-                                                    {contribution.account_name && (
-                                                        <span className="flex items-center gap-1">
-                                                            <div
-                                                                className="w-2 h-2 rounded-full"
-                                                                style={{ backgroundColor: contribution.account_color || '#6b7280' }}
-                                                            />
-                                                            {contribution.account_name}
-                                                        </span>
-                                                    )}
-                                                    {contribution.repayment_count > 0 && (
-                                                        <span>{contribution.repayment_count} devoluciones</span>
-                                                    )}
-                                                </div>
-                                            </div>
-
-                                            {/* Actions */}
-                                            <div className="flex items-center gap-1 flex-shrink-0">
-                                                <button
-                                                    onClick={() => openRepaymentModal(contribution)}
-                                                    className="px-3 py-1.5 text-sm text-cyan-400 hover:bg-cyan-400/10 rounded-lg transition-colors flex items-center gap-1"
-                                                >
-                                                    <DollarSign className="h-4 w-4" />
+                    <table className="w-full text-[13px]">
+                        <thead>
+                            <tr className="border-b border-sys-line">
+                                <th className={TH}>Socio</th>
+                                <th className={cn(TH, "hidden lg:table-cell")}>Fecha</th>
+                                <th className={cn(TH, "hidden lg:table-cell")}>Cuenta</th>
+                                <th className={cn(TH, "hidden lg:table-cell")}>Estado</th>
+                                <th className={cn(TH, "hidden text-right lg:table-cell")}>Aportó</th>
+                                <th className={cn(TH, "hidden text-right lg:table-cell")}>Devuelto</th>
+                                <th className={cn(TH, "text-right")}>Falta devolver</th>
+                                <th className={cn(TH, "hidden lg:table-cell")}><span className="sr-only">Acciones</span></th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-sys-line/60">
+                            {filteredContributions.map((contribution) => {
+                                const statusConfig = STATUS_CONFIG[contribution.status]
+                                return (
+                                    <tr key={contribution.id} className="h-11 align-top transition-colors hover:bg-sys-hover lg:align-middle">
+                                        <td className={TD}>
+                                            <button
+                                                type="button"
+                                                title="Ver devoluciones"
+                                                onClick={() => openRepaymentModal(contribution)}
+                                                className="text-left font-medium text-sys-strong underline-offset-2 hover:underline [@media(pointer:coarse)]:py-1"
+                                            >
+                                                {contribution.partner_name}
+                                            </button>
+                                            <p className="text-[12px] tabular-nums text-sys-dim lg:hidden">
+                                                {formatDate(contribution.date)}{contribution.account_name && ` · ${contribution.account_name}`}
+                                                <span className="block">Aportó {formatMoney(contribution.amount, contribution.currency)}</span>
+                                            </p>
+                                        </td>
+                                        <td className={cn(TD, "hidden whitespace-nowrap tabular-nums text-sys-dim lg:table-cell")}>{formatDate(contribution.date)}</td>
+                                        <td className={cn(TD, "hidden lg:table-cell")}>
+                                            {contribution.account_name ? (
+                                                <span className="flex items-center gap-2">
+                                                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: contribution.account_color || '#6b7280' }} aria-hidden />
+                                                    {contribution.account_name}
+                                                </span>
+                                            ) : <span className="text-sys-dim">Sin asignar</span>}
+                                        </td>
+                                        <td className={cn(TD, "hidden lg:table-cell")}><Status tone={statusConfig.tone}>{statusConfig.label}</Status></td>
+                                        <td className={cn(TD, "hidden whitespace-nowrap text-right tabular-nums lg:table-cell")}>{formatMoney(contribution.amount, contribution.currency)}</td>
+                                        <td className={cn(TD, "hidden whitespace-nowrap text-right tabular-nums lg:table-cell")}>
+                                            {formatMoney(contribution.amount_repaid, contribution.currency)}
+                                            <span className="ml-1.5 inline-block w-9 text-[12px] text-sys-dim">{progressOf(contribution).toFixed(0)}%</span>
+                                        </td>
+                                        <td className={cn(TD, "whitespace-nowrap text-right")}>
+                                            <span className={cn("font-medium tabular-nums", contribution.amount_pending > 0 ? "text-sys-strong" : "text-sys-dim")}>
+                                                {formatMoney(contribution.amount_pending, contribution.currency)}
+                                            </span>
+                                            <span className="mt-0.5 block text-[12px] tabular-nums text-sys-dim lg:hidden">{progressOf(contribution).toFixed(0)}% devuelto</span>
+                                        </td>
+                                        <td className={cn(TD, "hidden py-1 lg:table-cell")}>
+                                            <div className="flex items-center justify-end">
+                                                <Button variant="ghost" className="px-2" onClick={() => openRepaymentModal(contribution)}>
                                                     Devoluciones
-                                                </button>
-                                                <button
-                                                    onClick={() => openEditModal(contribution)}
-                                                    className="p-1.5 text-white/40 hover:text-white hover:bg-white/[0.05] rounded-lg transition-colors"
-                                                >
-                                                    <Edit2 className="h-4 w-4" />
-                                                </button>
-                                                <button
-                                                        onClick={() => handleDeleteContribution(contribution)}
-                                                    aria-label="Eliminar aporte"
-                                                        className="p-1.5 text-white/40 hover:text-red-400 hover:bg-red-400/10 rounded-lg transition-colors"
-                                                    >
-                                                        <Trash2 className="h-4 w-4" />
-                                                    </button>
+                                                    {contribution.repayment_count > 0 && <span className="tabular-nums text-sys-dim">{contribution.repayment_count}</span>}
+                                                </Button>
+                                                <IconButton label="Editar aporte" onClick={() => openEditModal(contribution)}><Pencil className="h-4 w-4" /></IconButton>
+                                                <IconButton label="Eliminar aporte" onClick={() => handleDeleteContribution(contribution)} className="hover:text-sys-danger"><Trash2 className="h-4 w-4" /></IconButton>
                                             </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        )
-                    })
+                                        </td>
+                                    </tr>
+                                )
+                            })}
+                        </tbody>
+                    </table>
                 )}
             </div>
 
-            {/* Contribution Modal */}
             {isModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-                    <div
-                        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-                        onClick={() => setIsModalOpen(false)}
-                    />
-                    <div className="relative bg-[#1a1a1a] w-full h-[100svh] sm:h-auto sm:max-w-lg p-4 sm:p-6 border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl shadow-2xl overflow-y-auto">
-                        <h2 className="text-xl font-bold text-white mb-6">
-                            {editingContribution ? 'Editar Aporte' : 'Nuevo Aporte'}
-                        </h2>
+                <Modal
+                    title={editingContribution ? 'Editar aporte' : 'Nuevo aporte'}
+                    onClose={() => setIsModalOpen(false)}
+                    footer={<>
+                        <Button variant="ghost" onClick={() => setIsModalOpen(false)}>Cancelar</Button>
+                        <Button
+                            variant="primary"
+                            onClick={handleSubmitContribution}
+                            loading={isSubmitting}
+                            disabled={!formPartnerName.trim() || !formDate || (parseMoney(formAmount) ?? 0) <= 0}
+                        >
+                            {editingContribution ? "Guardar cambios" : "Registrar aporte"}
+                        </Button>
+                    </>}
+                >
+                    <div className="space-y-4">
+                        <Field label="Socio">
+                            <input
+                                data-autofocus
+                                type="text"
+                                value={formPartnerName}
+                                onChange={(e) => setFormPartnerName(e.target.value)}
+                                placeholder="Nombre del socio"
+                                list="partner-suggestions"
+                                className={INPUT}
+                            />
+                            <datalist id="partner-suggestions">
+                                {uniquePartners.map(name => (
+                                    <option key={name} value={name} />
+                                ))}
+                            </datalist>
+                        </Field>
 
-                        <div className="space-y-4">
-                            {/* Partner Name */}
+                        <div className="flex items-start gap-3">
+                            <Field label="Monto" className="min-w-0 flex-1">
+                                <MoneyInput currency={formCurrency} value={formAmount} onValueChange={setFormAmount} placeholder="0,00" />
+                            </Field>
                             <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">Socio *</label>
-                                <input
-                                    type="text"
-                                    value={formPartnerName}
-                                    onChange={(e) => setFormPartnerName(e.target.value)}
-                                    placeholder="Nombre del socio"
-                                    list="partner-suggestions"
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-cyan-500 transition-colors"
-                                />
-                                <datalist id="partner-suggestions">
-                                    {uniquePartners.map(name => (
-                                        <option key={name} value={name} />
+                                <span className="mb-1.5 block text-[12px] text-sys-dim">Moneda</span>
+                                <Segmented label="Moneda" items={[{ id: 'ARS', label: 'ARS' }, { id: 'USD', label: 'USD' }]} value={formCurrency} onChange={setFormCurrency} />
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <Field label="Fecha" className="min-w-0">
+                                <input type="date" value={formDate} onChange={(e) => setFormDate(e.target.value)} className={INPUT} />
+                            </Field>
+                            <Field label="Cuenta destino" className="min-w-0">
+                                <select value={formAccountId} onChange={(e) => setFormAccountId(e.target.value)} className={INPUT}>
+                                    <option value="">Sin asignar</option>
+                                    {accounts.filter(a => a.currency === formCurrency).map(account => (
+                                        <option key={account.id} value={account.id}>{account.name}</option>
                                     ))}
-                                </datalist>
-                            </div>
+                                </select>
+                            </Field>
+                        </div>
 
-                            {/* Amount and Currency */}
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-white/80 mb-2">Monto *</label>
+                        <Field label="Notas (opcional)">
+                            <textarea value={formNotes} onChange={(e) => setFormNotes(e.target.value)} rows={2} className={cn(INPUT, "resize-none")} />
+                        </Field>
+                    </div>
+                </Modal>
+            )}
+
+            {selectedContribution && !isModalOpen && (
+                <Modal
+                    title={`Devoluciones a ${selectedContribution.partner_name}`}
+                    onClose={closeRepayments}
+                    footer={showRepaymentForm ? undefined : <>
+                        <Button
+                            variant="danger"
+                            onClick={async () => { if (await handleDeleteContribution(selectedContribution)) closeRepayments() }}
+                        >
+                            Eliminar aporte
+                        </Button>
+                        <Button className="mr-auto" onClick={() => { closeRepayments(); openEditModal(selectedContribution) }}>Editar aporte</Button>
+                        {selectedContribution.status !== 'completed' && (
+                            <Button variant="primary" onClick={() => setShowRepaymentForm(true)}>
+                                <Plus className="h-4 w-4" aria-hidden /> Agregar devolución
+                            </Button>
+                        )}
+                    </>}
+                >
+                    <div className="flex items-end justify-between gap-4">
+                        <div>
+                            <p className="text-[12px] text-sys-dim">Falta devolver</p>
+                            <p className="mt-0.5 text-lg font-semibold tabular-nums text-sys-strong">
+                                {formatMoney(selectedContribution.amount_pending, selectedContribution.currency)}
+                            </p>
+                        </div>
+                        <p className="text-right text-[12px] tabular-nums text-sys-dim">
+                            Devuelto {formatMoney(selectedContribution.amount_repaid, selectedContribution.currency)} de {formatMoney(selectedContribution.amount, selectedContribution.currency)}
+                        </p>
+                    </div>
+                    <div className="mt-2 h-1 overflow-hidden rounded-full bg-sys-line">
+                        <div className="h-full rounded-full bg-sys-ok" style={{ width: `${Math.min(progressOf(selectedContribution), 100)}%` }} />
+                    </div>
+                    {selectedContribution.notes && <p className="mt-3 text-[13px] text-sys-soft">{selectedContribution.notes}</p>}
+
+                    {showRepaymentForm && (
+                        <div className="mt-5 border-t border-sys-line pt-4">
+                            <h3 className="mb-3 text-[13px] font-semibold text-sys-strong">Nueva devolución</h3>
+                            <div className="grid grid-cols-2 gap-3">
+                                <Field label="Monto" className="min-w-0">
                                     <MoneyInput
-                                        currency={formCurrency}
-                                        value={formAmount}
-                                        onValueChange={setFormAmount}
-                                        placeholder="0,00"
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-cyan-500 transition-colors"
+                                        autoFocus
+                                        currency={selectedContribution.currency}
+                                        value={repaymentAmount}
+                                        onValueChange={setRepaymentAmount}
+                                        placeholder={`Máximo ${moneyToInput(selectedContribution.amount_pending)}`}
                                     />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-white/80 mb-2">Moneda</label>
-                                    <select
-                                        value={formCurrency}
-                                        onChange={(e) => setFormCurrency(e.target.value as Currency)}
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-cyan-500 transition-colors"
-                                    >
-                                        <option value="ARS">ARS (Pesos)</option>
-                                        <option value="USD">USD (Dólares)</option>
+                                    {(parseMoney(repaymentAmount) ?? 0) > selectedContribution.amount_pending && (
+                                        <span className="mt-1 block text-[12px] text-sys-danger">Supera lo que falta devolver.</span>
+                                    )}
+                                </Field>
+                                <Field label="Fecha" className="min-w-0">
+                                    <input type="date" value={repaymentDate} onChange={(e) => setRepaymentDate(e.target.value)} className={INPUT} />
+                                </Field>
+                                <Field label="Tipo" className="min-w-0">
+                                    <select value={repaymentType} onChange={(e) => setRepaymentType(e.target.value as RepaymentType)} className={INPUT}>
+                                        {Object.entries(REPAYMENT_TYPE_LABELS).map(([key, label]) => (
+                                            <option key={key} value={key}>{label}</option>
+                                        ))}
                                     </select>
-                                </div>
-                            </div>
-
-                            {/* Date and Account */}
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-white/80 mb-2">Fecha</label>
-                                    <input
-                                        type="date"
-                                        value={formDate}
-                                        onChange={(e) => setFormDate(e.target.value)}
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-cyan-500 transition-colors"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-white/80 mb-2">Cuenta destino</label>
-                                    <select
-                                        value={formAccountId}
-                                        onChange={(e) => setFormAccountId(e.target.value)}
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-cyan-500 transition-colors"
-                                    >
+                                </Field>
+                                <Field label="Cuenta origen" className="min-w-0">
+                                    <select value={repaymentAccountId} onChange={(e) => setRepaymentAccountId(e.target.value)} className={INPUT}>
                                         <option value="">Sin asignar</option>
-                                        {accounts.filter(a => a.currency === formCurrency).map(account => (
+                                        {accounts.filter(a => a.currency === selectedContribution.currency).map(account => (
                                             <option key={account.id} value={account.id}>{account.name}</option>
                                         ))}
                                     </select>
-                                </div>
+                                </Field>
+                                <Field label="Notas (opcional)" className="col-span-2">
+                                    <input type="text" value={repaymentNotes} onChange={(e) => setRepaymentNotes(e.target.value)} className={INPUT} />
+                                </Field>
                             </div>
-
-                            {/* Notes */}
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">Notas</label>
-                                <textarea
-                                    value={formNotes}
-                                    onChange={(e) => setFormNotes(e.target.value)}
-                                    placeholder="Notas opcionales..."
-                                    rows={2}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-cyan-500 resize-none"
-                                />
-                            </div>
-
-                            {/* Submit */}
-                            <button
-                                onClick={handleSubmitContribution}
-                                disabled={!formPartnerName.trim() || !formDate || (parseMoney(formAmount) ?? 0) <= 0 || isSubmitting}
-                                className="w-full mt-2 px-4 py-3 bg-cyan-500 text-white font-medium rounded-lg hover:bg-cyan-600 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-                            >
-                                {isSubmitting ? (
-                                    <Loader2 className="h-5 w-5 animate-spin" />
-                                ) : (
-                                    editingContribution ? "Guardar Cambios" : "Registrar Aporte"
-                                )}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Repayments Modal */}
-            {selectedContribution && (
-                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-                    <div
-                        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-                        onClick={() => {
-                            setSelectedContributionId(null)
-                            resetRepaymentForm()
-                        }}
-                    />
-                    <div className="relative bg-[#1a1a1a] w-full h-[100svh] sm:h-auto sm:max-w-2xl p-4 sm:p-6 border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl shadow-2xl overflow-y-auto max-h-[90vh]">
-                        <div className="flex items-start justify-between mb-6">
-                            <div>
-                                <h2 className="text-xl font-bold text-white">Devoluciones</h2>
-                                <p className="text-white/40 text-sm">
-                                    {selectedContribution.partner_name} - {formatMoney(selectedContribution.amount_pending, selectedContribution.currency)} pendiente
-                                </p>
-                            </div>
-                            <button
-                                onClick={() => {
-                                    setSelectedContributionId(null)
-                                    resetRepaymentForm()
-                                }}
-                                className="p-2 text-white/40 hover:text-white hover:bg-white/[0.05] rounded-lg"
-                            >
-                                <X className="h-5 w-5" />
-                            </button>
-                        </div>
-
-                        {/* Progress */}
-                        <div className="mb-6 p-4 bg-white/[0.03] rounded-xl">
-                            <div className="flex items-center justify-between mb-2">
-                                <span className="text-sm text-white/60">Progreso de devolución</span>
-                                <span className="text-sm font-medium text-white">
-                                    {formatMoney(selectedContribution.amount_repaid, selectedContribution.currency)} / {formatMoney(selectedContribution.amount, selectedContribution.currency)}
-                                </span>
-                            </div>
-                            <div className="h-3 bg-white/[0.1] rounded-full overflow-hidden">
-                                <div
-                                    className="h-full bg-gradient-to-r from-cyan-500 to-emerald-500 rounded-full transition-all"
-                                    style={{ width: `${Math.min((selectedContribution.amount_repaid / selectedContribution.amount) * 100, 100)}%` }}
-                                />
+                            <div className="mt-4 flex justify-end gap-2">
+                                <Button variant="ghost" onClick={resetRepaymentForm}>Cancelar</Button>
+                                <Button
+                                    variant="primary"
+                                    onClick={handleSubmitRepayment}
+                                    loading={isSubmitting}
+                                    disabled={!repaymentDate || (parseMoney(repaymentAmount) ?? 0) <= 0 || (parseMoney(repaymentAmount) ?? 0) > selectedContribution.amount_pending}
+                                >
+                                    Registrar
+                                </Button>
                             </div>
                         </div>
+                    )}
 
-                        {/* Add repayment button */}
-                        {!showRepaymentForm && selectedContribution.status !== 'completed' && (
-                            <button
-                                onClick={() => setShowRepaymentForm(true)}
-                                className="w-full mb-4 px-4 py-3 border border-dashed border-white/20 text-white/60 hover:text-white hover:border-cyan-500 rounded-lg flex items-center justify-center gap-2 transition-colors"
-                            >
-                                <Plus className="h-4 w-4" />
-                                Agregar devolución
-                            </button>
-                        )}
-
-                        {/* Repayment form */}
-                        {showRepaymentForm && (
-                            <div className="mb-6 p-4 bg-cyan-500/10 border border-cyan-500/20 rounded-xl">
-                                <h3 className="font-medium text-white mb-4">Nueva devolución</h3>
-                                <div className="grid grid-cols-2 gap-4 mb-4">
-                                    <div>
-                                        <label className="block text-sm text-white/60 mb-1">Monto *</label>
-                                        <MoneyInput
-                                            currency={selectedContribution.currency}
-                                            value={repaymentAmount}
-                                            onValueChange={setRepaymentAmount}
-                                            placeholder={`Máximo ${moneyToInput(selectedContribution.amount_pending)}`}
-                                            className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-white text-sm outline-none focus:border-cyan-500"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-sm text-white/60 mb-1">Fecha</label>
-                                        <input
-                                            type="date"
-                                            value={repaymentDate}
-                                            onChange={(e) => setRepaymentDate(e.target.value)}
-                                            className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-white text-sm outline-none focus:border-cyan-500"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-sm text-white/60 mb-1">Tipo</label>
-                                        <select
-                                            value={repaymentType}
-                                            onChange={(e) => setRepaymentType(e.target.value as RepaymentType)}
-                                            className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-white text-sm outline-none focus:border-cyan-500"
-                                        >
-                                            {Object.entries(REPAYMENT_TYPE_CONFIG).map(([key, config]) => (
-                                                <option key={key} value={key}>{config.label}</option>
-                                            ))}
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label className="block text-sm text-white/60 mb-1">Cuenta origen</label>
-                                        <select
-                                            value={repaymentAccountId}
-                                            onChange={(e) => setRepaymentAccountId(e.target.value)}
-                                            className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-white text-sm outline-none focus:border-cyan-500"
-                                        >
-                                            <option value="">Sin asignar</option>
-                                            {accounts.filter(a => a.currency === selectedContribution.currency).map(account => (
-                                                <option key={account.id} value={account.id}>{account.name}</option>
-                                            ))}
-                                        </select>
-                                    </div>
-                                </div>
-                                <input
-                                    type="text"
-                                    value={repaymentNotes}
-                                    onChange={(e) => setRepaymentNotes(e.target.value)}
-                                    placeholder="Notas opcionales..."
-                                    className="w-full px-3 py-2 mb-4 bg-white/5 border border-white/10 rounded-lg text-white text-sm placeholder:text-white/40 outline-none focus:border-cyan-500"
-                                />
-                                <div className="flex gap-2">
-                                    <button
-                                        onClick={handleSubmitRepayment}
-                                        disabled={!repaymentDate || (parseMoney(repaymentAmount) ?? 0) <= 0 || (parseMoney(repaymentAmount) ?? 0) > selectedContribution.amount_pending || isSubmitting}
-                                        className="flex-1 px-4 py-2 bg-cyan-500 text-white font-medium rounded-lg hover:bg-cyan-600 disabled:opacity-50 flex items-center justify-center gap-2"
-                                    >
-                                        {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Registrar'}
-                                    </button>
-                                    <button
-                                        onClick={resetRepaymentForm}
-                                        className="px-4 py-2 text-white/60 hover:text-white hover:bg-white/[0.05] rounded-lg"
-                                    >
-                                        Cancelar
-                                    </button>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Repayments list */}
-                        <div className="space-y-2">
-                            {repaymentsLoading ? (
-                                <div className="flex items-center justify-center py-8">
-                                    <Loader2 className="h-6 w-6 animate-spin text-white/40" />
-                                </div>
-                            ) : !repayments ? (
-                                <div className="text-center py-8 text-sm text-white/50">
-                                    No se pudieron cargar las devoluciones.
-                                    <button
-                                        type="button"
-                                        onClick={() => void loadRepayments(selectedContribution.id)}
-                                        className="ml-2 underline underline-offset-2 hover:text-white"
-                                    >
-                                        Reintentar
-                                    </button>
-                                </div>
-                            ) : repayments.length === 0 ? (
-                                <div className="text-center py-8 text-white/40">
-                                    No hay devoluciones registradas
-                                </div>
-                            ) : (
-                                repayments.map((repayment) => {
-                                    const typeConfig = REPAYMENT_TYPE_CONFIG[repayment.repayment_type]
-                                    const TypeIcon = typeConfig.icon
-
-                                    return (
-                                        <div
-                                            key={repayment.id}
-                                            className="flex items-center justify-between p-3 bg-white/[0.03] rounded-lg group"
-                                        >
-                                            <div className="flex items-center gap-3">
-                                                <div className="w-8 h-8 rounded-lg bg-emerald-400/20 flex items-center justify-center">
-                                                    <TypeIcon className="h-4 w-4 text-emerald-400" />
-                                                </div>
-                                                <div>
-                                                    <p className="font-medium text-emerald-400">
-                                                        {formatMoney(repayment.amount, selectedContribution.currency)}
-                                                    </p>
-                                                    <div className="flex items-center gap-2 text-xs text-white/40">
-                                                        <span>{formatDate(repayment.date)}</span>
-                                                        <span>•</span>
-                                                        <span>{typeConfig.label}</span>
-                                                        {repayment.account_name && (
-                                                            <>
-                                                                <span>•</span>
-                                                                <span>{repayment.account_name}</span>
-                                                            </>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <button
-                                                    onClick={() => handleDeleteRepayment(repayment)}
-                                                    aria-label="Eliminar devolución"
-                                                    className="p-1.5 text-white/40 hover:text-red-400 hover:bg-red-400/10 rounded-lg opacity-60 group-hover:opacity-100 transition-all"
-                                                >
-                                                    <Trash2 className="h-4 w-4" />
-                                                </button>
+                    <div className="mt-5 border-t border-sys-line">
+                        {repaymentsLoading ? (
+                            <Loading label="Cargando devoluciones" />
+                        ) : !repayments ? (
+                            <EmptyState
+                                title="No se pudieron cargar las devoluciones"
+                                action={<Button onClick={() => void loadRepayments(selectedContribution.id)}>Reintentar</Button>}
+                            />
+                        ) : repayments.length === 0 ? (
+                            <EmptyState title="Todavía no se devolvió nada" />
+                        ) : (
+                            <ul className="divide-y divide-sys-line/60">
+                                {repayments.map((repayment) => (
+                                    <li key={repayment.id} className={cn(ROW, "px-0 hover:bg-transparent")}>
+                                        <div className="min-w-0 flex-1">
+                                            <p>{REPAYMENT_TYPE_LABELS[repayment.repayment_type]}</p>
+                                            <p className="text-[12px] text-sys-dim">
+                                                {formatDate(repayment.date)}{repayment.account_name && ` · ${repayment.account_name}`}
+                                            </p>
                                         </div>
-                                    )
-                                })
-                            )}
-                        </div>
+                                        <span className="shrink-0 font-medium tabular-nums text-sys-strong">
+                                            {formatMoney(repayment.amount, selectedContribution.currency)}
+                                        </span>
+                                        <IconButton label="Eliminar devolución" onClick={() => handleDeleteRepayment(repayment)} className="hover:text-sys-danger">
+                                            <Trash2 className="h-4 w-4" />
+                                        </IconButton>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
                     </div>
-                </div>
+                </Modal>
             )}
-        </div>
+        </Page>
     )
 }

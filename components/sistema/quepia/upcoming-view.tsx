@@ -3,7 +3,8 @@
 import { useMemo } from "react"
 import { compareTaskPriority, formatDateKey, getLocalDateKey, getTaskDeadlineDateKey, shiftDateKey } from "@/lib/sistema/task-deadlines"
 import type { TaskWithProject } from "@/lib/sistema/hooks/useAllTasks"
-import { EmptyState, ListViewLayout, TaskList, TaskListRow } from "./task-list-row"
+import { EmptyState } from "@/components/sistema/ui"
+import { ListViewLayout, TaskList, TaskListRow } from "./task-list-row"
 
 interface UpcomingViewProps {
   tasks: TaskWithProject[]
@@ -35,8 +36,8 @@ export function UpcomingView({ tasks, onTaskClick, onToggleComplete }: UpcomingV
   }
 
   return (
-    <ListViewLayout title="Próximas" subtitle="Desde mañana">
-      {groups.length === 0 && <EmptyState>No hay tareas con fecha de mañana en adelante. Las que no tienen fecha se ordenan desde «Hoy».</EmptyState>}
+    <ListViewLayout title="Próximas" subtitle="Lo que vence desde mañana, por día">
+      {groups.length === 0 && <EmptyState title="No hay nada agendado desde mañana" description="Las tareas sin fecha se ordenan desde «Hoy»." />}
       {groups.map(({ dateKey, items }) => (
         <TaskList
           key={dateKey}

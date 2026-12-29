@@ -2,9 +2,11 @@
 
 import { useState } from "react"
 import Image from "next/image"
-import { Download, ExternalLink, X } from "lucide-react"
+import { Download, ExternalLink, ImageIcon } from "lucide-react"
 import { formatDateTime, formatValue, paramsQuery, socialFetch, useSocialData, type SocialApiError } from "../social-api"
-import { Button, Empty, ErrorState, FORMAT_LABEL, LineChart, Loading, Panel, PLATFORM_LABEL, Select, StatusTag } from "../social-ui"
+import { cn } from "@/lib/sistema/utils"
+import { Modal, ROW, Section, Status, SURFACE } from "../../ui"
+import { Button, DataTable, Empty, ErrorState, FORMAT_LABEL, LineChart, Loading, Metrics, Panel, PLATFORM_LABEL, Select } from "../social-ui"
 import type { TabProps } from "../social-module"
 
 const providerImageLoader = ({ src }: { src: string }) => src
@@ -25,7 +27,7 @@ type PostResult = { result: {
 } }
 
 const RANK_METRICS = [
-  { value: "views", label: "Views" }, { value: "reach", label: "Alcance" }, { value: "interactions", label: "Interacciones" },
+  { value: "views", label: "Vistas" }, { value: "reach", label: "Alcance" }, { value: "interactions", label: "Interacciones" },
   { value: "engagement_rate_reach", label: "Engagement / alcance" }, { value: "saves", label: "Guardados" }, { value: "shares", label: "Compartidos" },
   { value: "comments", label: "Comentarios" }, { value: "ig_reels_avg_watch_time", label: "Tiempo medio (Reels)" },
 ]
@@ -43,83 +45,77 @@ export function ContentTab({ scope, scopes }: TabProps) {
   const formats = useSocialData<FormatsResult>(`/api/admin/social/analytics?op=compare_formats&${paramsQuery({ ...filters, metric: ["views", "reach", "likes", "comments", "shares", "saves"].includes(metric) ? metric : "views", ...(age ? { age_days: Number(age) } : {}) })}`)
   const unit = metric === "engagement_rate_reach" ? "ratio" : metric.startsWith("ig_reels") ? "milliseconds" : undefined
 
+  const sample = rank.data?.result.sample
+
   return (
-    <div className="space-y-4">
-      <Panel title="Ranking de publicaciones" description={rank.data?.result.method} actions={
-        <div className="flex flex-wrap items-end gap-2">
-          <Select label="Métrica" value={metric} onChange={setMetric} options={RANK_METRICS} />
-          <Select label="Edad comparable" value={age} onChange={setAge} options={[
-            { value: "", label: "Valor vigente" }, { value: "1", label: "A 1 día" }, { value: "3", label: "A 3 días" },
-            { value: "7", label: "A 7 días" }, { value: "14", label: "A 14 días" }, { value: "30", label: "A 30 días" },
-          ]} />
-          <Select label="Formato" value={format} onChange={setFormat} options={[{ value: "", label: "Todos" }, ...Object.entries(FORMAT_LABEL).map(([value, label]) => ({ value, label }))]} />
-          <Select label="Origen" value={origin} onChange={setOrigin} options={[{ value: "", label: "Todos" }, ...Object.entries(ORIGIN_LABEL).map(([value, label]) => ({ value, label }))]} />
-          <a href={`/api/admin/social/export?op=rank_posts&${paramsQuery(rankParams)}`}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-white/10 px-3 text-sm text-white/70 hover:bg-white/[0.06]">
-            <Download className="h-4 w-4" /> CSV
-          </a>
-        </div>
-      }>
+    <div>
+      <div className="mb-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+        <Select inline label="Ordenar por" value={metric} onChange={setMetric} options={RANK_METRICS} />
+        <Select inline label="Edad comparable" value={age} onChange={setAge} options={[
+          { value: "", label: "Valor vigente" }, { value: "1", label: "A 1 día" }, { value: "3", label: "A 3 días" },
+          { value: "7", label: "A 7 días" }, { value: "14", label: "A 14 días" }, { value: "30", label: "A 30 días" },
+        ]} />
+        <Select inline label="Formato" value={format} onChange={setFormat} options={[{ value: "", label: "Todos los formatos" }, ...Object.entries(FORMAT_LABEL).map(([value, label]) => ({ value, label }))]} />
+        <Select inline label="Origen" value={origin} onChange={setOrigin} options={[{ value: "", label: "Todos los orígenes" }, ...Object.entries(ORIGIN_LABEL).map(([value, label]) => ({ value, label }))]} />
+        <a href={`/api/admin/social/export?op=rank_posts&${paramsQuery(rankParams)}`}
+          className="col-span-2 inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-sys-line px-3 text-[13px] text-sys-soft hover:bg-sys-line/60 hover:text-sys-strong sm:ml-auto [@media(pointer:coarse)]:h-10">
+          <Download className="h-3.5 w-3.5" aria-hidden /> Descargar CSV
+        </a>
+      </div>
+      <Panel first title="Ranking de publicaciones" count={sample ? `${sample.ranked} de ${sample.posts_in_scope}` : undefined} description={rank.data?.result.method}>
         {rank.loading && !rank.data ? <Loading /> : <ErrorState error={rank.error} onRetry={rank.reload} />}
-        {rank.data && (
+        {rank.data && sample && (
           <>
-            <p className="mb-2 text-xs text-[#a3a3a3]">
-              {rank.data.result.sample.ranked} de {rank.data.result.sample.posts_in_scope} publicaciones ordenadas ·
-              excluidas: {rank.data.result.sample.excluded_too_young} por ser más jóvenes que la edad elegida, {rank.data.result.sample.excluded_missing_observation} sin observación a esa edad, {rank.data.result.sample.excluded_not_supported} sin métrica soportada.
-            </p>
-            {rank.data.result.rows.length === 0 ? <Empty>No hay publicaciones comparables con estos filtros.</Empty> : (
-              <ol className="divide-y divide-white/[0.04]">
+            {rank.data.result.rows.length === 0 ? <Empty hint="Probá con un período más largo o con el valor vigente.">No hay publicaciones comparables con estos filtros.</Empty> : (
+              <ol className={cn(SURFACE, "divide-y divide-sys-line overflow-hidden")}>
                 {rank.data.result.rows.map((row) => (
                   <li key={row.post_id}>
-                    <button onClick={() => setOpenPost(row.post_id)} className="flex w-full items-center gap-3 py-2 text-left hover:bg-white/[0.02]">
-                      <span className="w-6 text-right text-xs tabular-nums text-[#a3a3a3]">{row.rank}</span>
+                    <button type="button" onClick={() => setOpenPost(row.post_id)} className={cn(ROW, "w-full text-left focus-visible:!outline-offset-[-2px]")}>
+                      <span className="w-5 shrink-0 text-right tabular-nums text-sys-dim">{row.rank}</span>
                       {row.thumbnail_url
-                        ? <Image src={row.thumbnail_url} loader={providerImageLoader} unoptimized width={40} height={40} sizes="40px" alt="" className="h-10 w-10 rounded object-cover" referrerPolicy="no-referrer" />
-                        : <span className="h-10 w-10 rounded bg-white/[0.05]" />}
+                        ? <Image src={row.thumbnail_url} loader={providerImageLoader} unoptimized width={40} height={40} sizes="40px" alt="" className="h-10 w-10 shrink-0 rounded object-cover" referrerPolicy="no-referrer" />
+                        : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-sys-line text-sys-dim"><ImageIcon className="h-4 w-4" aria-hidden /></span>}
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm text-white/80">{row.caption_excerpt || "Sin texto"}</span>
-                        <span className="text-xs text-[#a3a3a3]">{FORMAT_LABEL[row.format] ?? row.format} · {PLATFORM_LABEL[row.platform] ?? row.platform} · {formatDateTime(row.published_at)} · {ORIGIN_LABEL[row.origin]}</span>
+                        <span className="block truncate text-sys-strong">{row.caption_excerpt || "Sin texto"}</span>
+                        <span className="block truncate text-[12px] text-sys-dim">{FORMAT_LABEL[row.format] ?? row.format} · {PLATFORM_LABEL[row.platform] ?? row.platform} · {formatDateTime(row.published_at)} · {ORIGIN_LABEL[row.origin]}</span>
                       </span>
-                      <span className="text-sm tabular-nums text-white/85">{formatValue(row.value, unit)}</span>
+                      <span className="shrink-0 text-right font-medium tabular-nums text-sys-strong">{formatValue(row.value, unit)}</span>
                     </button>
                   </li>
                 ))}
               </ol>
             )}
+            {sample.posts_in_scope > sample.ranked && <p className="mt-2 text-[12px] text-sys-dim">
+              Quedaron afuera: {sample.excluded_too_young} más nuevas que la edad elegida, {sample.excluded_missing_observation} sin dato a esa edad y {sample.excluded_not_supported} sin esa métrica.
+            </p>}
           </>
         )}
       </Panel>
       <Panel title="Rendimiento por formato" description={formats.data?.result.method}>
         {formats.loading && !formats.data ? <Loading /> : <ErrorState error={formats.error} />}
         {formats.data && (formats.data.result.groups.length === 0 ? <Empty>Sin publicaciones en el período.</Empty> : (
-          <div className="overflow-x-auto" role="region" aria-label="Rendimiento por formato" tabIndex={0}>
-          <table className="w-full min-w-[600px] text-sm [&_td]:pr-4 [&_th]:pr-4">
-            <thead><tr className="border-b border-white/[0.06] text-left text-xs text-[#a3a3a3]">
-              <th className="py-2 font-normal">Formato</th><th className="py-2 font-normal">Red</th><th className="py-2 text-right font-normal">n</th>
-              <th className="py-2 text-right font-normal">Mediana</th><th className="py-2 text-right font-normal">P25–P75</th><th className="py-2 text-right font-normal">Máximo</th>
-            </tr></thead>
-            <tbody>
-              {formats.data.result.groups.map((group) => (
-                <tr key={`${group.platform}-${group.format}`} className="border-b border-white/[0.04]">
-                  <td className="py-2">{FORMAT_LABEL[group.format] ?? group.format}</td>
-                  <td className="py-2 text-[#a3a3a3]">{PLATFORM_LABEL[group.platform] ?? group.platform}</td>
-                  <td className="py-2 text-right tabular-nums">{group.n}/{group.posts_total} {group.small_sample && <span className="ml-1 text-[11px] text-amber-300">muestra chica</span>}</td>
-                  <td className="py-2 text-right tabular-nums">{formatValue(group.median)}</td>
-                  <td className="py-2 text-right tabular-nums text-[#a3a3a3]">{formatValue(group.p25)}–{formatValue(group.p75)}</td>
-                  <td className="py-2 text-right tabular-nums text-[#a3a3a3]">{formatValue(group.max)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
+          <DataTable label="Rendimiento por formato" minWidth={600} head={[
+            { label: "Formato" }, { label: "Red" }, { label: "Con dato / total", right: true }, { label: "Mediana", right: true }, { label: "P25 a P75", right: true }, { label: "Máximo", right: true },
+          ]}>
+            {formats.data.result.groups.map((group) => (
+              <tr key={`${group.platform}-${group.format}`}>
+                <td className="text-sys-strong">{FORMAT_LABEL[group.format] ?? group.format}</td>
+                <td>{PLATFORM_LABEL[group.platform] ?? group.platform}</td>
+                <td className="text-right tabular-nums">{group.small_sample && <Status tone="warn" className="mr-2 font-normal">Muestra chica</Status>}{group.n}/{group.posts_total}</td>
+                <td className="text-right font-medium tabular-nums text-sys-strong">{formatValue(group.median)}</td>
+                <td className="text-right tabular-nums text-sys-dim">{formatValue(group.p25)} a {formatValue(group.p75)}</td>
+                <td className="text-right tabular-nums text-sys-dim">{formatValue(group.max)}</td>
+              </tr>
+            ))}
+          </DataTable>
         ))}
       </Panel>
-      {openPost && <PostDrawer postId={openPost} onClose={() => setOpenPost(null)} projects={scopes.projects} />}
+      {openPost && <PostDetail postId={openPost} onClose={() => setOpenPost(null)} projects={scopes.projects} />}
     </div>
   )
 }
 
-function PostDrawer({ postId, onClose, projects }: { postId: string; onClose: () => void; projects: TabProps["scopes"]["projects"] }) {
+function PostDetail({ postId, onClose, projects }: { postId: string; onClose: () => void; projects: TabProps["scopes"]["projects"] }) {
   const detail = useSocialData<PostResult>(`/api/admin/social/posts/${postId}`)
   const [attributing, setAttributing] = useState("")
   const [error, setError] = useState<SocialApiError | null>(null)
@@ -127,53 +123,42 @@ function PostDrawer({ postId, onClose, projects }: { postId: string; onClose: ()
   const views = post?.series.views ?? []
   const clientProjects = projects.filter((project) => project.client_id === post?.post.client_id)
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50" role="dialog" aria-modal="true" aria-label="Detalle de publicación" onClick={onClose}>
-      <div className="h-full w-full max-w-xl overflow-y-auto border-l border-white/10 bg-[#0f0f0f] p-5" onClick={(event) => event.stopPropagation()}>
-        <div className="mb-4 flex items-start justify-between gap-2">
-          <h2 className="text-base font-medium">Detalle de publicación</h2>
-          <button onClick={onClose} aria-label="Cerrar" className="text-[#a3a3a3] hover:text-white"><X className="h-5 w-5" /></button>
-        </div>
-        {detail.loading && <Loading />}
-        <ErrorState error={detail.error} />
-        {post && (
-          <div className="space-y-4">
-            <div className="text-sm text-white/75">{post.post.caption_excerpt || "Sin texto"}</div>
-            <div className="text-xs text-[#a3a3a3]">
-              @{post.account.username} · {FORMAT_LABEL[post.post.format]} · publicada {formatDateTime(post.post.published_at)} · métricas {formatDateTime(post.post.metrics_observed_at)}
-              {post.post.permalink && <a href={post.post.permalink} target="_blank" rel="noreferrer noopener" className="ml-2 inline-flex items-center gap-1 underline">Ver <ExternalLink className="h-3 w-3" /></a>}
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {post.metrics.filter((metric) => metric.status !== "not_supported").map((metric) => (
-                <div key={metric.metric} className="rounded-md border border-white/[0.06] px-3 py-2">
-                  <div className="text-xs text-[#a3a3a3]">{metric.label}</div>
-                  <div className="tabular-nums">{metric.status === "unverified" || metric.status === "alias" ? "—" : formatValue(metric.value, metric.unit)}</div>
-                  <StatusTag status={metric.value === null && metric.status === "supported" ? "no_data" : metric.status === "supported" ? null : metric.status} />
+    <Modal title="Detalle de publicación" size="lg" onClose={onClose}>
+      {detail.loading && <Loading />}
+      <ErrorState error={detail.error} />
+      {post && (
+        <>
+          <p className="whitespace-pre-wrap text-[13px] text-sys-strong">{post.post.caption_excerpt || "Sin texto"}</p>
+          <p className="mt-2 text-[12px] text-sys-dim">
+            @{post.account.username} · {FORMAT_LABEL[post.post.format]} · publicada {formatDateTime(post.post.published_at)} · métricas {formatDateTime(post.post.metrics_observed_at)}
+          </p>
+          {post.post.permalink && <a href={post.post.permalink} target="_blank" rel="noreferrer noopener" className="mt-2 inline-flex items-center gap-1 text-[13px] text-sys-accent hover:underline">Ver en {PLATFORM_LABEL[post.post.platform] ?? post.post.platform} <ExternalLink className="h-3 w-3" aria-hidden /></a>}
+          <Metrics className="py-5" columns={4} items={post.metrics.filter((metric) => metric.status !== "not_supported").map((metric) => ({
+            label: metric.label, unit: metric.unit,
+            value: metric.status === "unverified" || metric.status === "alias" ? null : metric.value,
+            status: metric.value === null && metric.status === "supported" ? "no_data" : metric.status === "supported" ? null : metric.status,
+          }))} />
+          {views.length > 0 && <LineChart title="Vistas acumuladas" points={views.map((point) => ({ label: point.day, value: point.value, note: point.source }))} />}
+          <p className="mb-5 mt-2 text-[12px] text-sys-dim">{post.series_semantics}</p>
+          <Section title="Proyecto" className="pb-0 pt-4">
+            {post.projects.length > 0
+              ? post.projects.map((project) => <p key={project.project_id} className="text-[13px] text-sys-strong">{project.name} <span className="text-sys-dim">({project.source === "publication" ? "heredado de la tarea" : "asignado manualmente"})</span></p>)
+              : (
+                <div className="flex flex-wrap items-end gap-2">
+                  <Select className="min-w-0 flex-1 basis-56" label="Sin atribución (publicación externa)" value={attributing} onChange={setAttributing}
+                    options={[{ value: "", label: "Elegir proyecto del cliente" }, ...clientProjects.map((project) => ({ value: project.id, label: project.name }))]} />
+                  <Button disabled={!attributing} onClick={async () => {
+                    try {
+                      await socialFetch(`/api/admin/social/posts/${postId}`, { method: "PATCH", json: { project_id: attributing } })
+                      detail.reload()
+                    } catch (failure) { setError(failure as SocialApiError) }
+                  }}>Atribuir</Button>
                 </div>
-              ))}
-            </div>
-            {views.length > 0 && <LineChart title="Views acumuladas" points={views.map((point) => ({ label: point.day, value: point.value, note: point.source }))} />}
-            <p className="text-xs text-[#a3a3a3]">{post.series_semantics}</p>
-            <div className="rounded-md border border-white/[0.06] p-3 text-sm">
-              <div className="mb-1 text-xs text-[#a3a3a3]">Proyecto</div>
-              {post.projects.length > 0
-                ? post.projects.map((project) => <div key={project.project_id}>{project.name} <span className="text-xs text-[#a3a3a3]">({project.source === "publication" ? "heredado de la tarea" : "asignado manualmente"})</span></div>)
-                : (
-                  <div className="flex items-end gap-2">
-                    <Select label="Sin atribución (publicación externa)" value={attributing} onChange={setAttributing}
-                      options={[{ value: "", label: "Elegir proyecto del cliente" }, ...clientProjects.map((project) => ({ value: project.id, label: project.name }))]} />
-                    <Button disabled={!attributing} onClick={async () => {
-                      try {
-                        await socialFetch(`/api/admin/social/posts/${postId}`, { method: "PATCH", json: { project_id: attributing } })
-                        detail.reload()
-                      } catch (failure) { setError(failure as SocialApiError) }
-                    }}>Atribuir</Button>
-                  </div>
-                )}
-              <ErrorState error={error} />
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
+              )}
+            <ErrorState error={error} className="mt-3" />
+          </Section>
+        </>
+      )}
+    </Modal>
   )
 }

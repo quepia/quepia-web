@@ -1,31 +1,15 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
-import {
-    ExternalLink,
-    Plus,
-    Trash2,
-    X,
-    Instagram,
-    Facebook,
-    Youtube,
-    Linkedin,
-    Twitter,
-    FolderOpen,
-    Palette,
-    Globe,
-    Link2,
-    Pencil,
-    ChevronDown,
-    Loader2,
-} from "lucide-react"
+import { Facebook, FolderOpen, Globe, Instagram, Link2, Linkedin, Palette, Pencil, Plus, Trash2, Twitter, Youtube } from "lucide-react"
+import { Button, EmptyState, Field, IconButton, INPUT, Modal, ROW, SURFACE } from "@/components/sistema/ui"
 import { cn } from "@/lib/sistema/utils"
 import { createClient } from "@/lib/sistema/supabase/client"
 import type { ProjectResource, ProjectResourceType } from "@/types/sistema"
 
 const RESOURCE_TYPE_OPTIONS: { value: ProjectResourceType; label: string }[] = [
-    { value: "social", label: "Red Social" },
-    { value: "drive", label: "Drive / Archivos" },
+    { value: "social", label: "Red social" },
+    { value: "drive", label: "Drive o archivos" },
     { value: "design", label: "Diseño" },
     { value: "link", label: "Enlace" },
     { value: "other", label: "Otro" },
@@ -41,7 +25,7 @@ const ICON_PRESETS: { label: string; icon: string; type: ProjectResourceType }[]
     { label: "Google Drive", icon: "drive", type: "drive" },
     { label: "Canva", icon: "canva", type: "design" },
     { label: "Figma", icon: "figma", type: "design" },
-    { label: "Sitio Web", icon: "globe", type: "link" },
+    { label: "Sitio web", icon: "globe", type: "link" },
 ]
 
 function getResourceIcon(resource: ProjectResource) {
@@ -54,7 +38,7 @@ function getResourceIcon(resource: ProjectResource) {
         case "youtube": return <Youtube className={cls} />
         case "linkedin": return <Linkedin className={cls} />
         case "twitter": return <Twitter className={cls} />
-        case "tiktok": return <span className={cn(cls, "text-[10px] font-bold leading-none flex items-center justify-center")}>TT</span>
+        case "tiktok": return <span className={cn(cls, "text-[11px] font-bold leading-none flex items-center justify-center")}>TT</span>
         case "drive": return <FolderOpen className={cls} />
         case "canva": return <Palette className={cls} />
         case "figma": return <Pencil className={cls} />
@@ -63,16 +47,6 @@ function getResourceIcon(resource: ProjectResource) {
         case "design": return <Palette className={cls} />
         case "link": return <Link2 className={cls} />
         default: return <Link2 className={cls} />
-    }
-}
-
-function getTypeColor(type: ProjectResourceType): string {
-    switch (type) {
-        case "social": return "text-pink-400"
-        case "drive": return "text-blue-400"
-        case "design": return "text-purple-400"
-        case "link": return "text-cyan-400"
-        default: return "text-white/50"
     }
 }
 
@@ -189,19 +163,17 @@ export function ProjectResources({ projectId }: ProjectResourcesProps) {
         setEditingId(null)
     }
 
-    const handlePresetClick = (preset: typeof ICON_PRESETS[0]) => {
-        setNewTitle(preset.label)
-        setNewType(preset.type)
-        setNewIcon(preset.icon)
-        setShowAddForm(true)
+    const closeManager = () => {
+        setShowManager(false)
+        setShowAddForm(false)
+        setEditingId(null)
     }
 
     if (loading) return null
 
     return (
         <>
-            {/* Quick Access Icons in Header */}
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5">
                 {resources.slice(0, 6).map((resource) => (
                     <a
                         key={resource.id}
@@ -209,252 +181,147 @@ export function ProjectResources({ projectId }: ProjectResourcesProps) {
                         target="_blank"
                         rel="noopener noreferrer"
                         title={resource.title}
-                        className={cn(
-                            "p-1.5 rounded-md hover:bg-white/10 transition-colors",
-                            getTypeColor(resource.type)
-                        )}
+                        aria-label={resource.title}
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-strong [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10"
                     >
                         {getResourceIcon(resource)}
                     </a>
                 ))}
                 {resources.length > 6 && (
-                    <button
-                        onClick={() => setShowManager(true)}
-                        className="px-1.5 py-0.5 text-[10px] text-white/40 hover:text-white/60 rounded-md hover:bg-white/10 transition-colors"
-                    >
+                    <Button variant="ghost" onClick={() => setShowManager(true)} aria-label={`Ver ${resources.length - 6} enlaces más`} className="px-2 tabular-nums text-sys-dim">
                         +{resources.length - 6}
-                    </button>
+                    </Button>
                 )}
-                <button
-                    onClick={() => setShowManager(true)}
-                    title="Gestionar recursos"
-                    className="p-1.5 rounded-md hover:bg-white/10 transition-colors text-white/30 hover:text-white/60"
-                >
-                    {resources.length === 0 ? (
-                        <Plus className="h-4 w-4" />
-                    ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                    )}
-                </button>
+                <IconButton label={resources.length === 0 ? "Agregar enlaces del proyecto" : "Editar enlaces del proyecto"} onClick={() => setShowManager(true)}>
+                    {resources.length === 0 ? <Plus className="h-4 w-4" /> : <Pencil className="h-3.5 w-3.5" />}
+                </IconButton>
             </div>
 
-            {/* Manager Overlay */}
-            {showManager && (
-                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-                    <div
-                        className="fixed inset-0 bg-black/80 backdrop-blur-sm"
-                        onClick={() => {
-                            setShowManager(false)
-                            setShowAddForm(false)
-                            setEditingId(null)
-                        }}
-                    />
-                    <div className="relative z-50 w-full h-[100svh] sm:h-auto sm:max-w-md rounded-t-2xl sm:rounded-xl border-0 sm:border sm:border-white/10 bg-[#1a1a1a] shadow-2xl p-4 sm:p-6">
-                        {/* Header */}
-                        <div className="flex items-center justify-between mb-5">
-                            <h2 className="text-lg font-semibold text-white">Recursos del proyecto</h2>
-                            <button
-                                onClick={() => {
-                                    setShowManager(false)
-                                    setShowAddForm(false)
-                                    setEditingId(null)
-                                }}
-                                className="p-1 rounded hover:bg-white/10 transition-colors"
-                            >
-                                <X className="h-4 w-4 text-white/60" />
-                            </button>
-                        </div>
-
-                        {/* Resources List */}
-                        {resources.length === 0 && !showAddForm ? (
-                            <div className="text-center py-8">
-                                <Link2 className="h-8 w-8 text-white/15 mx-auto mb-3" />
-                                <p className="text-sm text-white/40 mb-1">Sin recursos</p>
-                                <p className="text-xs text-white/25 mb-4">
-                                    Agrega enlaces rápidos a redes sociales, Drive, Canva, etc.
-                                </p>
-                            </div>
-                        ) : (
-                            <div className="space-y-1.5 mb-4 max-h-[300px] overflow-y-auto">
-                                {resources.map((resource) => (
-                                    <div key={resource.id}>
-                                        {editingId === resource.id ? (
-                                            <div className="bg-white/[0.05] border border-white/10 rounded-lg p-3 space-y-2">
-                                                <input
-                                                    type="text"
-                                                    value={editTitle}
-                                                    onChange={(e) => setEditTitle(e.target.value)}
-                                                    placeholder="Título"
-                                                    className="w-full bg-white/10 text-sm text-white px-3 py-1.5 rounded-md outline-none focus:ring-1 focus:ring-quepia-cyan placeholder:text-white/30"
-                                                    autoFocus
-                                                />
-                                                <input
-                                                    type="url"
-                                                    value={editUrl}
-                                                    onChange={(e) => setEditUrl(e.target.value)}
-                                                    placeholder="URL"
-                                                    className="w-full bg-white/10 text-sm text-white px-3 py-1.5 rounded-md outline-none focus:ring-1 focus:ring-quepia-cyan placeholder:text-white/30"
-                                                />
-                                                <select
-                                                    value={editType}
-                                                    onChange={(e) => setEditType(e.target.value as ProjectResourceType)}
-                                                    className="w-full bg-white/10 text-sm text-white/80 px-3 py-1.5 rounded-md outline-none border border-white/10 appearance-none cursor-pointer"
-                                                >
-                                                    {RESOURCE_TYPE_OPTIONS.map(opt => (
-                                                        <option key={opt.value} value={opt.value} className="bg-[#1a1a1a]">{opt.label}</option>
-                                                    ))}
-                                                </select>
-                                                <div className="flex justify-end gap-2 pt-1">
-                                                    <button
-                                                        onClick={() => setEditingId(null)}
-                                                        className="px-3 py-1 text-xs text-white/50 hover:text-white rounded"
-                                                    >
-                                                        Cancelar
-                                                    </button>
-                                                    <button
-                                                        onClick={handleSaveEdit}
-                                                        disabled={!editTitle.trim() || !editUrl.trim() || saving}
-                                                        className="px-3 py-1 text-xs bg-quepia-cyan text-black font-medium rounded disabled:opacity-50"
-                                                    >
-                                                        {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : "Guardar"}
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        ) : (
-                                            <div className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-white/[0.04] group transition-colors">
-                                                <span className={cn("shrink-0", getTypeColor(resource.type))}>
-                                                    {getResourceIcon(resource)}
-                                                </span>
-                                                <a
-                                                    href={resource.url}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="flex-1 min-w-0"
-                                                >
-                                                    <p className="text-sm text-white/90 truncate hover:text-quepia-cyan transition-colors">
-                                                        {resource.title}
-                                                    </p>
-                                                    <p className="text-[11px] text-white/30 truncate">
-                                                        {resource.url.replace(/^https?:\/\//, "").slice(0, 40)}
-                                                    </p>
-                                                </a>
-                                                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                                                    <a
-                                                        href={resource.url}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        className="p-1 rounded hover:bg-white/10 text-white/40 hover:text-white/80"
-                                                    >
-                                                        <ExternalLink className="h-3.5 w-3.5" />
-                                                    </a>
-                                                    <button
-                                                        onClick={() => handleStartEdit(resource)}
-                                                        className="p-1 rounded hover:bg-white/10 text-white/40 hover:text-white/80"
-                                                    >
-                                                        <Pencil className="h-3.5 w-3.5" />
-                                                    </button>
-                                                    <button
-                                                        onClick={() => handleDelete(resource.id)}
-                                                        className="p-1 rounded hover:bg-white/10 text-white/40 hover:text-red-400"
-                                                    >
-                                                        <Trash2 className="h-3.5 w-3.5" />
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-
-                        {/* Add Form */}
-                        {showAddForm ? (
-                            <div className="border-t border-white/[0.06] pt-4 space-y-3">
-                                <h3 className="text-sm font-medium text-white/70">Nuevo recurso</h3>
-                                {/* Quick Presets */}
-                                <div className="flex flex-wrap gap-1.5">
-                                    {ICON_PRESETS.map((preset) => (
-                                        <button
-                                            key={preset.icon}
-                                            onClick={() => {
-                                                setNewTitle(preset.label)
-                                                setNewType(preset.type)
-                                                setNewIcon(preset.icon)
-                                            }}
-                                            className={cn(
-                                                "flex items-center gap-1.5 px-2 py-1 text-[11px] rounded-md border transition-colors",
-                                                newIcon === preset.icon
-                                                    ? "border-quepia-cyan/50 bg-quepia-cyan/10 text-quepia-cyan"
-                                                    : "border-white/10 text-white/50 hover:bg-white/[0.05] hover:text-white/70"
-                                            )}
-                                        >
-                                            {preset.label}
-                                        </button>
-                                    ))}
-                                </div>
-                                <input
-                                    type="text"
-                                    value={newTitle}
-                                    onChange={(e) => setNewTitle(e.target.value)}
-                                    placeholder="Título (ej: Instagram)"
-                                    className="w-full bg-white/[0.06] text-sm text-white px-3 py-2 rounded-md outline-none focus:ring-1 focus:ring-quepia-cyan placeholder:text-white/30 border border-white/10"
-                                    autoFocus
+            <Modal
+                open={showManager}
+                onClose={closeManager}
+                title="Enlaces del proyecto"
+                description="Los seis primeros quedan a mano arriba del tablero."
+                footer={!showAddForm && editingId === null && <Button variant="primary" onClick={() => setShowAddForm(true)}><Plus className="h-3.5 w-3.5" aria-hidden /> Agregar enlace</Button>}
+            >
+                {resources.length === 0 && !showAddForm && (
+                    <EmptyState title="Todavía no hay enlaces" description="Sumá las redes, la carpeta de Drive o el Canva del cliente para abrirlos desde el tablero." />
+                )}
+                {resources.length > 0 && (
+                    <ul className={cn(SURFACE, "divide-y divide-sys-line/60")}>
+                        {resources.map((resource) => editingId === resource.id ? (
+                            <li key={resource.id} className="p-3">
+                                <ResourceForm
+                                    title={editTitle}
+                                    url={editUrl}
+                                    type={editType}
+                                    onTitle={setEditTitle}
+                                    onUrl={setEditUrl}
+                                    onType={setEditType}
+                                    onCancel={() => setEditingId(null)}
+                                    onSubmit={() => void handleSaveEdit()}
+                                    submitLabel="Guardar"
+                                    saving={saving}
                                 />
-                                <input
-                                    type="url"
-                                    value={newUrl}
-                                    onChange={(e) => setNewUrl(e.target.value)}
-                                    placeholder="URL (ej: https://instagram.com/...)"
-                                    className="w-full bg-white/[0.06] text-sm text-white px-3 py-2 rounded-md outline-none focus:ring-1 focus:ring-quepia-cyan placeholder:text-white/30 border border-white/10"
-                                    onKeyDown={(e) => {
-                                        if (e.key === "Enter") handleAdd()
-                                        if (e.key === "Escape") setShowAddForm(false)
-                                    }}
-                                />
-                                <select
-                                    value={newType}
-                                    onChange={(e) => setNewType(e.target.value as ProjectResourceType)}
-                                    className="w-full bg-white/[0.06] text-sm text-white/80 px-3 py-2 rounded-md outline-none border border-white/10 appearance-none cursor-pointer"
-                                >
-                                    {RESOURCE_TYPE_OPTIONS.map(opt => (
-                                        <option key={opt.value} value={opt.value} className="bg-[#1a1a1a]">{opt.label}</option>
-                                    ))}
-                                </select>
-                                <div className="flex justify-end gap-2 pt-1">
-                                    <button
-                                        onClick={() => {
-                                            setShowAddForm(false)
-                                            setNewTitle("")
-                                            setNewUrl("")
-                                            setNewIcon("")
-                                        }}
-                                        className="px-3 py-1.5 text-xs text-white/50 hover:text-white rounded transition-colors"
-                                    >
-                                        Cancelar
-                                    </button>
-                                    <button
-                                        onClick={handleAdd}
-                                        disabled={!newTitle.trim() || !newUrl.trim() || saving}
-                                        className="px-4 py-1.5 text-xs bg-quepia-cyan text-black font-medium rounded disabled:opacity-50 transition-opacity"
-                                    >
-                                        {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : "Agregar"}
-                                    </button>
-                                </div>
-                            </div>
+                            </li>
                         ) : (
-                            <div className="border-t border-white/[0.06] pt-3">
+                            <li key={resource.id} className={cn(ROW, "pr-1.5")}>
+                                <span className="shrink-0 text-sys-dim">{getResourceIcon(resource)}</span>
+                                <a href={resource.url} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 hover:underline">
+                                    <span className="block truncate text-sys-strong">{resource.title}</span>
+                                    <span className="block truncate text-[12px] text-sys-dim">{resource.url.replace(/^https?:\/\//, "")}</span>
+                                </a>
+                                <div className="flex shrink-0">
+                                    <IconButton label={`Editar ${resource.title}`} onClick={() => handleStartEdit(resource)}><Pencil className="h-3.5 w-3.5" /></IconButton>
+                                    <IconButton label={`Eliminar ${resource.title}`} disabled={saving} onClick={() => void handleDelete(resource.id)} className="hover:text-sys-danger"><Trash2 className="h-3.5 w-3.5" /></IconButton>
+                                </div>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+
+                {showAddForm && (
+                    <div className={cn(resources.length > 0 && "mt-5 border-t border-sys-line pt-4")}>
+                        <h3 className="mb-3 text-[13px] font-semibold text-sys-strong">Nuevo enlace</h3>
+                        <div role="group" aria-label="Completar con un servicio conocido" className="mb-4 flex flex-wrap gap-1.5">
+                            {ICON_PRESETS.map((preset) => (
                                 <button
-                                    onClick={() => setShowAddForm(true)}
-                                    className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm text-quepia-cyan hover:bg-white/[0.04] rounded-lg transition-colors"
+                                    key={preset.icon}
+                                    type="button"
+                                    aria-pressed={newIcon === preset.icon}
+                                    onClick={() => {
+                                        setNewTitle(preset.label)
+                                        setNewType(preset.type)
+                                        setNewIcon(preset.icon)
+                                    }}
+                                    className={cn(
+                                        "h-7 rounded-md px-2.5 text-[12px] transition-colors [@media(pointer:coarse)]:h-10",
+                                        newIcon === preset.icon ? "bg-sys-strong font-medium text-sys-column" : "bg-sys-column text-sys-soft hover:bg-sys-line hover:text-sys-strong",
+                                    )}
                                 >
-                                    <Plus className="h-4 w-4" />
-                                    Agregar recurso
+                                    {preset.label}
                                 </button>
-                            </div>
-                        )}
+                            ))}
+                        </div>
+                        <ResourceForm
+                            title={newTitle}
+                            url={newUrl}
+                            type={newType}
+                            onTitle={setNewTitle}
+                            onUrl={setNewUrl}
+                            onType={setNewType}
+                            onCancel={() => {
+                                setShowAddForm(false)
+                                setNewTitle("")
+                                setNewUrl("")
+                                setNewIcon("")
+                            }}
+                            onEscape={() => setShowAddForm(false)}
+                            onSubmit={() => void handleAdd()}
+                            submitLabel="Agregar"
+                            saving={saving}
+                        />
                     </div>
-                </div>
-            )}
+                )}
+            </Modal>
         </>
+    )
+}
+
+function ResourceForm({ title, url, type, onTitle, onUrl, onType, onCancel, onEscape = onCancel, onSubmit, submitLabel, saving }: {
+    title: string
+    url: string
+    type: ProjectResourceType
+    onTitle: (value: string) => void
+    onUrl: (value: string) => void
+    onType: (value: ProjectResourceType) => void
+    onCancel: () => void
+    onEscape?: () => void
+    onSubmit: () => void
+    submitLabel: string
+    saving: boolean
+}) {
+    return (
+        <div
+            className="space-y-3"
+            onKeyDown={(event) => {
+                if (event.key === "Escape") { event.preventDefault(); onEscape() }
+                if (event.key === "Enter" && event.target instanceof HTMLInputElement && !saving) onSubmit()
+            }}
+        >
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_160px]">
+                <Field label="Título"><input autoFocus value={title} onChange={(event) => onTitle(event.target.value)} placeholder="Ej.: Instagram" className={INPUT} /></Field>
+                <Field label="Tipo">
+                    <select value={type} onChange={(event) => onType(event.target.value as ProjectResourceType)} className={INPUT}>
+                        {RESOURCE_TYPE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    </select>
+                </Field>
+            </div>
+            <Field label="Dirección"><input type="url" value={url} onChange={(event) => onUrl(event.target.value)} placeholder="https://instagram.com/…" className={INPUT} /></Field>
+            <div className="flex justify-end gap-2">
+                <Button variant="ghost" onClick={onCancel}>Cancelar</Button>
+                <Button variant="primary" onClick={onSubmit} disabled={!title.trim() || !url.trim()} loading={saving}>{submitLabel}</Button>
+            </div>
+        </div>
     )
 }

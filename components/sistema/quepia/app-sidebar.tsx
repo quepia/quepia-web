@@ -15,7 +15,6 @@ import {
     ChevronRight,
     Folder,
     Hash,
-    Bell,
     Star,
     Loader2,
     MoreHorizontal,
@@ -82,7 +81,6 @@ interface NavGroup {
     label: string
     icon: LucideIcon
     items: NavItem[]
-    isAdmin?: boolean
 }
 
 /** Accesos que se usan a diario: siempre visibles, sin agrupar. */
@@ -109,7 +107,6 @@ const BUSINESS_GROUP: NavGroup = {
     id: "business",
     label: "Negocio",
     icon: Briefcase,
-    isAdmin: true,
     items: [
         { id: "crm", icon: Briefcase },
         { id: "proposals", icon: FileText },
@@ -125,7 +122,6 @@ const ADMIN_GROUP: NavGroup = {
     id: "admin",
     label: "Administración",
     icon: Shield,
-    isAdmin: true,
     items: [
         { id: "admin-users", icon: Users },
         { id: "admin-projects", icon: Folder },
@@ -161,8 +157,6 @@ interface AppSidebarProps {
     onManageMembers?: (projectId: string) => void
     onSignOut?: () => void
     onOpenSettings?: () => void
-    onOpenNotifications?: () => void
-    unreadNotifications?: number
     projects: ProjectWithChildren[]
     projectsLoading: boolean
     className?: string
@@ -187,8 +181,6 @@ export function AppSidebar({
     onManageMembers,
     onSignOut,
     onOpenSettings,
-    onOpenNotifications,
-    unreadNotifications = 0,
     projects,
     projectsLoading,
     className,
@@ -214,7 +206,7 @@ export function AppSidebar({
 
     const avatarNode = (
         <div
-            className="relative h-7 w-7 shrink-0 overflow-hidden rounded-lg bg-white/10"
+            className="relative h-7 w-7 shrink-0 overflow-hidden rounded-md bg-sys-line"
             title={userName || "Usuario"}
         >
             {userAvatar && !avatarFailed ? (
@@ -227,7 +219,7 @@ export function AppSidebar({
                     onError={() => setAvatarFailed(true)}
                 />
             ) : (
-                <div className="flex h-full w-full items-center justify-center text-xs font-medium text-white/50">
+                <div className="flex h-full w-full items-center justify-center text-xs font-medium text-sys-dim">
                     {userName?.charAt(0).toUpperCase() || "U"}
                 </div>
             )}
@@ -393,11 +385,10 @@ export function AppSidebar({
     }
 
     const iconButtonClass =
-        "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/40 transition-colors duration-150 hover:bg-white/[0.06] hover:text-white/70"
+        "flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-sys-dim transition-colors duration-150 hover:bg-sys-line/60 hover:text-sys-soft"
 
-    const renderNavItem = (item: NavItem, options?: { isAdmin?: boolean; nested?: boolean }) => {
+    const renderNavItem = (item: NavItem) => {
         const isActive = activeView === item.id
-        const isAdmin = options?.isAdmin
 
         if (collapsed) {
             return (
@@ -408,12 +399,8 @@ export function AppSidebar({
                     aria-label={VIEW_LABELS[item.id]}
                     aria-current={isActive ? "page" : undefined}
                     className={cn(
-                        "mx-auto flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150",
-                        isActive
-                            ? isAdmin
-                                ? "bg-amber-400/15 text-amber-300"
-                                : "bg-white/[0.08] text-quepia-cyan"
-                            : "text-white/45 hover:bg-white/[0.05] hover:text-white/80"
+                        "mx-auto flex h-9 w-9 items-center justify-center rounded-md transition-colors duration-150",
+                        isActive ? "bg-sys-line text-sys-strong" : "text-sys-dim hover:bg-sys-line/60 hover:text-sys-strong"
                     )}
                 >
                     <item.icon className="h-[18px] w-[18px]" />
@@ -427,19 +414,16 @@ export function AppSidebar({
                 onClick={() => onViewChange(item.id)}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
-                    "flex h-9 w-full items-center gap-2.5 rounded-lg pr-2 text-[13px] transition-colors duration-150 md:h-8",
-                    options?.nested ? "pl-7" : "pl-2.5",
+                    "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors duration-150 md:h-8",
                     isActive
-                        ? isAdmin
-                            ? "bg-amber-400/10 text-white shadow-[inset_2px_0_0_0_rgba(251,191,36,0.55)]"
-                            : "bg-white/[0.07] text-white"
-                        : "text-white/55 hover:bg-white/[0.04] hover:text-white/85"
+                        ? "bg-sys-line font-medium text-sys-strong"
+                        : "text-sys-soft hover:bg-sys-line/60 hover:text-sys-strong"
                 )}
             >
                 <item.icon
                     className={cn(
                         "h-4 w-4 shrink-0",
-                        isActive ? (isAdmin ? "text-amber-300" : "text-quepia-cyan") : "text-white/35"
+                        isActive ? "text-sys-strong" : "text-sys-dim"
                     )}
                 />
                 <span className="truncate text-left">{VIEW_LABELS[item.id]}</span>
@@ -459,12 +443,10 @@ export function AppSidebar({
                     title={group.label}
                     aria-label={`Abrir ${group.label}`}
                     className={cn(
-                        "mx-auto flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150",
+                        "mx-auto flex h-9 w-9 items-center justify-center rounded-md transition-colors duration-150",
                         hasActiveItem
-                            ? group.isAdmin
-                                ? "bg-amber-400/15 text-amber-300"
-                                : "bg-white/[0.08] text-quepia-cyan"
-                            : "text-white/45 hover:bg-white/[0.05] hover:text-white/80"
+                            ? "bg-sys-line text-sys-strong"
+                            : "text-sys-dim hover:bg-sys-line/60 hover:text-sys-strong"
                     )}
                 >
                     <group.icon className="h-[18px] w-[18px]" />
@@ -478,20 +460,10 @@ export function AppSidebar({
                     onClick={() => handleGroupClick(group)}
                     aria-expanded={isOpen}
                     className={cn(
-                        "flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] transition-colors duration-150 hover:bg-white/[0.04]",
-                        hasActiveItem && !isOpen
-                            ? group.isAdmin
-                                ? "text-amber-300/80"
-                                : "text-white/60"
-                            : "text-white/30 hover:text-white/55"
+                        "flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-[12px] font-medium transition-colors duration-150 hover:bg-sys-line/60",
+                        hasActiveItem && !isOpen ? "text-sys-strong" : "text-sys-dim hover:text-sys-soft"
                     )}
                 >
-                    <group.icon
-                        className={cn(
-                            "h-3.5 w-3.5 shrink-0",
-                            group.isAdmin ? "text-amber-400/60" : "text-white/30"
-                        )}
-                    />
                     <span className="flex-1 truncate text-left">{group.label}</span>
                     <ChevronRight
                         className={cn(
@@ -503,7 +475,7 @@ export function AppSidebar({
 
                 {isOpen && (
                     <div className="mt-0.5 space-y-0.5">
-                        {group.items.map((item) => renderNavItem(item, { isAdmin: group.isAdmin, nested: true }))}
+                        {group.items.map((item) => renderNavItem(item))}
                     </div>
                 )}
             </div>
@@ -520,8 +492,8 @@ export function AppSidebar({
             <div key={project.id}>
                 <div
                     className={cn(
-                        "group relative flex h-9 w-full items-center gap-1.5 rounded-lg pr-1.5 text-[13px] transition-colors duration-150 md:h-8",
-                        isSelected ? "bg-white/[0.07] text-white" : "text-white/55 hover:bg-white/[0.04]"
+                        "group relative flex h-9 w-full items-center gap-1.5 rounded-md pr-1.5 text-[13px] transition-colors duration-150 md:h-8",
+                        isSelected ? "bg-sys-line text-sys-strong" : "text-sys-soft hover:bg-sys-line/60"
                     )}
                     style={{ paddingLeft: `${depth * 10 + 4}px` }}
                     onContextMenu={(e) => openContextMenu(e, project.id)}
@@ -530,11 +502,11 @@ export function AppSidebar({
                         <button
                             onClick={(e) => toggleProjectExpansion(project.id, e)}
                             aria-label={isExpanded ? "Contraer subproyectos" : "Expandir subproyectos"}
-                            className="shrink-0 rounded p-0.5 transition-colors duration-150 hover:bg-white/[0.1]"
+                            className="shrink-0 rounded p-0.5 transition-colors duration-150 hover:bg-sys-line/60"
                         >
                             <ChevronRight
                                 className={cn(
-                                    "h-3 w-3 text-white/35 transition-transform duration-200",
+                                    "h-3 w-3 text-sys-dim transition-transform duration-200",
                                     isExpanded && "rotate-90"
                                 )}
                             />
@@ -558,13 +530,13 @@ export function AppSidebar({
                                 className="h-4 w-4 shrink-0 rounded-full object-cover"
                             />
                         ) : (
-                            <IconComponent className="h-3.5 w-3.5 shrink-0 text-white/40" style={{ color: project.color }} />
+                            <IconComponent className="h-3.5 w-3.5 shrink-0 text-sys-dim" style={{ color: project.color }} />
                         )}
                         <span className="truncate">{project.nombre}</span>
                     </button>
 
                     {project.task_count !== undefined && project.task_count > 0 && (
-                        <span className="shrink-0 text-[11px] tabular-nums text-white/25">
+                        <span className="shrink-0 text-[11px] tabular-nums text-sys-dim">
                             {project.task_count}
                         </span>
                     )}
@@ -574,10 +546,10 @@ export function AppSidebar({
                             e.stopPropagation()
                             openContextMenu(e, project.id)
                         }}
-                        className="shrink-0 rounded p-1 opacity-70 transition-all duration-150 hover:bg-white/[0.1] hover:opacity-100 focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                        className="shrink-0 rounded p-1 opacity-70 transition-all duration-150 hover:bg-sys-line/60 hover:opacity-100 focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
                         aria-label={`Más acciones para ${project.nombre}`}
                     >
-                        <MoreHorizontal className="h-3 w-3 text-white/40" />
+                        <MoreHorizontal className="h-3 w-3 text-sys-dim" />
                     </button>
                 </div>
 
@@ -596,7 +568,7 @@ export function AppSidebar({
                 type="button"
                 onClick={() => setArchivedOpen((open) => !open)}
                 aria-expanded={archivedOpen}
-                className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-xs text-white/35 transition-colors duration-150 hover:bg-white/[0.04] hover:text-white/60 md:h-8"
+                className="flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-xs text-sys-dim transition-colors duration-150 hover:bg-sys-line/60 hover:text-sys-soft md:h-8"
             >
                 <Archive className="h-3.5 w-3.5 shrink-0" />
                 <span className="flex-1 text-left">Archivados</span>
@@ -604,19 +576,19 @@ export function AppSidebar({
             </button>
             {archivedOpen && (
                 archivedLoading ? (
-                    <Loader2 className="mx-auto my-2 h-3.5 w-3.5 animate-spin text-white/30" />
+                    <Loader2 className="mx-auto my-2 h-3.5 w-3.5 animate-spin text-sys-dim" />
                 ) : archivedError ? (
-                    <div className="px-2.5 py-2 text-xs text-white/45">
+                    <div className="px-2.5 py-2 text-xs text-sys-dim">
                         {archivedError}{" "}
-                        <button type="button" onClick={() => void refreshArchived()} className="text-quepia-cyan hover:underline">
+                        <button type="button" onClick={() => void refreshArchived()} className="text-sys-accent hover:underline">
                             Reintentar
                         </button>
                     </div>
                 ) : archived.length === 0 ? (
-                    <p className="px-2.5 py-2 text-xs text-white/30">No hay proyectos archivados.</p>
+                    <p className="px-2.5 py-2 text-xs text-sys-dim">No hay proyectos archivados.</p>
                 ) : (
                     archived.map((project) => (
-                        <div key={project.id} className="flex h-9 items-center gap-2 rounded-lg pl-2.5 pr-1.5 text-[13px] text-white/45 md:h-8">
+                        <div key={project.id} className="flex h-9 items-center gap-2 rounded-md pl-2.5 pr-1.5 text-[13px] text-sys-dim md:h-8">
                             <span className="h-2 w-2 shrink-0 rounded-full opacity-60" style={{ backgroundColor: project.color }} />
                             <span className="min-w-0 flex-1 truncate" title={project.nombre}>{project.nombre}</span>
                             <button
@@ -625,7 +597,7 @@ export function AppSidebar({
                                 disabled={archivingId !== null}
                                 title="Restaurar"
                                 aria-label={`Restaurar ${project.nombre}`}
-                                className="shrink-0 rounded p-1.5 text-white/40 transition-colors hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
+                                className="shrink-0 rounded p-1.5 text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-strong disabled:opacity-40"
                             >
                                 {archivingId === project.id
                                     ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -653,14 +625,14 @@ export function AppSidebar({
                 title={project.nombre}
                 aria-label={project.nombre}
                 className={cn(
-                    "mx-auto flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150",
-                    isSelected ? "bg-white/[0.08]" : "hover:bg-white/[0.05]"
+                    "mx-auto flex h-9 w-9 items-center justify-center rounded-md transition-colors duration-150",
+                    isSelected ? "bg-sys-line" : "hover:bg-sys-line/60"
                 )}
             >
                 {project.logo_url ? (
                     <img src={project.logo_url} alt="" className="h-5 w-5 rounded-full object-cover" />
                 ) : (
-                    <IconComponent className="h-[18px] w-[18px] text-white/45" style={{ color: project.color }} />
+                    <IconComponent className="h-[18px] w-[18px] text-sys-dim" style={{ color: project.color }} />
                 )}
             </button>
         )
@@ -672,7 +644,7 @@ export function AppSidebar({
         <aside
             data-collapsed={collapsed ? "true" : "false"}
             className={cn(
-                "flex h-[100svh] flex-col border-r border-white/[0.06] bg-[#0d0d0d]/95 shadow-xl transition-[width] duration-200 ease-out",
+                "flex h-[100svh] flex-col border-r border-sys-line bg-[#0a0a0a] transition-[width] duration-200 ease-out",
                 collapsed ? "w-[60px]" : "w-[84vw] max-w-[300px] sm:w-[248px]",
                 className
             )}
@@ -695,11 +667,11 @@ export function AppSidebar({
                     <>
                         {avatarNode}
                         <div className="flex min-w-0 flex-1 flex-col overflow-hidden leading-tight">
-                            <span className="truncate text-[13px] font-semibold text-white" title={userName || "Usuario"}>
+                            <span className="truncate text-[13px] font-semibold text-sys-strong" title={userName || "Usuario"}>
                                 {userName || "Usuario"}
                             </span>
                             {userEmail && (
-                                <span className="truncate text-[10px] text-white/35" title={userEmail}>
+                                <span className="truncate text-[11px] text-sys-dim" title={userEmail}>
                                     {userEmail}
                                 </span>
                             )}
@@ -724,10 +696,10 @@ export function AppSidebar({
                         title="Buscar"
                         aria-label="Buscar"
                         className={cn(
-                            "mx-auto flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150",
+                            "mx-auto flex h-9 w-9 items-center justify-center rounded-md transition-colors duration-150",
                             activeView === "search"
-                                ? "bg-white/[0.08] text-quepia-cyan"
-                                : "text-white/45 hover:bg-white/[0.05] hover:text-white/80"
+                                ? "bg-sys-line text-sys-strong"
+                                : "text-sys-dim hover:bg-sys-line/60 hover:text-sys-strong"
                         )}
                     >
                         <Search className="h-[18px] w-[18px]" />
@@ -736,13 +708,13 @@ export function AppSidebar({
                     <button
                         onClick={() => onViewChange("search")}
                         className={cn(
-                            "flex h-9 w-full items-center gap-2.5 rounded-lg border border-white/[0.06] px-2.5 text-[13px] transition-colors duration-150 md:h-8",
+                            "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors duration-150 md:h-8",
                             activeView === "search"
-                                ? "bg-white/[0.07] text-white"
-                                : "bg-white/[0.02] text-white/40 hover:bg-white/[0.05] hover:text-white/70"
+                                ? "bg-sys-line text-sys-strong"
+                                : "bg-sys-column text-sys-dim hover:bg-sys-line/60 hover:text-sys-soft"
                         )}
                     >
-                        <Search className="h-4 w-4 shrink-0 text-white/35" />
+                        <Search className="h-4 w-4 shrink-0 text-sys-dim" />
                         <span className="truncate text-left">Buscar</span>
                     </button>
                 )}
@@ -762,12 +734,12 @@ export function AppSidebar({
                     {groups.map(renderGroup)}
                 </div>
 
-                <div className={cn("my-2 border-t border-white/[0.05]", collapsed ? "mx-2" : "mx-3")} />
+                <div className={cn("my-2 border-t border-sys-line", collapsed ? "mx-2" : "mx-3")} />
 
                 {/* Favoritos */}
                 {favorites.length > 0 && !collapsed && (
                     <div className="mb-3 px-2">
-                        <h3 className="mb-1 px-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/25">
+                        <h3 className="mb-1 px-2.5 text-[12px] font-medium text-sys-dim">
                             Favoritos
                         </h3>
                         <div className="space-y-0.5">
@@ -780,14 +752,14 @@ export function AppSidebar({
                                         onClose?.()
                                     }}
                                     className={cn(
-                                        "flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-[13px] transition-colors duration-150 hover:bg-white/[0.04] md:h-8",
-                                        activeProject === fav.id ? "bg-white/[0.07] text-white" : "text-white/55"
+                                        "flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-[13px] transition-colors duration-150 hover:bg-sys-line/60 md:h-8",
+                                        activeProject === fav.id ? "bg-sys-line text-sys-strong" : "text-sys-soft"
                                     )}
                                 >
-                                    <Star className="h-3.5 w-3.5 shrink-0 fill-yellow-400 text-yellow-400" />
+                                    <Star className="h-3.5 w-3.5 shrink-0 fill-current text-sys-dim" />
                                     <span className="flex-1 truncate text-left">{fav.nombre}</span>
                                     {fav.task_count !== undefined && fav.task_count > 0 && (
-                                        <span className="text-[11px] tabular-nums text-white/25">{fav.task_count}</span>
+                                        <span className="text-[11px] tabular-nums text-sys-dim">{fav.task_count}</span>
                                     )}
                                 </button>
                             ))}
@@ -805,7 +777,7 @@ export function AppSidebar({
                                     onClick={onAddProject}
                                     title="Nuevo proyecto"
                                     aria-label="Nuevo proyecto"
-                                    className="mx-auto flex h-9 w-9 items-center justify-center rounded-lg text-white/35 transition-colors duration-150 hover:bg-white/[0.05] hover:text-white/70"
+                                    className="mx-auto flex h-9 w-9 items-center justify-center rounded-md text-sys-dim transition-colors duration-150 hover:bg-sys-line/60 hover:text-sys-soft"
                                 >
                                     <Plus className="h-[18px] w-[18px]" />
                                 </button>
@@ -814,33 +786,33 @@ export function AppSidebar({
                     ) : (
                         <>
                             <div className="mb-1 flex items-center justify-between px-2.5">
-                                <h3 className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/35">
+                                <h3 className="flex items-center gap-1.5 text-[12px] font-medium text-sys-dim">
                                     Proyectos
                                     {projectCount > 0 && (
-                                        <span className="tabular-nums text-white/20">{projectCount}</span>
+                                        <span className="tabular-nums text-sys-dim">{projectCount}</span>
                                     )}
                                 </h3>
                                 {onAddProject && (
                                     <button
                                         onClick={onAddProject}
-                                        className="rounded p-1 transition-colors duration-150 hover:bg-white/[0.06]"
+                                        className="rounded p-1 transition-colors duration-150 hover:bg-sys-line/60"
                                         aria-label="Nuevo proyecto"
                                         title="Nuevo proyecto"
                                     >
-                                        <Plus className="h-3.5 w-3.5 text-white/35" />
+                                        <Plus className="h-3.5 w-3.5 text-sys-dim" />
                                     </button>
                                 )}
                             </div>
 
                             {projectsLoading ? (
                                 <div className="flex items-center justify-center py-4">
-                                    <Loader2 className="h-4 w-4 animate-spin text-white/30" />
+                                    <Loader2 className="h-4 w-4 animate-spin text-sys-dim" />
                                 </div>
                             ) : projects.length === 0 ? (
                                 <div className="py-5 text-center">
-                                    <p className="mb-2 text-xs text-white/30">Sin proyectos</p>
+                                    <p className="mb-2 text-xs text-sys-dim">Sin proyectos</p>
                                     {onAddProject && (
-                                        <button onClick={onAddProject} className="text-xs text-quepia-cyan hover:underline">
+                                        <button onClick={onAddProject} className="text-xs text-sys-accent hover:underline">
                                             Crear primer proyecto
                                         </button>
                                     )}
@@ -857,36 +829,18 @@ export function AppSidebar({
             {/* Footer: utilidades */}
             <div
                 className={cn(
-                    "border-t border-white/[0.06] p-1.5",
+                    "border-t border-sys-line p-1.5",
                     collapsed ? "flex flex-col items-center gap-0.5" : "flex items-center gap-0.5"
                 )}
             >
                 <button
                     onClick={() => onViewChange("docs")}
-                    className={cn(iconButtonClass, activeView === "docs" && "bg-white/[0.08] text-quepia-cyan")}
+                    className={cn(iconButtonClass, activeView === "docs" && "bg-sys-line text-sys-strong")}
                     title="Ayuda"
                     aria-label="Ayuda"
                 >
                     <Book className="h-4 w-4" />
                 </button>
-                <div className="relative">
-                    <button
-                        onClick={onOpenNotifications}
-                        className={cn(
-                            iconButtonClass,
-                            unreadNotifications > 0 && "text-quepia-cyan hover:text-quepia-cyan"
-                        )}
-                        title="Notificaciones"
-                        aria-label={unreadNotifications > 0 ? `Notificaciones, ${unreadNotifications} sin leer` : "Notificaciones"}
-                    >
-                        <Bell className="h-4 w-4" />
-                    </button>
-                    {unreadNotifications > 0 && (
-                        <span className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-sys-accent px-1 text-[10px] font-semibold text-sys-on">
-                            {unreadNotifications > 99 ? "99+" : unreadNotifications}
-                        </span>
-                    )}
-                </div>
                 <button
                     onClick={onOpenSettings}
                     className={iconButtonClass}
@@ -899,7 +853,7 @@ export function AppSidebar({
                 {onSignOut && (
                     <button
                         onClick={onSignOut}
-                        className={cn(iconButtonClass, "hover:bg-red-500/10 hover:text-red-400")}
+                        className={cn(iconButtonClass, "hover:bg-sys-danger/10 hover:text-sys-danger")}
                         title="Cerrar sesión"
                         aria-label="Cerrar sesión"
                     >
@@ -914,19 +868,19 @@ export function AppSidebar({
                     ref={menuRef}
                     role="group"
                     aria-label="Acciones del cliente"
-                    className="fixed z-50 min-w-[160px] rounded-lg border border-white/[0.08] bg-[#1a1a1a] py-1 shadow-xl"
+                    className="fixed z-50 min-w-[160px] rounded-md border border-sys-line bg-sys-panel py-1 shadow-xl"
                     style={{ left: contextMenu.x, top: contextMenu.y }}
                 >
                     <button
                         onClick={() => { onEditProject?.(contextMenu.projectId); setContextMenu(null) }}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-sm text-white/70 transition-colors hover:bg-white/[0.06]"
+                        className="flex w-full items-center gap-2 px-3 py-2 text-sm text-sys-soft transition-colors hover:bg-sys-line/60"
                     >
                         <Pencil className="h-3.5 w-3.5" />
                         Editar proyecto
                     </button>
                     <button
                         onClick={() => { onManageMembers?.(contextMenu.projectId); setContextMenu(null) }}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-sm text-white/70 transition-colors hover:bg-white/[0.06]"
+                        className="flex w-full items-center gap-2 px-3 py-2 text-sm text-sys-soft transition-colors hover:bg-sys-line/60"
                     >
                         <Users className="h-3.5 w-3.5" />
                         Miembros
@@ -937,18 +891,18 @@ export function AppSidebar({
                             handleFavoriteToggle(e, contextMenu.projectId)
                             setContextMenu(null)
                         }}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-sm text-white/70 transition-colors hover:bg-white/[0.06]"
+                        className="flex w-full items-center gap-2 px-3 py-2 text-sm text-sys-soft transition-colors hover:bg-sys-line/60"
                     >
-                        <Star className={cn("h-3.5 w-3.5", isFavorite(contextMenu.projectId) ? "fill-yellow-400 text-yellow-400" : "")} />
+                        <Star className={cn("h-3.5 w-3.5", isFavorite(contextMenu.projectId) ? "fill-current" : "")} />
                         {isFavorite(contextMenu.projectId) ? "Quitar de favoritos" : "Agregar a favoritos"}
                     </button>
-                    <div className="my-1 border-t border-white/[0.06]" />
+                    <div className="my-1 border-t border-sys-line" />
                     <button
                         onClick={() => {
                             void handleArchive(contextMenu.projectId, projectNameById(projects, contextMenu.projectId), true)
                             setContextMenu(null)
                         }}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-sm text-white/70 transition-colors hover:bg-white/[0.06]"
+                        className="flex w-full items-center gap-2 px-3 py-2 text-sm text-sys-soft transition-colors hover:bg-sys-line/60"
                     >
                         <Archive className="h-3.5 w-3.5" />
                         Archivar proyecto

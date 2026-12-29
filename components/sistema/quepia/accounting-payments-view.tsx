@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { Search, Plus, Edit2, Trash2, Download, X, Check, Clock, AlertCircle, Loader2, type LucideIcon } from "lucide-react"
+import { Search, Plus, Pencil, Trash2, Download } from "lucide-react"
 import { useConfirm } from "@/components/ui/confirm-provider"
 import { cn } from "@/lib/sistema/utils"
 import { downloadCsv } from "@/lib/sistema/csv"
@@ -14,6 +14,7 @@ import {
     type InvoicingStatus,
     type PaymentInvoice,
 } from "./accounting-invoice-dialog"
+import { Button, EmptyState, Field, IconButton, INPUT, Loading, Modal, Page, Segmented, Stats, Status, SURFACE, type Tone } from "../ui"
 import { MoneyInput } from "./money-input"
 import type { PaymentCreditNote } from "./accounting-credit-note-panel"
 import type { ClientPayment, ClientPaymentWithProject, ClientPaymentInsert, ClientPaymentUpdate, PaymentStatus, Currency, Account } from "@/types/accounting"
@@ -23,6 +24,8 @@ interface AccountingPaymentsViewProps {
     payments: ClientPaymentWithProject[]
     loading: boolean
     projects: ProjectWithChildren[]
+    /** Con qué estado abrir la lista, de todos los años (llega desde los totales de Cuentas). */
+    initialFilter?: PaymentFilter | null
     accounts: Account[]
     onCreatePayment: (payment: ClientPaymentInsert) => Promise<ClientPayment | null>
     onUpdatePayment: (id: string, updates: ClientPaymentUpdate) => Promise<boolean>
@@ -35,12 +38,50 @@ const MONTHS = [
     'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
 ]
 
-const STATUS_CONFIG: Record<PaymentStatus, { label: string; color: string; icon: LucideIcon }> = {
-    pending: { label: 'Pendiente', color: 'text-yellow-400 bg-yellow-400/10 border-yellow-400/20', icon: Clock },
-    paid: { label: 'Pagado', color: 'text-emerald-400 bg-emerald-400/10 border-emerald-400/20', icon: Check },
-    overdue: { label: 'Vencido', color: 'text-red-400 bg-red-400/10 border-red-400/20', icon: AlertCircle },
-    cancelled: { label: 'Cancelado', color: 'text-white/40 bg-white/5 border-white/10', icon: X },
+const STATUS_CONFIG: Record<PaymentStatus, { label: string; tone: Tone }> = {
+    pending: { label: 'Pendiente', tone: 'warn' },
+    paid: { label: 'Pagado', tone: 'ok' },
+    overdue: { label: 'Vencido', tone: 'danger' },
+    cancelled: { label: 'Cancelado', tone: 'dim' },
 }
+
+/** `unpaid` = pendientes y vencidos juntos. */
+export type PaymentFilter = PaymentStatus | 'unpaid'
+
+const isUnpaid = (payment: ClientPayment) => payment.status === 'pending' || payment.status === 'overdue'
+
+const matchesStatus = (payment: ClientPayment, filter: PaymentFilter) =>
+    filter === 'unpaid' ? isUnpaid(payment) : payment.status === filter
+
+type CurrencyTotal = Record<Currency, number> & { count: number }
+
+export interface Receivables {
+    unpaid: CurrencyTotal
+    overdue: CurrencyTotal
+}
+
+/** Lo que falta cobrar, por moneda y de todos los años. Usa el estado guardado de cada pago. */
+export function summarizeReceivables(payments: ClientPayment[]): Receivables {
+    const total = (items: ClientPayment[]): CurrencyTotal => {
+        const sum = (currency: Currency) => items
+            .filter((payment) => payment.currency === currency)
+            .reduce((amount, payment) => amount + (payment.amount || 0), 0)
+        return { ARS: sum('ARS'), USD: sum('USD'), count: items.length }
+    }
+    return {
+        unpaid: total(payments.filter(isUnpaid)),
+        overdue: total(payments.filter((payment) => payment.status === 'overdue')),
+    }
+}
+
+const TH = "h-9 px-3 text-left text-[12px] font-normal text-sys-dim"
+const TD = "px-3 py-2"
+
+const shortDate = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString('es-AR', {
+    day: 'numeric',
+    month: 'short',
+    ...(date.startsWith(String(currentPeriod().year)) ? {} : { year: 'numeric' }),
+})
 
 type ClientMode = 'project' | 'occasional'
 
@@ -53,6 +94,7 @@ export function AccountingPaymentsView({
     payments,
     loading,
     projects,
+    initialFilter = null,
     accounts,
     onCreatePayment,
     onUpdatePayment,
@@ -61,9 +103,9 @@ export function AccountingPaymentsView({
 }: AccountingPaymentsViewProps) {
     const { confirm } = useConfirm()
     const [searchTerm, setSearchTerm] = useState("")
-    const [filterYear, setFilterYear] = useState<number>(() => currentPeriod().year)
+    const [filterYear, setFilterYear] = useState<number | null>(() => initialFilter ? null : currentPeriod().year)
     const [filterMonth, setFilterMonth] = useState<number | null>(null)
-    const [filterStatus, setFilterStatus] = useState<PaymentStatus | null>(null)
+    const [filterStatus, setFilterStatus] = useState<PaymentFilter | null>(initialFilter)
     const [isModalOpen, setIsModalOpen] = useState(false)
     const [editingPayment, setEditingPayment] = useState<ClientPaymentWithProject | null>(null)
     const [isSubmitting, setIsSubmitting] = useState(false)
@@ -166,7 +208,7 @@ export function AccountingPaymentsView({
         if (searchTerm && !p.project_name?.toLowerCase().includes(searchTerm.toLowerCase())) return false
         if (filterYear && p.year !== filterYear) return false
         if (filterMonth && p.month !== filterMonth) return false
-        if (filterStatus && p.status !== filterStatus) return false
+        if (filterStatus && !matchesStatus(p, filterStatus)) return false
         return true
     })
 
@@ -261,10 +303,10 @@ export function AccountingPaymentsView({
             confirmText: 'Eliminar pago',
             tone: 'danger',
         })
-        if (accepted) await onDeletePayment(payment.id)
+        return accepted && await onDeletePayment(payment.id)
     }
 
-    const years = [...new Set([currentPeriod().year + 1, currentPeriod().year, filterYear, ...payments.map((p) => p.year)])]
+    const years = [...new Set([currentPeriod().year + 1, currentPeriod().year, ...payments.map((p) => p.year)])]
         .sort((a, b) => b - a)
 
     const formatCurrency = formatMoney
@@ -286,179 +328,227 @@ export function AccountingPaymentsView({
             p.notes || ''
         ])
 
-        downloadCsv(`pagos_${filterYear}${filterMonth ? '_' + MONTHS[filterMonth - 1] : ''}.csv`, [headers, ...rows])
+        downloadCsv(`pagos_${filterYear ?? 'todos'}${filterMonth ? '_' + MONTHS[filterMonth - 1] : ''}.csv`, [headers, ...rows])
     }
 
-    if (loading) {
-        return (
-            <div className="flex items-center justify-center h-64">
-                <div className="animate-spin h-8 w-8 border-2 border-white/20 border-t-emerald-400 rounded-full" />
-            </div>
-        )
+    if (loading) return <Loading label="Cargando pagos" />
+
+    const receivables = summarizeReceivables(payments)
+    const today = getLocalDateKey()
+    const isLate = (payment: ClientPayment) =>
+        isUnpaid(payment) && Boolean(payment.expected_payment_date) && payment.expected_payment_date! < today
+    const latePending = payments.filter((payment) => payment.status === 'pending' && isLate(payment)).length
+
+    const toggleStatus = (filter: PaymentFilter) => {
+        const active = filterStatus === filter
+        setFilterStatus(active ? null : filter)
+        // Una deuda de otro año también es deuda: el total y la lista tienen que coincidir.
+        if (!active) {
+            setSearchTerm("")
+            setFilterYear(null)
+            setFilterMonth(null)
+        }
     }
+
+    const hasFilters = Boolean(searchTerm || filterMonth || filterStatus) || filterYear !== currentPeriod().year
+    const clearFilters = () => {
+        setSearchTerm("")
+        setFilterYear(currentPeriod().year)
+        setFilterMonth(null)
+        setFilterStatus(null)
+    }
+
+    const count = (n: number) => `${n} ${n === 1 ? 'pago' : 'pagos'}`
 
     return (
-        <div className="p-4 sm:p-6">
-            {/* Filters */}
-            <div className="flex flex-wrap items-center gap-3 mb-6">
-                <div className="relative flex-1 min-w-[200px] max-w-xs">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/40" />
+        <Page>
+            <Stats
+                items={[
+                    {
+                        label: 'Falta cobrar en pesos',
+                        value: formatCurrency(receivables.unpaid.ARS, 'ARS'),
+                        hint: receivables.unpaid.count === 0 ? 'Nada pendiente' : `${count(receivables.unpaid.count)} en total`,
+                        onClick: () => toggleStatus('unpaid'),
+                    },
+                    {
+                        label: 'Falta cobrar en dólares',
+                        value: formatCurrency(receivables.unpaid.USD, 'USD'),
+                        onClick: () => toggleStatus('unpaid'),
+                    },
+                    {
+                        label: 'Vencido',
+                        value: <>
+                            {formatCurrency(receivables.overdue.ARS, 'ARS')}
+                            {receivables.overdue.USD > 0 && <span className="block text-[13px]">y {formatCurrency(receivables.overdue.USD, 'USD')}</span>}
+                        </>,
+                        tone: receivables.overdue.count > 0 ? 'danger' : 'default',
+                        hint: [
+                            receivables.overdue.count === 0 ? 'Nada marcado como vencido' : count(receivables.overdue.count),
+                            latePending > 0 && `${latePending} ${latePending === 1 ? 'pendiente pasado' : 'pendientes pasados'} de fecha`,
+                        ].filter(Boolean).join(' · '),
+                        onClick: () => toggleStatus('overdue'),
+                    },
+                ]}
+            />
+
+            <div className="mb-3 mt-6 flex flex-wrap items-center gap-2">
+                <div className="relative w-full sm:w-56">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-sys-dim" aria-hidden />
                     <input
                         type="text"
-                        placeholder="Buscar cliente..."
+                        aria-label="Buscar cliente"
+                        placeholder="Buscar cliente"
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
-                        className="w-full pl-9 pr-4 py-2 bg-white/[0.05] border border-white/[0.1] rounded-lg text-sm text-white focus:outline-none focus:border-emerald-500/50 transition-colors"
+                        className={cn(INPUT, "pl-8")}
                     />
                 </div>
 
                 <select
-                    value={filterYear}
-                    onChange={(e) => setFilterYear(parseInt(e.target.value))}
-                    className="px-3 py-2 bg-white/[0.05] border border-white/[0.1] rounded-lg text-sm text-white focus:outline-none focus:border-emerald-500/50"
+                    aria-label="Estado"
+                    value={filterStatus || ""}
+                    onChange={(e) => setFilterStatus(e.target.value as PaymentFilter || null)}
+                    className={cn(INPUT, "w-auto min-w-0 flex-1 px-2 sm:flex-none")}
                 >
-                    {years.map(year => (
-                        <option key={year} value={year} className="bg-[#1a1a1a]">{year}</option>
+                    <option value="">Todos los estados</option>
+                    <option value="unpaid">Falta cobrar</option>
+                    {Object.entries(STATUS_CONFIG).map(([key, config]) => (
+                        <option key={key} value={key}>{config.label}</option>
                     ))}
                 </select>
 
                 <select
+                    aria-label="Mes"
                     value={filterMonth || ""}
                     onChange={(e) => setFilterMonth(e.target.value ? parseInt(e.target.value) : null)}
-                    className="px-3 py-2 bg-white/[0.05] border border-white/[0.1] rounded-lg text-sm text-white focus:outline-none focus:border-emerald-500/50"
+                    className={cn(INPUT, "w-auto min-w-0 flex-1 px-2 sm:flex-none")}
                 >
-                    <option value="" className="bg-[#1a1a1a]">Todos los meses</option>
+                    <option value="">Todos los meses</option>
                     {MONTHS.map((month, idx) => (
-                        <option key={idx} value={idx + 1} className="bg-[#1a1a1a]">{month}</option>
+                        <option key={idx} value={idx + 1}>{month}</option>
                     ))}
                 </select>
 
                 <select
-                    value={filterStatus || ""}
-                    onChange={(e) => setFilterStatus(e.target.value as PaymentStatus || null)}
-                    className="px-3 py-2 bg-white/[0.05] border border-white/[0.1] rounded-lg text-sm text-white focus:outline-none focus:border-emerald-500/50"
+                    aria-label="Año"
+                    value={filterYear ?? ""}
+                    onChange={(e) => setFilterYear(e.target.value ? parseInt(e.target.value) : null)}
+                    className={cn(INPUT, "w-auto min-w-0 flex-1 px-2 sm:flex-none")}
                 >
-                    <option value="" className="bg-[#1a1a1a]">Todos los estados</option>
-                    {Object.entries(STATUS_CONFIG).map(([key, config]) => (
-                        <option key={key} value={key} className="bg-[#1a1a1a]">{config.label}</option>
+                    <option value="">Todos los años</option>
+                    {years.map(year => (
+                        <option key={year} value={year}>{year}</option>
                     ))}
                 </select>
 
-                <div className="flex-1" />
-
-                <button
-                    onClick={exportToCSV}
-                    className="flex items-center gap-2 px-3 py-2 text-white/60 hover:text-white border border-white/[0.1] hover:border-white/20 rounded-lg text-sm transition-colors"
-                >
-                    <Download className="h-4 w-4" />
-                    Exportar
-                </button>
-
-                <button
-                    onClick={openCreateModal}
-                    className="flex items-center gap-2 px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-medium transition-colors"
-                >
-                    <Plus className="h-4 w-4" />
-                    Nuevo Pago
-                </button>
+                <div className="flex w-full items-center justify-end gap-2 sm:ml-auto sm:w-auto">
+                    <Button variant="ghost" onClick={exportToCSV}>
+                        <Download className="h-4 w-4" aria-hidden /> Exportar
+                    </Button>
+                    <Button variant="primary" onClick={openCreateModal}>
+                        <Plus className="h-4 w-4" aria-hidden /> Nuevo pago
+                    </Button>
+                </div>
             </div>
 
-            {/* Table */}
-            <div className="rounded-xl border border-white/[0.06] overflow-x-auto">
-                <table className="w-full min-w-[900px] text-left text-sm">
-                    <thead className="bg-white/[0.02] border-b border-white/[0.06]">
-                        <tr>
-                            <th className="px-6 py-4 font-medium text-white/40">Cliente</th>
-                            <th className="px-6 py-4 font-medium text-white/40">Período</th>
-                            <th className="px-6 py-4 font-medium text-white/40">Monto</th>
-                            <th className="px-6 py-4 font-medium text-white/40">Estado</th>
-                            <th className="px-6 py-4 font-medium text-white/40">Fecha Esperada</th>
-                            <th className="px-6 py-4 font-medium text-white/40">Fecha Pago</th>
-                            <th className="px-6 py-4 font-medium text-white/40">Factura</th>
-                            <th className="px-6 py-4 font-medium text-white/40 text-right">Acciones</th>
-                        </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/[0.06]">
-                        {filteredPayments.length === 0 ? (
-                            <tr>
-                                <td colSpan={8} className="px-6 py-12 text-center text-white/40">
-                                    No hay pagos registrados
-                                </td>
+            <div className={cn(SURFACE, "overflow-x-auto")}>
+                {filteredPayments.length === 0 ? (
+                    payments.length === 0 ? (
+                        <EmptyState title="Todavía no hay pagos" description="Cargá lo que cada cliente tiene que pagar por mes. Cuando entre la plata, marcalo como pagado." />
+                    ) : (
+                        <EmptyState
+                            title="Ningún pago coincide con los filtros"
+                            action={hasFilters && <Button onClick={clearFilters}>Limpiar filtros</Button>}
+                        />
+                    )
+                ) : (
+                    <table className="w-full text-[13px]">
+                        <thead>
+                            <tr className="border-b border-sys-line">
+                                <th className={TH}>Cliente</th>
+                                <th className={cn(TH, "hidden lg:table-cell")}>Período</th>
+                                <th className={cn(TH, "hidden lg:table-cell")}>Estado</th>
+                                <th className={cn(TH, "hidden lg:table-cell")}>Esperado</th>
+                                <th className={cn(TH, "hidden lg:table-cell")}>Cobrado</th>
+                                <th className={cn(TH, "hidden lg:table-cell")}>Factura</th>
+                                <th className={cn(TH, "text-right")}>Monto</th>
+                                <th className={cn(TH, "hidden w-20 lg:table-cell")}><span className="sr-only">Acciones</span></th>
                             </tr>
-                        ) : (
-                            filteredPayments.map((payment) => {
+                        </thead>
+                        <tbody className="divide-y divide-sys-line/60">
+                            {filteredPayments.map((payment) => {
                                 const statusConfig = STATUS_CONFIG[payment.status]
-                                const StatusIcon = statusConfig.icon
+                                const late = isLate(payment)
+                                const invoiceCell = (
+                                    <InvoiceCell
+                                        payment={payment}
+                                        invoice={invoicesByPayment[payment.id] ?? null}
+                                        state={invoicesState}
+                                        onRetry={() => { setInvoicesState('loading'); void loadInvoices() }}
+                                        onOpen={() => setInvoiceTarget(payment)}
+                                    />
+                                )
                                 return (
-                                    <tr key={payment.id} className="hover:bg-white/[0.02] transition-colors">
-                                        <td className="px-6 py-4">
-                                            <div className="flex items-center gap-3">
-                                                <div
-                                                    className="w-3 h-3 rounded-full"
+                                    <tr key={payment.id} className="h-11 align-top transition-colors hover:bg-sys-hover lg:align-middle">
+                                        <td className={TD}>
+                                            <div className="flex items-start gap-2.5">
+                                                <span
+                                                    className="mt-1.5 h-2 w-2 shrink-0 rounded-full"
                                                     style={{ backgroundColor: payment.project_color || '#6366f1' }}
+                                                    aria-hidden
                                                 />
-                                                <span className="font-medium text-white/90">{payment.project_name}</span>
+                                                <div className="min-w-0">
+                                                    <button type="button" title="Editar pago" onClick={() => openEditModal(payment)} className="text-left font-medium text-sys-strong underline-offset-2 hover:underline [@media(pointer:coarse)]:py-1">
+                                                        {payment.project_name}
+                                                    </button>
+                                                    <div className="space-y-1 text-[12px] text-sys-dim lg:hidden">
+                                                        <p>
+                                                            {MONTHS[payment.month - 1]} {payment.year}
+                                                            {payment.payment_date
+                                                                ? ` · cobrado ${shortDate(payment.payment_date)}`
+                                                                : payment.expected_payment_date && <> · <span className={cn(late && "text-sys-danger")}>esperado {shortDate(payment.expected_payment_date)}</span></>}
+                                                        </p>
+                                                        {invoiceCell}
+                                                    </div>
+                                                </div>
                                             </div>
                                         </td>
-                                        <td className="px-6 py-4 text-white/60">
-                                            {MONTHS[payment.month - 1]} {payment.year}
+                                        <td className={cn(TD, "hidden whitespace-nowrap lg:table-cell")}>{MONTHS[payment.month - 1]} {payment.year}</td>
+                                        <td className={cn(TD, "hidden lg:table-cell")}><Status tone={statusConfig.tone}>{statusConfig.label}</Status></td>
+                                        <td
+                                            className={cn(TD, "hidden whitespace-nowrap tabular-nums lg:table-cell", late ? "text-sys-danger" : "text-sys-dim")}
+                                            title={late ? 'Pasó la fecha esperada y sigue sin cobrarse' : undefined}
+                                        >
+                                            {payment.expected_payment_date ? shortDate(payment.expected_payment_date) : '–'}
                                         </td>
-                                        <td className="px-6 py-4">
-                                            <span className={cn(
-                                                "font-medium",
-                                                payment.currency === 'USD' ? 'text-blue-400' : 'text-emerald-400'
-                                            )}>
+                                        <td className={cn(TD, "hidden whitespace-nowrap tabular-nums text-sys-dim lg:table-cell")}>
+                                            {payment.payment_date ? shortDate(payment.payment_date) : '–'}
+                                        </td>
+                                        <td className={cn(TD, "hidden lg:table-cell")}>{invoiceCell}</td>
+                                        <td className={cn(TD, "whitespace-nowrap text-right")}>
+                                            <span className={cn("font-medium tabular-nums", payment.status === 'cancelled' ? "text-sys-dim line-through" : "text-sys-strong")}>
                                                 {formatCurrency(payment.amount, payment.currency)}
                                             </span>
+                                            <Status tone={statusConfig.tone} className="mt-0.5 block lg:hidden">{statusConfig.label}</Status>
                                         </td>
-                                        <td className="px-6 py-4">
-                                            <span className={cn(
-                                                "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border",
-                                                statusConfig.color
-                                            )}>
-                                                <StatusIcon className="h-3 w-3" />
-                                                {statusConfig.label}
-                                            </span>
-                                        </td>
-                                        <td className="px-6 py-4 text-white/40 tabular-nums">
-                                            {payment.expected_payment_date || '-'}
-                                        </td>
-                                        <td className="px-6 py-4 text-white/40 tabular-nums">
-                                            {payment.payment_date || '-'}
-                                        </td>
-                                        <td className="px-6 py-4">
-                                            <InvoiceCell
-                                                payment={payment}
-                                                invoice={invoicesByPayment[payment.id] ?? null}
-                                                state={invoicesState}
-                                                onRetry={() => { setInvoicesState('loading'); void loadInvoices() }}
-                                                onOpen={() => setInvoiceTarget(payment)}
-                                            />
-                                        </td>
-                                        <td className="px-6 py-4 text-right">
-                                            <div className="flex items-center justify-end gap-1">
-                                                <button
-                                                    onClick={() => openEditModal(payment)}
-                                                    className="p-2 text-white/40 hover:text-white hover:bg-white/[0.05] rounded-lg transition-colors"
-                                                >
-                                                    <Edit2 className="h-4 w-4" />
-                                                </button>
-                                                <button
-                                                        onClick={() => handleDelete(payment)}
-                                                    aria-label="Eliminar pago"
-                                                        className="p-2 text-white/40 hover:text-red-400 hover:bg-red-400/10 rounded-lg transition-colors"
-                                                    >
-                                                        <Trash2 className="h-4 w-4" />
-                                                    </button>
+                                        <td className={cn(TD, "hidden py-1 lg:table-cell")}>
+                                            <div className="flex justify-end">
+                                                <IconButton label="Editar pago" onClick={() => openEditModal(payment)}><Pencil className="h-4 w-4" /></IconButton>
+                                                <IconButton label="Eliminar pago" onClick={() => handleDelete(payment)} className="hover:text-sys-danger"><Trash2 className="h-4 w-4" /></IconButton>
                                             </div>
                                         </td>
                                     </tr>
                                 )
-                            })
-                        )}
-                    </tbody>
-                </table>
+                            })}
+                        </tbody>
+                    </table>
+                )}
             </div>
+            {filteredPayments.length > 0 && (
+                <p className="mt-2 px-3 text-[12px] tabular-nums text-sys-dim">
+                    {count(filteredPayments.length)} en la lista
+                </p>
+            )}
 
             {invoiceTarget && (
                 <AccountingInvoiceDialog
@@ -477,248 +567,135 @@ export function AccountingPaymentsView({
                 />
             )}
 
-            {/* Modal */}
             {isModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-                    <div
-                        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-                        onClick={() => setIsModalOpen(false)}
-                    />
-                    <div className="relative bg-[#1a1a1a] w-full h-[100svh] sm:h-auto sm:max-w-lg p-4 sm:p-6 border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl shadow-2xl sm:max-h-[90vh] overflow-y-auto">
-                        <h2 className="text-xl font-bold text-white mb-6">
-                            {editingPayment ? 'Editar Pago' : 'Nuevo Pago'}
-                        </h2>
-
-                        <div className="space-y-4">
-                            {/* Cliente */}
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">Cliente *</label>
-                                <div className="grid grid-cols-2 gap-2 mb-3">
-                                    <button
-                                        type="button"
-                                        onClick={() => setFormClientMode('project')}
-                                        className={cn(
-                                            "px-3 py-2 rounded-lg text-sm font-medium border transition-colors",
-                                            formClientMode === 'project'
-                                                ? "bg-emerald-500/20 border-emerald-500 text-emerald-400"
-                                                : "bg-white/5 border-white/10 text-white/60 hover:bg-white/10"
-                                        )}
-                                    >
-                                        Cliente habitual
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setFormClientMode('occasional')}
-                                        className={cn(
-                                            "px-3 py-2 rounded-lg text-sm font-medium border transition-colors",
-                                            formClientMode === 'occasional'
-                                                ? "bg-emerald-500/20 border-emerald-500 text-emerald-400"
-                                                : "bg-white/5 border-white/10 text-white/60 hover:bg-white/10"
-                                        )}
-                                    >
-                                        Cliente ocasional
-                                    </button>
-                                </div>
-                                {formClientMode === 'project' ? (
-                                    <select
-                                        value={formProjectId}
-                                        onChange={(e) => setFormProjectId(e.target.value)}
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-emerald-500 transition-colors"
-                                    >
-                                        <option value="" className="bg-[#1a1a1a]">Seleccionar cliente...</option>
-                                        {flatProjects.map(p => (
-                                            <option key={p.id} value={p.id} className="bg-[#1a1a1a]">{p.nombre}</option>
-                                        ))}
-                                    </select>
-                                ) : (
-                                    <input
-                                        type="text"
-                                        value={formClientName}
-                                        onChange={(e) => setFormClientName(e.target.value)}
-                                        placeholder="Nombre del cliente ocasional"
-                                        autoFocus
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-emerald-500 transition-colors"
-                                    />
-                                )}
-                            </div>
-
-                            {/* Período */}
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-white/80 mb-2">Mes *</label>
-                                    <select
-                                        value={formMonth}
-                                        onChange={(e) => setFormMonth(parseInt(e.target.value))}
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-emerald-500"
-                                    >
-                                        {MONTHS.map((month, idx) => (
-                                            <option key={idx} value={idx + 1} className="bg-[#1a1a1a]">{month}</option>
-                                        ))}
-                                    </select>
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-white/80 mb-2">Año *</label>
-                                    <input
-                                        type="number"
-                                        value={Number.isNaN(formYear) ? "" : formYear}
-                                        onChange={(e) => setFormYear(parseInt(e.target.value))}
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-emerald-500"
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Monto y Moneda */}
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-white/80 mb-2">Monto *</label>
-                                    <MoneyInput
-                                        currency={formCurrency}
-                                        value={formAmount}
-                                        onValueChange={setFormAmount}
-                                        placeholder="0,00"
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-emerald-500"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-white/80 mb-2">Moneda</label>
-                                    <div className="flex gap-2">
-                                        {(['ARS', 'USD'] as Currency[]).map((curr) => (
-                                            <button
-                                                key={curr}
-                                                type="button"
-                                                onClick={() => setFormCurrency(curr)}
-                                                className={cn(
-                                                    "flex-1 px-3 py-3 rounded-lg text-sm font-medium border transition-colors",
-                                                    formCurrency === curr
-                                                        ? curr === 'USD' ? "bg-blue-500/20 border-blue-500 text-blue-400" : "bg-emerald-500/20 border-emerald-500 text-emerald-400"
-                                                        : "bg-white/5 border-white/10 text-white/60 hover:bg-white/10"
-                                                )}
-                                            >
-                                                {curr}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Estado */}
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">Estado</label>
-                                <div className="grid grid-cols-4 gap-2">
-                                    {(Object.keys(STATUS_CONFIG) as PaymentStatus[]).map((status) => (
-                                        <button
-                                            key={status}
-                                            type="button"
-                                            onClick={() => setFormStatus(status)}
-                                            className={cn(
-                                                "px-3 py-2 rounded-lg text-xs font-medium border transition-colors",
-                                                formStatus === status
-                                                    ? STATUS_CONFIG[status].color
-                                                    : "bg-white/5 border-white/10 text-white/60 hover:bg-white/10"
-                                            )}
-                                        >
-                                            {STATUS_CONFIG[status].label}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {/* Fechas */}
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-white/80 mb-2">Fecha Esperada</label>
-                                    <input
-                                        type="date"
-                                        value={formExpectedDate}
-                                        onChange={(e) => setFormExpectedDate(e.target.value)}
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-emerald-500"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-white/80 mb-2">Fecha de Pago</label>
-                                    <input
-                                        type="date"
-                                        value={formPaymentDate}
-                                        onChange={(e) => setFormPaymentDate(e.target.value)}
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-emerald-500"
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Método e Invoice */}
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-white/80 mb-2">Método de Pago</label>
-                                    <input
-                                        type="text"
-                                        value={formPaymentMethod}
-                                        onChange={(e) => setFormPaymentMethod(e.target.value)}
-                                        placeholder="Ej: Transferencia"
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-emerald-500"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-white/80 mb-2">Nº Factura</label>
-                                    <input
-                                        type="text"
-                                        value={formInvoiceNumber}
-                                        onChange={(e) => setFormInvoiceNumber(e.target.value)}
-                                        placeholder="Ej: FA-00123"
-                                        className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-emerald-500"
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Cuenta destino */}
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">Cuenta destino</label>
-                                <select
-                                    value={formAccountId}
-                                    onChange={(e) => setFormAccountId(e.target.value)}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-emerald-500 transition-colors"
-                                >
-                                    <option value="" className="bg-[#1a1a1a]">Sin asignar</option>
-                                    {compatibleAccounts.map(acc => (
-                                        <option key={acc.id} value={acc.id} className="bg-[#1a1a1a]">
-                                            {acc.name} ({acc.currency})
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            {/* Notas */}
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">Notas</label>
-                                <textarea
-                                    value={formNotes}
-                                    onChange={(e) => setFormNotes(e.target.value)}
-                                    placeholder="Notas adicionales..."
-                                    rows={3}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-emerald-500 resize-none"
+                <Modal
+                    title={editingPayment ? 'Editar pago' : 'Nuevo pago'}
+                    onClose={() => setIsModalOpen(false)}
+                    footer={<>
+                        {editingPayment && (
+                            <Button
+                                variant="danger"
+                                className="mr-auto"
+                                onClick={async () => { if (await handleDelete(editingPayment)) setIsModalOpen(false) }}
+                            >
+                                Eliminar
+                            </Button>
+                        )}
+                        <Button variant="ghost" onClick={() => setIsModalOpen(false)}>Cancelar</Button>
+                        <Button
+                            variant="primary"
+                            onClick={handleSubmit}
+                            loading={isSubmitting}
+                            disabled={(formClientMode === 'project' ? !formProjectId : !formClientName.trim()) || (parseMoney(formAmount) ?? 0) <= 0 || !Number.isInteger(formYear) || formYear < 2020 || formYear > 2100}
+                        >
+                            {editingPayment ? "Guardar cambios" : "Crear pago"}
+                        </Button>
+                    </>}
+                >
+                    <div className="space-y-4">
+                        <div>
+                            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[12px] text-sys-dim">Cliente</span>
+                                <Segmented
+                                    label="Tipo de cliente"
+                                    items={[{ id: 'project', label: 'Habitual' }, { id: 'occasional', label: 'Ocasional' }]}
+                                    value={formClientMode}
+                                    onChange={setFormClientMode}
                                 />
                             </div>
-
-                            {/* Submit */}
-                            <button
-                                onClick={handleSubmit}
-                                disabled={(formClientMode === 'project' ? !formProjectId : !formClientName.trim()) || (parseMoney(formAmount) ?? 0) <= 0 || !Number.isInteger(formYear) || formYear < 2020 || formYear > 2100 || isSubmitting}
-                                className="w-full mt-2 px-4 py-3 bg-emerald-500 text-white font-medium rounded-lg hover:bg-emerald-600 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-                            >
-                                {isSubmitting ? (
-                                    <Loader2 className="h-5 w-5 animate-spin" />
-                                ) : (
-                                    editingPayment ? "Guardar Cambios" : "Crear Pago"
-                                )}
-                            </button>
+                            {formClientMode === 'project' ? (
+                                <select data-autofocus aria-label="Cliente habitual" value={formProjectId} onChange={(e) => setFormProjectId(e.target.value)} className={INPUT}>
+                                    <option value="">Elegí un cliente</option>
+                                    {flatProjects.map(p => (
+                                        <option key={p.id} value={p.id}>{p.nombre}</option>
+                                    ))}
+                                </select>
+                            ) : (
+                                <input
+                                    type="text"
+                                    aria-label="Cliente ocasional"
+                                    value={formClientName}
+                                    onChange={(e) => setFormClientName(e.target.value)}
+                                    placeholder="Nombre del cliente"
+                                    autoFocus
+                                    className={INPUT}
+                                />
+                            )}
                         </div>
+
+                        <div className="flex items-start gap-3">
+                            <Field label="Monto" className="min-w-0 flex-1">
+                                <MoneyInput currency={formCurrency} value={formAmount} onValueChange={setFormAmount} placeholder="0,00" />
+                            </Field>
+                            <div>
+                                <span className="mb-1.5 block text-[12px] text-sys-dim">Moneda</span>
+                                <Segmented label="Moneda" items={[{ id: 'ARS', label: 'ARS' }, { id: 'USD', label: 'USD' }]} value={formCurrency} onChange={setFormCurrency} />
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <Field label="Mes">
+                                <select value={formMonth} onChange={(e) => setFormMonth(parseInt(e.target.value))} className={INPUT}>
+                                    {MONTHS.map((month, idx) => (
+                                        <option key={idx} value={idx + 1}>{month}</option>
+                                    ))}
+                                </select>
+                            </Field>
+                            <Field label="Año">
+                                <input type="number" value={Number.isNaN(formYear) ? "" : formYear} onChange={(e) => setFormYear(parseInt(e.target.value))} className={INPUT} />
+                            </Field>
+                        </div>
+
+                        <div>
+                            <span className="mb-1.5 block text-[12px] text-sys-dim">Estado</span>
+                            <Segmented
+                                label="Estado"
+                                items={(Object.keys(STATUS_CONFIG) as PaymentStatus[]).map((status) => ({ id: status, label: STATUS_CONFIG[status].label }))}
+                                value={formStatus}
+                                onChange={setFormStatus}
+                                className="max-w-full overflow-x-auto"
+                            />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <Field label="Fecha esperada" className="min-w-0">
+                                <input type="date" value={formExpectedDate} onChange={(e) => setFormExpectedDate(e.target.value)} className={INPUT} />
+                            </Field>
+                            <Field label="Fecha de pago" className="min-w-0">
+                                <input type="date" value={formPaymentDate} onChange={(e) => setFormPaymentDate(e.target.value)} className={INPUT} />
+                            </Field>
+                        </div>
+
+                        <Field label="Cuenta destino">
+                            <select value={formAccountId} onChange={(e) => setFormAccountId(e.target.value)} className={INPUT}>
+                                <option value="">Sin asignar</option>
+                                {compatibleAccounts.map(acc => (
+                                    <option key={acc.id} value={acc.id}>
+                                        {acc.name} ({acc.currency})
+                                    </option>
+                                ))}
+                            </select>
+                        </Field>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <Field label="Método de pago">
+                                <input type="text" value={formPaymentMethod} onChange={(e) => setFormPaymentMethod(e.target.value)} placeholder="Ej: Transferencia" className={INPUT} />
+                            </Field>
+                            <Field label="N.º de factura">
+                                <input type="text" value={formInvoiceNumber} onChange={(e) => setFormInvoiceNumber(e.target.value)} placeholder="Ej: FA-00123" className={INPUT} />
+                            </Field>
+                        </div>
+
+                        <Field label="Notas">
+                            <textarea value={formNotes} onChange={(e) => setFormNotes(e.target.value)} rows={3} className={cn(INPUT, "resize-none")} />
+                        </Field>
                     </div>
-                </div>
+                </Modal>
             )}
-        </div>
+        </Page>
     )
 }
 
-// Helper to flatten project tree
 function InvoiceCell({
     payment,
     invoice,
@@ -738,47 +715,44 @@ function InvoiceCell({
         return (
             <button
                 onClick={onOpen}
-                className="text-left text-white/60 hover:text-white underline-offset-2 hover:underline tabular-nums"
+                className="whitespace-nowrap text-left tabular-nums text-sys-soft underline-offset-2 hover:text-sys-strong hover:underline [@media(pointer:coarse)]:min-h-10"
                 title={credited ? "Anulada por nota de crédito" : invoice.cae ? `CAE ${invoice.cae} · vence ${invoice.cae_expiry}` : undefined}
             >
-                <span className={cn(credited && "line-through text-white/40")}>{formatVoucherNumber(invoice)}</span>
-                {credited && <span className="ml-1.5 text-xs text-white/40 no-underline">anulada</span>}
-                {invoice.environment === "test" && <span className="ml-1.5 text-xs text-white/30">prueba</span>}
+                <span className={cn(credited && "line-through text-sys-dim")}>{formatVoucherNumber(invoice)}</span>
+                {credited && <span className="ml-1.5 text-[12px] text-sys-dim no-underline">anulada</span>}
+                {invoice.environment === "test" && <span className="ml-1.5 text-[12px] text-sys-dim">prueba</span>}
             </button>
         )
     }
     if (invoice?.status === "conflict") {
-        return <span className="text-xs text-red-400" title={invoice.last_error ?? undefined}>Revisar en ARCA</span>
+        return <span className="text-[12px] text-sys-danger" title={invoice.last_error ?? undefined}>Revisar en ARCA</span>
     }
     if (invoice && (invoice.status === "pending" || invoice.status === "indeterminate")) {
         return (
-            <button onClick={onOpen} className="text-xs text-amber-400 hover:text-amber-300">
+            <button onClick={onOpen} className="text-left text-[12px] text-sys-warn underline-offset-2 hover:underline [@media(pointer:coarse)]:min-h-10">
                 Sin confirmar · reintentar
             </button>
         )
     }
     // Un número cargado a mano sigue siendo válido: no se ofrece emitir otra.
     if (payment.invoice_number) {
-        return <span className="text-white/60 tabular-nums">{payment.invoice_number}</span>
+        return <span className="text-sys-soft tabular-nums">{payment.invoice_number}</span>
     }
     if (payment.status !== "paid" || payment.currency !== "ARS") {
-        return <span className="text-white/20">-</span>
+        return <span className="hidden text-sys-dim lg:inline">–</span>
     }
-    if (state === 'loading') return <span className="text-xs text-white/30">Consultando…</span>
+    if (state === 'loading') return <span className="text-[12px] text-sys-dim">Consultando…</span>
     if (state === 'error') {
         return (
-            <button onClick={onRetry} className="text-left text-xs text-amber-400 hover:text-amber-300">
+            <button onClick={onRetry} className="text-left text-[12px] text-sys-warn underline-offset-2 hover:underline [@media(pointer:coarse)]:min-h-10">
                 No se pudo consultar · reintentar
             </button>
         )
     }
     return (
-        <button
-            onClick={onOpen}
-            className="text-xs text-white/50 hover:text-white border border-white/10 hover:border-white/20 rounded-md px-2 py-1 transition-colors"
-        >
-            Emitir
-        </button>
+        <Button onClick={onOpen} className="h-7 px-2 text-[12px]">
+            Emitir<span className="lg:hidden"> factura</span>
+        </Button>
     )
 }
 

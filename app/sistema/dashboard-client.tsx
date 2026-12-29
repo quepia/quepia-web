@@ -2,8 +2,8 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import dynamic from "next/dynamic"
+import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { motion } from "framer-motion"
 import { AppSidebar } from "@/components/sistema/quepia/app-sidebar"
 import { TopHeader } from "@/components/sistema/quepia/top-header"
 import { useAuth, useProjects, useAllTasks, useAllCalendarEvents, useSistemaUsers, useProjectTemplates, useClientBrief, useNotifications } from "@/lib/sistema/hooks"
@@ -12,6 +12,7 @@ import type { TaskWithProject } from "@/lib/sistema/hooks/useAllTasks"
 import type { SistemaNotification } from "@/lib/sistema/hooks/useNotifications"
 import { Loader2 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { Button, Loading } from "@/components/sistema/ui"
 import { getLocalDateKey, getTaskDeadlineDateKey, shiftDateKey, toTaskDeadlineTimestamp, formatRelativeDateKey } from "@/lib/sistema/task-deadlines"
 import { notifyTaskAssignment } from "@/lib/sistema/actions/notifications"
 import { resolveDashboardRoute, VIEW_LABELS } from "@/lib/sistema/navigation"
@@ -63,15 +64,22 @@ const DOCS_SECTION_BY_VIEW: Record<string, string> = {
     docs: "inicio",
 }
 
+/** Pantallas previas al sistema: carga, sesión y configuración. */
+const FullScreen = ({ children }: { children: React.ReactNode }) => (
+    <main className="flex min-h-[100svh] items-center justify-center bg-[#0a0a0a] px-6">
+        <div className="w-full max-w-sm">{children}</div>
+    </main>
+)
+
 const ViewFallback = () => (
-    <div className="flex flex-1 items-center justify-center p-6 text-white/50">
+    <div className="flex flex-1 items-center justify-center p-6 text-sys-dim">
         <Loader2 className="h-5 w-5 animate-spin" />
     </div>
 )
 
 const ModalFallback = () => (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-        <Loader2 className="h-6 w-6 animate-spin text-white/70" />
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+        <Loader2 className="h-6 w-6 animate-spin text-sys-soft" />
     </div>
 )
 
@@ -178,7 +186,7 @@ const MonthlyBackupsView = dynamic(
 
 const PublicationsModule = dynamic(
     () => import("@/components/sistema/social/publications-module").then((mod) => mod.PublicationsModule),
-    { loading: () => <div className="p-6 text-white/50">Cargando publicaciones…</div> },
+    { loading: () => <div className="p-6 text-sys-dim">Cargando publicaciones…</div> },
 )
 
 const SocialModule = dynamic(
@@ -918,306 +926,65 @@ export default function DashboardPage({
         handleProjectWorkspaceSectionChange,
     ])
 
-    // Show loading while checking auth
     if (authLoading) {
-        return (
-            <div className="flex h-screen items-center justify-center bg-[#0a0a0a] relative overflow-hidden">
-                {/* Subtle gradient background */}
-                <div className="absolute inset-0">
-                    <div
-                        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px]"
-                        style={{
-                            background: 'radial-gradient(circle, rgba(42,231,228,0.08) 0%, transparent 60%)',
-                            filter: 'blur(40px)',
-                        }}
-                    />
-                </div>
-
-                <motion.div
-                    className="relative z-10 flex flex-col items-center gap-4"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    transition={{ duration: 0.5 }}
-                >
-                    <motion.div
-                        className="w-12 h-12 border-2 border-quepia-cyan/20 border-t-quepia-cyan rounded-full"
-                        animate={{ rotate: 360 }}
-                        transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
-                    />
-                    <span className="text-white/40 text-sm">Cargando...</span>
-                </motion.div>
-            </div>
-        )
+        return <FullScreen><Loading /></FullScreen>
     }
 
     if (authError) {
         return (
-            <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#0a0a0a] px-6 text-center" role="alert">
-                <p className="text-white/80">{authError}</p>
-                <button type="button" onClick={() => { void retryAuth() }} className="rounded-lg border border-white/20 px-4 py-2 text-white hover:bg-white/10">
-                    Volver a intentar
-                </button>
-                <button type="button" onClick={() => { void signOut() }} className="text-sm text-white/50 hover:text-white">
-                    Volver a iniciar sesión
-                </button>
-            </div>
+            <FullScreen>
+                <div role="alert">
+                    <h1 className="text-xl font-semibold text-sys-strong">No pudimos abrir tu sesión</h1>
+                    <p className="mt-2 text-[13px] text-sys-soft">{authError}</p>
+                    <div className="mt-6 flex flex-wrap gap-2">
+                        <Button variant="primary" onClick={() => { void retryAuth() }}>Volver a intentar</Button>
+                        <Button onClick={() => { void signOut() }}>Volver a iniciar sesión</Button>
+                    </div>
+                </div>
+            </FullScreen>
         )
     }
 
-    // Redirect to login if not authenticated
     if (!isAuthenticated) {
         return (
-            <div className="flex h-screen items-center justify-center px-4 relative overflow-hidden bg-[#0a0a0a]">
-                {/* Animated background */}
-                <div className="absolute inset-0">
-                    <motion.div
-                        className="absolute top-1/4 left-1/4 w-[500px] h-[500px] rounded-full"
-                        style={{
-                            background: 'radial-gradient(circle, rgba(42,231,228,0.12) 0%, transparent 70%)',
-                            filter: 'blur(60px)',
-                        }}
-                        animate={{
-                            scale: [1, 1.2, 1],
-                            x: [0, 50, 0],
-                            y: [0, -30, 0],
-                        }}
-                        transition={{
-                            duration: 15,
-                            repeat: Infinity,
-                            ease: 'easeInOut',
-                        }}
-                    />
-                    <motion.div
-                        className="absolute bottom-1/4 right-1/4 w-[400px] h-[400px] rounded-full"
-                        style={{
-                            background: 'radial-gradient(circle, rgba(136,16,120,0.12) 0%, transparent 70%)',
-                            filter: 'blur(60px)',
-                        }}
-                        animate={{
-                            scale: [1, 1.3, 1],
-                            x: [0, -40, 0],
-                            y: [0, 40, 0],
-                        }}
-                        transition={{
-                            duration: 18,
-                            repeat: Infinity,
-                            ease: 'easeInOut',
-                        }}
-                    />
+            <FullScreen>
+                <h1 className="text-xl font-semibold text-sys-strong">Sistema de gestión de Quepia</h1>
+                <p className="mt-2 text-[13px] text-sys-soft">Para entrar necesitás una cuenta del equipo.</p>
+                <div className="mt-6 flex flex-wrap items-center gap-2">
+                    <Button variant="primary" onClick={() => router.push("/auth/login?redirect=/sistema")}>Iniciar sesión</Button>
+                    <Link href="/" className="inline-flex h-8 items-center rounded-md px-3 text-[13px] text-sys-soft hover:bg-sys-line/60 hover:text-sys-strong [@media(pointer:coarse)]:h-10">Volver al sitio</Link>
                 </div>
-
-                {/* Content */}
-                <motion.div
-                    initial={{ opacity: 0, y: 30 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-                    className="relative z-10 w-full max-w-md"
-                >
-                    <div className="relative">
-                        {/* Glow effect */}
-                        <div className="absolute -inset-px bg-gradient-to-b from-white/10 to-transparent rounded-2xl blur-sm" />
-
-                        <div className="relative liquid-glass p-8 md:p-12">
-                            {/* Header */}
-                            <motion.div
-                                initial={{ opacity: 0, y: 20 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{ delay: 0.2, duration: 0.6 }}
-                                className="text-center mb-10"
-                            >
-                                {/* Icon */}
-                                <motion.div
-                                    className="w-16 h-16 mx-auto mb-6 rounded-2xl bg-gradient-to-br from-quepia-purple/20 to-quepia-cyan/20 flex items-center justify-center"
-                                    whileHover={{ scale: 1.05, rotate: -5 }}
-                                    transition={{ type: 'spring', stiffness: 400 }}
-                                >
-                                    <svg className="w-8 h-8 text-quepia-cyan" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                                    </svg>
-                                </motion.div>
-
-                                <h1 className="font-display text-3xl md:text-4xl font-light text-white mb-3">
-                                    Sistema de <span className="text-white/60">Gestión</span>
-                                </h1>
-                                <p className="text-white/50 text-sm">
-                                    Acceso restringido a personal autorizado
-                                </p>
-                            </motion.div>
-
-                            {/* Login Button */}
-                            <motion.button
-                                initial={{ opacity: 0, y: 20 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{ delay: 0.4, duration: 0.6 }}
-                                onClick={() => router.push("/auth/login?redirect=/sistema")}
-                                className="group w-full relative overflow-hidden"
-                                whileHover={{ scale: 1.02 }}
-                                whileTap={{ scale: 0.98 }}
-                            >
-                                <div className="absolute inset-0 bg-gradient-to-r from-quepia-cyan to-quepia-purple rounded-xl opacity-80 group-hover:opacity-100 transition-opacity" />
-                                <div className="relative flex items-center justify-center gap-2 px-6 py-4 rounded-xl">
-                                    <span className="text-white font-medium">Iniciar Sesión</span>
-                                    <svg
-                                        className="w-4 h-4 text-white transition-transform group-hover:translate-x-1"
-                                        fill="none"
-                                        viewBox="0 0 24 24"
-                                        stroke="currentColor"
-                                    >
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
-                                    </svg>
-                                </div>
-                            </motion.button>
-
-                            {/* Divider */}
-                            <motion.div
-                                initial={{ opacity: 0 }}
-                                animate={{ opacity: 1 }}
-                                transition={{ delay: 0.5 }}
-                                className="flex items-center gap-4 my-8"
-                            >
-                                <div className="flex-1 h-px bg-white/10" />
-                                <span className="text-white/30 text-xs uppercase tracking-wider">o</span>
-                                <div className="flex-1 h-px bg-white/10" />
-                            </motion.div>
-
-                            {/* Back link */}
-                            <motion.a
-                                href="/"
-                                initial={{ opacity: 0 }}
-                                animate={{ opacity: 1 }}
-                                transition={{ delay: 0.6 }}
-                                className="flex items-center justify-center gap-2 text-white/40 hover:text-white text-sm transition-colors group"
-                            >
-                                <svg
-                                    className="w-4 h-4 transition-transform group-hover:-translate-x-1"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                    stroke="currentColor"
-                                >
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-                                </svg>
-                                Volver al sitio
-                            </motion.a>
-                        </div>
-                    </div>
-                </motion.div>
-            </div>
+            </FullScreen>
         )
     }
 
-    // Show database setup instructions if tables don't exist
+    // Faltan las tablas en la base: solo pasa al instalar.
     if (!tablesExist) {
         return (
-            <div className="flex h-screen items-center justify-center px-4 relative overflow-hidden bg-[#0a0a0a]">
-                {/* Animated background */}
-                <div className="absolute inset-0">
-                    <motion.div
-                        className="absolute top-1/4 left-1/4 w-[500px] h-[500px] rounded-full"
-                        style={{
-                            background: 'radial-gradient(circle, rgba(234,179,8,0.08) 0%, transparent 70%)',
-                            filter: 'blur(60px)',
-                        }}
-                        animate={{
-                            scale: [1, 1.1, 1],
-                        }}
-                        transition={{
-                            duration: 8,
-                            repeat: Infinity,
-                            ease: 'easeInOut',
-                        }}
-                    />
-                </div>
-
-                <motion.div
-                    initial={{ opacity: 0, y: 30 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-                    className="relative z-10 w-full max-w-lg"
-                >
-                    <div className="relative">
-                        {/* Glow effect */}
-                        <div className="absolute -inset-px bg-gradient-to-b from-yellow-500/20 to-transparent rounded-2xl blur-sm" />
-
-                        <div className="relative liquid-glass p-8 md:p-10">
-                            {/* Icon */}
-                            <motion.div
-                                initial={{ opacity: 0, scale: 0.8 }}
-                                animate={{ opacity: 1, scale: 1 }}
-                                transition={{ delay: 0.2 }}
-                                className="w-16 h-16 rounded-2xl bg-gradient-to-br from-yellow-500/20 to-orange-500/20 flex items-center justify-center mx-auto mb-6"
-                            >
-                                <svg className="w-8 h-8 text-yellow-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                                </svg>
-                            </motion.div>
-
-                            <motion.h1
-                                initial={{ opacity: 0, y: 10 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{ delay: 0.3 }}
-                                className="font-display text-2xl md:text-3xl font-light text-white mb-3 text-center"
-                            >
-                                Configuración <span className="text-yellow-500">Requerida</span>
-                            </motion.h1>
-
-                            <motion.p
-                                initial={{ opacity: 0 }}
-                                animate={{ opacity: 1 }}
-                                transition={{ delay: 0.4 }}
-                                className="text-white/50 text-center mb-8"
-                            >
-                                Las tablas del sistema no están configuradas en la base de datos.
-                            </motion.p>
-
-                            <motion.div
-                                initial={{ opacity: 0, y: 10 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{ delay: 0.5 }}
-                                className="bg-white/[0.03] border border-white/10 rounded-xl p-5 mb-6"
-                            >
-                                <p className="text-sm text-white/70 mb-4 font-medium">Para configurar el sistema:</p>
-                                <ol className="text-sm text-white/50 space-y-3 list-decimal list-inside">
-                                    <li>Ve al panel de Supabase → SQL Editor</li>
-                                    <li>Ejecuta <code className="text-quepia-cyan bg-white/5 px-1.5 py-0.5 rounded text-xs">001_sistema_tables.sql</code></li>
-                                    <li>Ejecuta <code className="text-quepia-cyan bg-white/5 px-1.5 py-0.5 rounded text-xs">002_calendar_client_access.sql</code></li>
-                                    <li>Recarga esta página</li>
-                                </ol>
-                            </motion.div>
-
-                            <motion.button
-                                initial={{ opacity: 0, y: 10 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{ delay: 0.6 }}
-                                onClick={() => window.location.reload()}
-                                whileHover={{ scale: 1.02 }}
-                                whileTap={{ scale: 0.98 }}
-                                className="w-full relative overflow-hidden group"
-                            >
-                                <div className="absolute inset-0 bg-gradient-to-r from-quepia-cyan to-quepia-purple rounded-xl opacity-80 group-hover:opacity-100 transition-opacity" />
-                                <div className="relative flex items-center justify-center gap-2 px-6 py-4 rounded-xl">
-                                    <svg className="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                                    </svg>
-                                    <span className="text-white font-medium">Recargar Página</span>
-                                </div>
-                            </motion.button>
-                        </div>
-                    </div>
-                </motion.div>
-            </div>
+            <FullScreen>
+                <h1 className="text-xl font-semibold text-sys-strong">Falta configurar la base de datos</h1>
+                <p className="mt-2 text-[13px] text-sys-soft">Las tablas del sistema todavía no existen. Para crearlas:</p>
+                <ol className="mt-4 list-inside list-decimal space-y-2 text-[13px] text-sys-soft">
+                    <li>Abrí el panel de Supabase y entrá a SQL Editor.</li>
+                    <li>Ejecutá <code className="text-sys-strong">001_sistema_tables.sql</code>.</li>
+                    <li>Ejecutá <code className="text-sys-strong">002_calendar_client_access.sql</code>.</li>
+                    <li>Recargá esta página.</li>
+                </ol>
+                <Button variant="primary" className="mt-6" onClick={() => window.location.reload()}>Recargar página</Button>
+            </FullScreen>
         )
     }
 
     return (
-        <div className="flex h-[100svh] min-h-[100svh] overflow-hidden bg-[#0a0a0a] bg-[radial-gradient(circle_at_top,rgba(42,231,228,0.08),transparent_45%)]">
+        <div className="flex h-[100svh] min-h-[100svh] overflow-hidden bg-[#0a0a0a]">
             {/* Settings Modal */}
             {showSettingsModal && user?.id && (
                 <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
                     <div
-                        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
+                        className="absolute inset-0 bg-black/60"
                         onClick={closeSettings}
                     />
-                    <div ref={settingsDialogRef} role="dialog" aria-modal="true" aria-label="Ajustes" className="relative z-10 h-[100svh] w-full overflow-y-auto rounded-t-2xl sm:h-auto sm:max-w-md sm:rounded-2xl">
+                    <div ref={settingsDialogRef} role="dialog" aria-modal="true" aria-label="Ajustes" className="relative z-10 h-[100svh] w-full overflow-y-auto rounded-t-lg sm:h-auto sm:max-w-md sm:rounded-lg">
                         <NotificationSettings
                             userId={user.id}
                             onClose={closeSettings}
@@ -1258,7 +1025,7 @@ export default function DashboardPage({
             {
                 isMobileSidebarOpen && (
                     <div
-                        className="fixed inset-0 bg-black/50 z-40 md:hidden backdrop-blur-sm"
+                        className="fixed inset-0 bg-black/60 z-40 md:hidden"
                         onClick={closeMobileSidebar}
                     />
                 )
@@ -1287,8 +1054,6 @@ export default function DashboardPage({
                 onManageMembers={(projectId) => setMembersProjectId(projectId)}
                 onSignOut={signOut}
                 onOpenSettings={handleOpenSettings}
-                onOpenNotifications={openNotificationsPanel}
-                unreadNotifications={unreadNotificationsCount}
                 projects={projects}
                 projectsLoading={projectsLoading}
                 onClose={closeMobileSidebar}
@@ -1318,16 +1083,16 @@ export default function DashboardPage({
 
                 {/* Content Area */}
                 {isTaskView && allTasksError && allTasks.length > 0 && (
-                    <div role="alert" className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-2 text-xs text-white/70">
+                    <div role="alert" className="flex items-center justify-between gap-3 border-b border-sys-line px-4 py-2 text-xs text-sys-soft">
                         <span>Estás viendo las tareas de la última carga: no se pudieron actualizar. {allTasksError}</span>
-                        <button onClick={() => void refreshAllTasks()} className="min-h-9 shrink-0 rounded-md px-2 text-quepia-cyan hover:bg-white/[0.06]">Reintentar</button>
+                        <button onClick={() => void refreshAllTasks()} className="min-h-9 shrink-0 rounded-md px-2 text-sys-accent hover:bg-sys-line/60">Reintentar</button>
                     </div>
                 )}
                 {!isTaskView || allTasks.length > 0 || (!allTasksLoading && !allTasksError) ? content
                     : allTasksError ? (
-                        <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-sm text-white/60">
+                        <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-sm text-sys-soft">
                             <p>No se pudieron cargar las tareas. {allTasksError}</p>
-                            <button onClick={() => void refreshAllTasks()} className="min-h-10 rounded-lg border border-white/[0.12] px-4 text-white/80 hover:bg-white/[0.06]">Reintentar</button>
+                            <button onClick={() => void refreshAllTasks()} className="min-h-10 rounded-lg border border-sys-line px-4 text-sys-strong hover:bg-sys-line/60">Reintentar</button>
                         </div>
                     ) : <ViewFallback />}
             </div>

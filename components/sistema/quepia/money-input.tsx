@@ -2,6 +2,7 @@
 
 import { cn } from "@/lib/sistema/utils"
 import { formatMoney, parseMoney } from "@/lib/sistema/money"
+import { INPUT } from "../ui"
 
 interface MoneyInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "type"> {
     value: string
@@ -29,12 +30,12 @@ export function MoneyInput({ value, onValueChange, currency, className, ...props
                 value={value}
                 onChange={(event) => onValueChange(event.target.value)}
                 aria-invalid={invalid || undefined}
-                className={cn(className, invalid && "border-red-500/60")}
+                className={cn(INPUT, "tabular-nums", className, invalid && "border-sys-danger focus:border-sys-danger")}
             />
             {invalid ? (
-                <p className="mt-1 text-xs text-red-300">Escribilo como 150.000 o 150.000,50.</p>
+                <p className="mt-1 text-[12px] text-sys-danger">Escribilo como 150.000 o 150.000,50.</p>
             ) : showReading ? (
-                <p className="mt-1 text-xs text-white/50 tabular-nums">
+                <p className="mt-1 text-[12px] tabular-nums text-sys-dim">
                     = {currency ? formatMoney(amount, currency) : amount.toLocaleString("es-AR", { maximumFractionDigits: 6 })}
                 </p>
             ) : null}

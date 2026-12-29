@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
-import { AlertTriangle, CheckCircle2, X } from "lucide-react"
+import { X } from "lucide-react"
 import { useDialog } from "@/lib/sistema/hooks/useDialog"
 import { cn } from "@/lib/sistema/utils"
 
@@ -27,9 +27,9 @@ interface ConfirmContextValue {
 const ConfirmContext = createContext<ConfirmContextValue | null>(null)
 
 const TONE_STYLES: Record<ConfirmTone, string> = {
-    default: "bg-white/10 text-white hover:bg-white/20",
-    danger: "bg-red-500/80 text-white hover:bg-red-500",
-    success: "bg-emerald-500/80 text-white hover:bg-emerald-500",
+    default: "bg-sys-accent text-sys-on hover:opacity-90",
+    danger: "bg-sys-danger text-sys-column hover:opacity-90",
+    success: "bg-sys-accent text-sys-on hover:opacity-90",
 }
 
 export function ConfirmProvider({ children }: { children: React.ReactNode }) {
@@ -79,7 +79,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
             {isMounted && state.open && createPortal(
                 <div className="fixed inset-0 z-[130] flex items-center justify-center p-4">
                     <div
-                        className="absolute inset-0 bg-black/75 backdrop-blur-sm"
+                        className="absolute inset-0 bg-black/60"
                         onClick={() => close(false)}
                     />
                     <div
@@ -88,25 +88,20 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                         aria-modal="true"
                         aria-labelledby="confirm-title"
                         aria-describedby={state.description ? "confirm-description" : undefined}
-                        className="relative z-10 w-full max-w-md rounded-2xl border border-white/10 bg-[#111]/95 p-5 shadow-2xl"
+                        className="relative z-10 w-full max-w-md rounded-lg border border-sys-line bg-sys-panel p-5 shadow-2xl"
                     >
                         <button
                             onClick={() => close(false)}
-                            className="absolute right-3 top-3 rounded p-1 text-white/40 transition-colors hover:bg-white/10 hover:text-white"
+                            className="absolute right-3 top-3 rounded p-1 text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-strong"
                             aria-label="Cerrar"
                         >
                             <X className="h-4 w-4" />
                         </button>
-                        <div className="mb-4 flex items-start gap-2.5 pr-8">
-                            {state.tone === "success" ? (
-                                <CheckCircle2 className="mt-0.5 h-5 w-5 text-emerald-400" />
-                            ) : (
-                                <AlertTriangle className={cn("mt-0.5 h-5 w-5", state.tone === "danger" ? "text-red-400" : "text-amber-400")} />
-                            )}
+                        <div className="mb-5 pr-8">
                             <div>
-                                <h3 id="confirm-title" className="text-base font-semibold text-white">{state.title}</h3>
+                                <h3 id="confirm-title" className="text-[15px] font-semibold text-sys-strong">{state.title}</h3>
                                 {state.description && (
-                                    <p id="confirm-description" className="mt-1 whitespace-pre-line text-sm text-white/60">{state.description}</p>
+                                    <p id="confirm-description" className="mt-2 whitespace-pre-line text-[13px] leading-relaxed text-sys-soft">{state.description}</p>
                                 )}
                             </div>
                         </div>
@@ -114,7 +109,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                             <button
                                 data-autofocus={state.tone === "danger" ? true : undefined}
                                 onClick={() => close(false)}
-                                className="min-h-10 rounded-xl px-3 py-2 text-sm text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+                                className="h-8 rounded-md px-3 text-[13px] text-sys-soft [@media(pointer:coarse)]:h-10 transition-colors hover:bg-sys-line/60 hover:text-sys-strong"
                             >
                                 {state.cancelText}
                             </button>
@@ -122,7 +117,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                                 onClick={() => close(true)}
                                 data-autofocus={state.tone === "danger" ? undefined : true}
                                 className={cn(
-                                    "min-h-10 rounded-xl px-3 py-2 text-sm font-semibold transition-colors",
+                                    "h-8 rounded-md px-3 text-[13px] font-medium transition-[background-color,opacity] [@media(pointer:coarse)]:h-10",
                                     TONE_STYLES[state.tone || "default"]
                                 )}
                             >

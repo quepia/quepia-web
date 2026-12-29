@@ -29,7 +29,7 @@ export default async function ApprovalPage({
       <ApprovalError
         icon={SearchX}
         title="Identificador inválido"
-        message="La URL no contiene un identificador de operación válido. No se leyó ni aprobó ningún payload."
+        message="El enlace no contiene un identificador de operación válido. No se leyó ni aprobó nada."
       />
     )
   }
@@ -43,9 +43,8 @@ export default async function ApprovalPage({
 
     return (
       <McpShell
-        eyebrow="Aprobación humana"
         title="Revisá la operación preparada"
-        description="Los datos de abajo se cargan desde el control plane usando tu sesión. Ningún importe, estado ni payload se toma de la URL."
+        description="Una aplicación preparó este gasto. Los datos salen de la base, no del enlace."
       >
         <OperationDetails operation={operation} aal={session.aal} />
       </McpShell>
@@ -64,7 +63,7 @@ export default async function ApprovalPage({
           <ApprovalError
             icon={ShieldX}
             title="Acceso denegado"
-            message="La sesión está autenticada, pero no puede revisar esta operación. No se reveló su payload."
+            message="Tu cuenta no puede revisar esta operación. No se mostraron sus datos."
             tone="danger"
           />
         )
@@ -84,8 +83,8 @@ export default async function ApprovalPage({
         return (
           <ApprovalError
             icon={AlertTriangle}
-            title="Payload inválido"
-            message="La respuesta no cumple el contrato seguro. La página bloqueó la vista y no emitió una aprobación."
+            title="Datos inválidos"
+            message="Los datos de la operación no llegaron como se esperaba. No se muestran y no se aprobó nada."
             tone="danger"
           />
         )
@@ -95,8 +94,8 @@ export default async function ApprovalPage({
         return (
           <ApprovalError
             icon={LockKeyhole}
-            title="Control plane no disponible"
-            message="El RPC de consulta aún no está desplegado en este entorno. No se simuló ningún dato."
+            title="La base no respondió"
+            message="No se pudo consultar la operación. No se aprobó nada."
           />
         )
       }
@@ -118,7 +117,6 @@ function ApprovalError({
 }) {
   return (
     <McpShell
-      eyebrow="Aprobación humana"
       title="No se puede revisar la operación"
       description="La aprobación permanece bloqueada hasta obtener una operación válida desde la base."
     >

@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { Loader2, X } from "lucide-react"
+import { Button, Field, INPUT, Modal, Segmented } from "@/components/sistema/ui"
 import { cn } from "@/lib/sistema/utils"
 import type { ClientPaymentWithProject } from "@/types/accounting"
 import { CreditNotePanel, type PaymentCreditNote } from "./accounting-credit-note-panel"
@@ -62,19 +62,21 @@ function DateField({
     onChange: (value: string) => void
 }) {
     return (
-        <label className="block">
-            <span className="block text-xs text-white/50 mb-1.5">{label}</span>
+        <Field label={label}>
             <input
                 type="date"
                 value={value}
                 min={min}
                 max={max}
                 onChange={(e) => onChange(e.target.value)}
-                className="w-full px-3 py-2 bg-white/[0.04] border border-white/10 rounded-lg text-sm text-white tabular-nums [color-scheme:dark] focus:outline-none focus:border-white/30"
+                className={cn(INPUT, "tabular-nums")}
             />
-        </label>
+        </Field>
     )
 }
+
+// Enlaces con aspecto de botón (los de ui.tsx son solo <button>).
+const LINK = "inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-md px-3 text-[13px] [@media(pointer:coarse)]:min-h-10"
 
 interface AccountingInvoiceDialogProps {
     payment: ClientPaymentWithProject
@@ -199,196 +201,152 @@ export function AccountingInvoiceDialog({ payment, invoice, status, creditNotes,
         invoice?.status === "authorized" || (invoice?.status === "credited" && !reissuing)
     const issuedId = result?.ok ? result.invoiceId : showsIssued ? invoice?.id : undefined
     const credited = invoice?.status === "credited"
+    const summary = `${payment.project_name} · ${amount} · ${MONTHS[payment.month - 1]} ${payment.year}`
     if (issuedId) {
         return (
-            <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-                <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-                <div className="relative bg-[#1a1a1a] w-full sm:max-w-md p-4 sm:p-6 border border-white/10 rounded-t-xl sm:rounded-lg">
-                    <div className="flex items-start justify-between gap-4 mb-4">
-                        <div>
-                            <h2 className="text-base font-semibold text-white">
-                                {credited ? "Factura anulada" : "Factura emitida"}
-                            </h2>
-                            <p className="text-sm text-white/50 mt-1">
-                                {payment.project_name} · {amount} · {MONTHS[payment.month - 1]} {payment.year}
-                            </p>
-                        </div>
-                        <button onClick={onClose} className="p-1 text-white/40 hover:text-white rounded-lg">
-                            <X className="h-4 w-4" />
-                        </button>
-                    </div>
-                    <p className={cn(
-                        "mb-4 text-sm rounded-lg px-3 py-2 border",
-                        credited ? "text-white/60 border-white/10" : "text-emerald-300 border-emerald-400/20",
-                    )}>
-                        {credited
-                            ? `La factura ${invoice ? formatVoucherNumber(invoice) : ""} quedó anulada por nota de crédito. El cobro puede facturarse de nuevo.`
-                            : result?.ok
-                                ? result.message
-                                : `Factura ${invoice ? formatVoucherNumber(invoice) : ""} autorizada. CAE ${invoice?.cae ?? ""}.`}
-                        {isTest && <span className="block mt-1 text-xs text-amber-300/90">Homologación: sin validez fiscal.</span>}
-                    </p>
-                    {invoice && invoice.id === issuedId && (
-                        <CreditNotePanel
-                            invoice={invoice}
-                            creditNotes={creditNotes}
-                            isTest={isTest}
-                            onIssued={onIssued}
-                        />
+            <Modal
+                size="sm"
+                title={credited ? "Factura anulada" : "Factura emitida"}
+                description={summary}
+                onClose={onClose}
+                footer={<>
+                    {credited && (
+                        <Button className="mr-auto" onClick={() => { setReissuing(true); setResult(null) }}>Emitir factura nueva</Button>
                     )}
-                    <div className="flex flex-wrap justify-end gap-2">
-                        <button onClick={onClose} className="px-3 py-2 text-sm text-white/60 hover:text-white rounded-lg">
-                            Cerrar
-                        </button>
-                        {credited && (
-                            <button
-                                onClick={() => { setReissuing(true); setResult(null) }}
-                                className="px-3 py-2 text-sm text-white/80 hover:text-white border border-white/10 hover:border-white/20 rounded-lg"
-                            >
-                                Emitir factura nueva
-                            </button>
-                        )}
-                        <a
-                            href={`/api/invoicing/${issuedId}/pdf?download=1`}
-                            className="px-3 py-2 text-sm text-white/80 hover:text-white border border-white/10 hover:border-white/20 rounded-lg"
-                        >
-                            Descargar PDF
-                        </a>
-                        <a
-                            href={`/sistema/facturas/${issuedId}`}
-                            target="_blank"
-                            rel="noopener"
-                            className="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-medium transition-colors"
-                        >
-                            Ver PDF
-                        </a>
-                    </div>
-                </div>
-            </div>
+                    <a href={`/api/invoicing/${issuedId}/pdf?download=1`} className={cn(LINK, "border border-sys-line text-sys-soft hover:bg-sys-line/60 hover:text-sys-strong")}>
+                        Descargar PDF
+                    </a>
+                    <a href={`/sistema/facturas/${issuedId}`} target="_blank" rel="noopener" className={cn(LINK, "bg-sys-accent font-medium text-sys-on hover:opacity-90")}>
+                        Ver PDF
+                    </a>
+                </>}
+            >
+                <p className={cn("text-[13px]", credited ? "text-sys-soft" : "text-sys-ok")}>
+                    {credited
+                        ? `La factura ${invoice ? formatVoucherNumber(invoice) : ""} quedó anulada por nota de crédito. El cobro puede facturarse de nuevo.`
+                        : result?.ok
+                            ? result.message
+                            : `Factura ${invoice ? formatVoucherNumber(invoice) : ""} autorizada. CAE ${invoice?.cae ?? ""}.`}
+                </p>
+                {isTest && <p className="mt-1 text-[12px] text-sys-warn">Homologación: sin validez fiscal.</p>}
+                {invoice && invoice.id === issuedId && (
+                    <CreditNotePanel
+                        invoice={invoice}
+                        creditNotes={creditNotes}
+                        isTest={isTest}
+                        onIssued={onIssued}
+                    />
+                )}
+            </Modal>
         )
     }
 
     return (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-            <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-            <div className="relative bg-[#1a1a1a] w-full sm:max-w-md p-4 sm:p-6 border border-white/10 rounded-t-xl sm:rounded-lg max-h-[90vh] overflow-y-auto">
-                <div className="flex items-start justify-between gap-4 mb-5">
-                    <div>
-                        <h2 className="text-base font-semibold text-white">
-                            {resuming ? "Reintentar factura" : "Emitir factura C"}
-                        </h2>
-                        <p className="text-sm text-white/50 mt-1">
-                            {payment.project_name} · {amount} · {MONTHS[payment.month - 1]} {payment.year}
-                        </p>
-                    </div>
-                    <button onClick={onClose} className="p-1 text-white/40 hover:text-white rounded-lg">
-                        <X className="h-4 w-4" />
-                    </button>
-                </div>
-
+        <Modal
+            size="sm"
+            title={resuming ? "Reintentar factura" : "Emitir factura C"}
+            description={summary}
+            onClose={onClose}
+            footer={<>
+                {result && (
+                    <p role={result.ok ? "status" : "alert"} className={cn("basis-full text-[13px]", result.ok ? "text-sys-ok" : "text-sys-danger")}>
+                        {result.message}
+                    </p>
+                )}
+                {/* La emisión no se deshace: el aviso va pegado al botón, siempre a la vista. */}
+                {!resuming && (dateError ? (
+                    <p role="alert" className="basis-full text-[13px] text-sys-danger">{dateError}</p>
+                ) : (
+                    <p className="basis-full text-[13px] text-sys-soft">Una factura emitida no se borra: se corrige con nota de crédito.</p>
+                ))}
+                <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+                <Button variant="primary" onClick={submit} disabled={!status.configured || !formValid} loading={submitting}>
+                    {resuming ? "Reintentar" : "Emitir en ARCA"}
+                </Button>
+            </>}
+        >
+            <div className="space-y-4 text-[13px] text-sys-soft">
                 {!status.configured && (
-                    <div className="mb-4 text-xs text-white/60 border border-white/10 rounded-lg px-3 py-2 space-y-1">
-                        <p className="text-amber-300/90">La facturación ARCA todavía no está configurada en el servidor.</p>
+                    <div className="space-y-1 [overflow-wrap:anywhere]">
+                        <p className="text-sys-warn">La facturación ARCA todavía no está configurada en el servidor.</p>
                         <p>
-                            Faltan <code className="text-white/80">ARCA_TAX_ID</code>, <code className="text-white/80">ARCA_ENVIRONMENT</code>, <code className="text-white/80">ARCA_SALES_POINT</code>, <code className="text-white/80">ARCA_ISSUER_CONDITION</code>, <code className="text-white/80">ARCA_CERTIFICATE_PEM</code> y <code className="text-white/80">ARCA_PRIVATE_KEY_PEM</code>. Los pasos están en docs/invoicing/ARCA_FACTURACION.md.
+                            Faltan <code className="text-sys-strong">ARCA_TAX_ID</code>, <code className="text-sys-strong">ARCA_ENVIRONMENT</code>, <code className="text-sys-strong">ARCA_SALES_POINT</code>, <code className="text-sys-strong">ARCA_ISSUER_CONDITION</code>, <code className="text-sys-strong">ARCA_CERTIFICATE_PEM</code> y <code className="text-sys-strong">ARCA_PRIVATE_KEY_PEM</code>. Los pasos están en docs/invoicing/ARCA_FACTURACION.md.
                         </p>
                     </div>
                 )}
 
                 {isTest && (
-                    <p className="mb-4 text-xs text-amber-300/90 border border-amber-400/20 rounded-lg px-3 py-2">
+                    <p className="text-sys-warn">
                         Homologación de ARCA: el comprobante es de prueba y no tiene validez fiscal.
                     </p>
                 )}
 
                 {credited && (
-                    <p className="mb-4 text-xs text-white/60 border border-white/10 rounded-lg px-3 py-2">
+                    <p>
                         Nueva factura para este cobro: la {invoice ? formatVoucherNumber(invoice) : "anterior"} quedó anulada por nota de crédito.
                     </p>
                 )}
 
                 {resuming ? (
-                    <p className="text-sm text-white/60 mb-5">
+                    <p>
                         Hay un intento anterior sin confirmar{invoice?.last_error ? ` (${invoice.last_error})` : ""}. Se reintenta con el mismo número reservado y los mismos datos; ARCA nunca recibe dos facturas por este cobro.
                     </p>
                 ) : (
-                    <div className="space-y-4 mb-5">
-                        <div className="grid grid-cols-2 gap-2">
-                            {([
-                                ["final", "Consumidor final"],
-                                ["identified", "Con datos fiscales"],
-                            ] as const).map(([value, label]) => (
-                                <button
-                                    key={value}
-                                    type="button"
-                                    onClick={() => setMode(value)}
-                                    className={cn(
-                                        "px-3 py-2 rounded-lg text-sm border transition-colors",
-                                        mode === value
-                                            ? "border-white/30 bg-white/[0.06] text-white"
-                                            : "border-white/10 text-white/50 hover:bg-white/[0.04]"
-                                    )}
-                                >
-                                    {label}
-                                </button>
-                            ))}
-                        </div>
+                    <>
+                        <Segmented
+                            label="A quién se factura"
+                            className="flex [&>button]:flex-1"
+                            items={[{ id: "final", label: "Consumidor final" }, { id: "identified", label: "Con datos fiscales" }]}
+                            value={mode}
+                            onChange={setMode}
+                        />
 
                         {mode === "identified" && (
                             <>
-                                <div>
-                                    <label className="block text-xs text-white/50 mb-1.5">Condición frente al IVA</label>
-                                    <select
-                                        value={condition}
-                                        onChange={(e) => setCondition(e.target.value)}
-                                        className="w-full px-3 py-2 bg-white/[0.04] border border-white/10 rounded-lg text-sm text-white focus:outline-none focus:border-white/30"
-                                    >
-                                        {RECEIVER_CONDITIONS.map((c) => (
-                                            <option key={c.value} value={c.value} className="bg-[#1a1a1a]">{c.label}</option>
-                                        ))}
+                                <Field label="Condición frente al IVA">
+                                    <select value={condition} onChange={(e) => setCondition(e.target.value)} className={INPUT}>
+                                        {RECEIVER_CONDITIONS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                                     </select>
+                                </Field>
+                                <div className="grid grid-cols-[96px_1fr] gap-3">
+                                    <Field label="Documento">
+                                        <select
+                                            value={effectiveDocType}
+                                            disabled={needsCuit}
+                                            onChange={(e) => setDocType(e.target.value as "cuit" | "dni")}
+                                            className={INPUT}
+                                        >
+                                            <option value="cuit">CUIT</option>
+                                            <option value="dni">DNI</option>
+                                        </select>
+                                    </Field>
+                                    <Field label="Número">
+                                        <input
+                                            inputMode="numeric"
+                                            placeholder={effectiveDocType === "cuit" ? "20-12345678-6" : "30111222"}
+                                            value={docNumber}
+                                            onChange={(e) => setDocNumber(e.target.value)}
+                                            className={cn(INPUT, "tabular-nums")}
+                                        />
+                                    </Field>
                                 </div>
-                                <div className="grid grid-cols-[96px_1fr] gap-2">
-                                    <select
-                                        value={effectiveDocType}
-                                        disabled={needsCuit}
-                                        onChange={(e) => setDocType(e.target.value as "cuit" | "dni")}
-                                        className="px-3 py-2 bg-white/[0.04] border border-white/10 rounded-lg text-sm text-white disabled:text-white/60 focus:outline-none focus:border-white/30"
-                                    >
-                                        <option value="cuit" className="bg-[#1a1a1a]">CUIT</option>
-                                        <option value="dni" className="bg-[#1a1a1a]">DNI</option>
-                                    </select>
-                                    <input
-                                        inputMode="numeric"
-                                        placeholder={effectiveDocType === "cuit" ? "20-12345678-6" : "30111222"}
-                                        value={docNumber}
-                                        onChange={(e) => setDocNumber(e.target.value)}
-                                        className="px-3 py-2 bg-white/[0.04] border border-white/10 rounded-lg text-sm text-white tabular-nums focus:outline-none focus:border-white/30"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-xs text-white/50 mb-1.5">Razón social (solo para el sistema)</label>
-                                    <input
-                                        value={name}
-                                        onChange={(e) => setName(e.target.value)}
-                                        className="w-full px-3 py-2 bg-white/[0.04] border border-white/10 rounded-lg text-sm text-white focus:outline-none focus:border-white/30"
-                                    />
-                                </div>
+                                <Field label="Razón social (solo para el sistema)">
+                                    <input value={name} onChange={(e) => setName(e.target.value)} className={INPUT} />
+                                </Field>
                             </>
                         )}
 
-                        <div>
-                            <label className="block text-xs text-white/50 mb-1.5">Producto / Servicio</label>
+                        <Field label="Producto / Servicio">
                             <textarea
                                 value={description}
                                 onChange={(e) => setDescription(e.target.value)}
                                 maxLength={500}
                                 rows={2}
-                                className="w-full px-3 py-2 bg-white/[0.04] border border-white/10 rounded-lg text-sm text-white resize-none focus:outline-none focus:border-white/30"
+                                className={cn(INPUT, "resize-none")}
                             />
-                        </div>
+                        </Field>
 
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-2 gap-3">
                             <DateField label="Período desde" value={serviceFrom} onChange={setServiceFrom} />
                             <DateField label="Período hasta" value={serviceTo} min={serviceFrom} onChange={setServiceTo} />
                             <DateField
@@ -403,40 +361,9 @@ export function AccountingInvoiceDialog({ payment, invoice, status, creditNotes,
                             />
                             <DateField label="Vto. para el pago" value={dueDate} min={voucherDate} onChange={setDueDate} />
                         </div>
-
-                        {dateError ? (
-                            <p className="text-xs text-red-300">{dateError}</p>
-                        ) : (
-                            <p className="text-xs text-white/40">
-                                Una factura emitida no se borra: se corrige con nota de crédito.
-                            </p>
-                        )}
-                    </div>
+                    </>
                 )}
-
-                {result && (
-                    <p className={cn(
-                        "mb-4 text-sm rounded-lg px-3 py-2 border",
-                        result.ok ? "text-emerald-300 border-emerald-400/20" : "text-red-300 border-red-400/20"
-                    )}>
-                        {result.message}
-                    </p>
-                )}
-
-                <div className="flex justify-end gap-2">
-                    <button onClick={onClose} className="px-3 py-2 text-sm text-white/60 hover:text-white rounded-lg">
-                        Cancelar
-                    </button>
-                    <button
-                        onClick={submit}
-                        disabled={!status.configured || !formValid || submitting}
-                        className="flex items-center gap-2 px-4 py-2 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors"
-                    >
-                        {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                        {resuming ? "Reintentar" : "Emitir en ARCA"}
-                    </button>
-                </div>
             </div>
-        </div>
+        </Modal>
     )
 }

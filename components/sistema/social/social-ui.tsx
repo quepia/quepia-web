@@ -1,192 +1,241 @@
 "use client"
 
-import { useMemo, useState, type ReactNode } from "react"
-import { AlertTriangle, CircleDashed, CircleSlash, Clock, HelpCircle, Info, Loader2, ShieldAlert } from "lucide-react"
+/** Piezas de datos de los módulos de redes. La base visual es components/sistema/ui.tsx. */
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { cn } from "@/lib/sistema/utils"
 import { friendlyZernioError } from "@/lib/zernio/friendly-error"
+import { Button, EmptyState, INPUT, Loading, Section, Stats, Status, SURFACE, type Tone } from "../ui"
 import { formatValue, type SocialApiError } from "./social-api"
 
-export const SERIES_COLOR = "#159e9b" // validado sobre #0a0a0a (L y contraste)
+export { Button, Loading }
 
-export function Panel({ title, description, actions, children, className }: {
+/** Parte de una pantalla con explicación opcional debajo del título. */
+export function Panel({ title, description, actions, count, first, children, className }: {
   title?: ReactNode
   description?: ReactNode
   actions?: ReactNode
+  count?: ReactNode
+  first?: boolean
   children: ReactNode
   className?: string
 }) {
   return (
-    <section className={cn("min-w-0 rounded-lg border border-white/[0.08] bg-white/[0.02]", className)}>
-      {(title || actions) && (
-        <header className="flex flex-wrap items-start justify-between gap-2 border-b border-white/[0.06] px-4 py-3">
-          <div className="min-w-0">
-            {title && <h3 className="text-sm font-medium text-white/90">{title}</h3>}
-            {description && <p className="mt-0.5 text-xs text-[#a3a3a3]">{description}</p>}
-          </div>
-          {actions && <div className="flex items-center gap-2">{actions}</div>}
-        </header>
-      )}
-      <div className="p-4">{children}</div>
-    </section>
+    <Section title={title} count={count} actions={actions} first={first} className={cn("min-w-0", className)}>
+      {description && <p className="-mt-2 mb-3 max-w-[80ch] text-[12px] text-sys-dim">{description}</p>}
+      {children}
+    </Section>
   )
 }
 
-export function Loading({ label = "Cargando" }: { label?: string }) {
+/** Aviso en una línea: el color va en el texto, sin fondo. */
+export function Notice({ tone = "default", action, className, children }: { tone?: "default" | "warn" | "danger"; action?: ReactNode; className?: string; children: ReactNode }) {
   return (
-    <div role="status" className="flex items-center gap-2 py-6 text-sm text-[#a3a3a3]">
-      <Loader2 className="h-4 w-4 animate-spin" /> {label}…
+    <div
+      role={tone === "danger" ? "alert" : "status"}
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-sys-line px-3 py-2 text-[13px]",
+        tone === "danger" ? "text-sys-danger" : tone === "warn" ? "text-sys-warn" : "text-sys-soft",
+        className,
+      )}
+    >
+      <div className="min-w-0 flex-1 basis-52 break-words">{children}</div>
+      {action}
     </div>
   )
 }
 
-export function ErrorState({ error, onRetry }: { error: SocialApiError | Error | null; onRetry?: () => void }) {
+export function ErrorState({ error, onRetry, className }: { error: SocialApiError | Error | null; onRetry?: () => void; className?: string }) {
   if (!error) return null
   if ("code" in error && error.code === "setup_required") {
     return (
-      <div role="status" className="rounded-lg border border-amber-400/25 bg-amber-400/[0.06] p-4 text-sm text-amber-100">
+      <Notice tone="warn" className={className} action={onRetry && <Button onClick={onRetry}>Comprobar de nuevo</Button>}>
         <h2 className="font-medium">Gestión social: configuración pendiente</h2>
-        <p className="mt-1">Falta completar la instalación del módulo en este entorno. Las funciones sociales estarán disponibles cuando termine la configuración.</p>
-        {onRetry && <button onClick={onRetry} className="mt-3 underline">Comprobar de nuevo</button>}
-      </div>
+        <p className="mt-0.5 text-sys-soft">Falta completar la instalación del módulo en este entorno. Las funciones sociales estarán disponibles cuando termine la configuración.</p>
+      </Notice>
     )
   }
   const forbidden = "status" in error && (error.status === 403 || error.status === 401)
   return (
-    <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-500/20 bg-red-500/[0.06] px-3 py-2 text-sm text-red-200">
-      {forbidden ? <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" /> : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />}
-      <div className="flex-1">
-        <p>{forbidden ? "Este módulo es exclusivo de administradores globales activos de Quepia." : friendlyZernioError(error.message)}</p>
-        {"code" in error && error.code && !forbidden && <p className="text-xs text-red-200/60">Código: {String(error.code)}</p>}
-      </div>
-      {onRetry && !forbidden && <button onClick={onRetry} className="text-xs underline">Reintentar</button>}
-    </div>
+    <Notice tone="danger" className={className} action={onRetry && !forbidden && <Button onClick={onRetry}>Reintentar</Button>}>
+      <p>{forbidden ? "Este módulo es exclusivo de administradores globales activos de Quepia." : friendlyZernioError(error.message)}</p>
+      {"code" in error && error.code && !forbidden && <p className="text-[12px] text-sys-dim">Código: {String(error.code)}</p>}
+    </Notice>
   )
 }
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <p className="py-6 text-center text-sm text-[#a3a3a3]">{children}</p>
-}
+export const Empty = ({ children, hint }: { children: ReactNode; hint?: ReactNode }) => <EmptyState title={children} description={hint} className={SURFACE} />
 
-const STATUS_META: Record<string, { label: string; icon: typeof Info; className: string }> = {
-  valid: { label: "Válido", icon: Info, className: "text-[#a3a3a3]" },
-  partial: { label: "Cobertura parcial", icon: CircleDashed, className: "text-amber-300" },
-  no_data: { label: "Sin datos", icon: CircleSlash, className: "text-[#a3a3a3]" },
-  not_supported: { label: "No soportado", icon: CircleSlash, className: "text-[#a3a3a3]" },
-  unverified: { label: "Sin validar", icon: HelpCircle, className: "text-amber-300" },
-  pending: { label: "Pendiente", icon: Clock, className: "text-amber-300" },
-  alias: { label: "Duplica otra métrica (no se suma)", icon: Info, className: "text-[#a3a3a3]" },
+const STATUS_META: Record<string, { label: string; tone: Tone }> = {
+  partial: { label: "Cobertura parcial", tone: "warn" },
+  no_data: { label: "Sin datos", tone: "dim" },
+  not_supported: { label: "No soportado", tone: "dim" },
+  unverified: { label: "Sin validar", tone: "warn" },
+  pending: { label: "Pendiente", tone: "warn" },
+  alias: { label: "Duplica otra métrica (no se suma)", tone: "dim" },
 }
 
 export function StatusTag({ status }: { status?: string | null }) {
   if (!status || status === "valid") return null
-  const meta = STATUS_META[status] ?? { label: status, icon: Info, className: "text-[#a3a3a3]" }
-  return (
-    <span className={cn("inline-flex items-center gap-1 text-[11px]", meta.className)}>
-      <meta.icon className="h-3 w-3" aria-hidden /> {meta.label}
-    </span>
-  )
+  const meta = STATUS_META[status] ?? { label: status, tone: "dim" as const }
+  return <Status tone={meta.tone} className="whitespace-normal font-normal">{meta.label}</Status>
 }
 
-export function MetricTile({ label, value, unit, status, hint, delta }: {
+type Delta = { absolute?: number | null; percent?: number | null; reason?: string | null }
+export type Metric = {
   label: string
   value: unknown
   unit?: string
   status?: string | null
-  hint?: string
-  delta?: { absolute?: number | null; percent?: number | null; reason?: string | null } | null
-}) {
-  const unavailable = status === "not_supported" || status === "unverified" || status === "no_data"
+  tone?: Tone
+  /** Cómo se calcula. Se lee en «Cómo se calculan» debajo de la franja. */
+  definition?: string
+  /** Dato corto a la vista, debajo del número. */
+  note?: ReactNode
+  delta?: Delta | null
+}
+
+/** Cifras de resumen con su comparación; las definiciones quedan en un desplegable. */
+export function Metrics({ items, columns = 4, className }: { items: Metric[]; columns?: 2 | 3 | 4 | 5 | 6; className?: string }) {
+  const definitions = items.filter((item) => item.definition)
+  const grid = {
+    2: "",
+    3: "sm:![grid-template-columns:repeat(3,minmax(0,1fr))]",
+    4: "sm:![grid-template-columns:repeat(4,minmax(0,1fr))]",
+    5: "sm:![grid-template-columns:repeat(3,minmax(0,1fr))] lg:![grid-template-columns:repeat(5,minmax(0,1fr))]",
+    6: "sm:![grid-template-columns:repeat(3,minmax(0,1fr))] xl:![grid-template-columns:repeat(6,minmax(0,1fr))]",
+  }[columns]
   return (
-    <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2.5" title={hint}>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-[#a3a3a3]">{label}</span>
-        {hint && <HelpCircle className="h-3 w-3 text-[#a3a3a3]" aria-label={hint} />}
-      </div>
-      <div className="mt-1 text-xl font-semibold tabular-nums text-white/90">{unavailable ? "—" : formatValue(value, unit)}</div>
-      <div className="mt-0.5 flex flex-wrap items-center gap-2">
-        <StatusTag status={status} />
-        {delta && <DeltaText delta={delta} unit={unit} />}
-      </div>
+    <div className={className}>
+      <Stats
+        className={cn("![grid-template-columns:repeat(2,minmax(0,1fr))]", grid, items.length % 2 === 1 && "[&>:last-child]:col-span-2 sm:[&>:last-child]:col-span-1")}
+        items={items.map(({ label, value, unit, status, tone, note, delta }) => ({
+          label,
+          tone,
+          value: status === "not_supported" || status === "unverified" || status === "no_data" ? "—" : formatValue(value, unit),
+          hint: status || delta || note ? (
+            <span className="flex flex-col">
+              {delta && <DeltaText delta={delta} unit={unit} />}
+              {note}
+              <StatusTag status={status} />
+            </span>
+          ) : undefined,
+        }))}
+      />
+      {definitions.length > 0 && (
+        <details className="mt-2 text-[12px] text-sys-dim">
+          <summary className="w-fit cursor-pointer py-1 hover:text-sys-strong">Cómo se calculan</summary>
+          <dl className="mt-1 max-w-[80ch] space-y-1">
+            {definitions.map((item) => <div key={item.label}><dt className="inline text-sys-soft">{item.label}: </dt><dd className="inline">{item.definition}</dd></div>)}
+          </dl>
+        </details>
+      )}
     </div>
   )
 }
 
-export function DeltaText({ delta, unit }: { delta: { absolute?: number | null; percent?: number | null; reason?: string | null }; unit?: string }) {
-  if (delta.absolute === null || delta.absolute === undefined) return <span className="text-[11px] text-[#a3a3a3]">sin comparación</span>
+export function DeltaText({ delta, unit }: { delta: Delta; unit?: string }) {
+  if (delta.absolute === null || delta.absolute === undefined) return <span className="text-[12px] text-sys-dim">Sin comparación</span>
   const sign = delta.absolute > 0 ? "+" : ""
   return (
-    <span className="text-[11px] tabular-nums text-[#a3a3a3]">
+    <span className="text-[12px] tabular-nums text-sys-dim">
       {sign}{unit === "ratio" ? `${(Number(delta.absolute) * 100).toLocaleString("es-AR", { maximumFractionDigits: 2 })} p.p.` : formatValue(delta.absolute, unit)}{" "}
       {delta.percent !== null && delta.percent !== undefined
         ? `(${sign}${Number(delta.percent).toLocaleString("es-AR")}%)`
-        : <span className="text-[#a3a3a3]">(% no disponible{delta.reason === "denominador_cero" ? ": base 0" : ""})</span>}
+        : `(% no disponible${delta.reason === "denominador_cero" ? ": base 0" : ""})`}
     </span>
   )
 }
 
-export function Select({ label, value, onChange, options, className }: {
+/** `inline`: sin etiqueta a la vista (barras de filtros, donde la opción ya dice qué es). */
+export function Select({ label, value, onChange, options, inline, className }: {
   label: string
   value: string
   onChange: (value: string) => void
   options: Array<{ value: string; label: string }>
+  inline?: boolean
   className?: string
 }) {
+  const select = (
+    <select
+      aria-label={inline ? label : undefined}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      className={cn(INPUT, "h-8 truncate py-0 pl-2.5 pr-1 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:py-0", inline && "sm:w-auto sm:max-w-52", inline && className)}
+    >
+      {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>
+  )
+  if (inline) return select
+  return <label className={cn("block min-w-0", className)}><span className="mb-1.5 block text-[12px] text-sys-dim">{label}</span>{select}</label>
+}
+
+export const Checkbox = ({ className, children, ...props }: React.InputHTMLAttributes<HTMLInputElement>) => (
+  <label className={cn("flex min-h-8 cursor-pointer items-center gap-2 text-[13px] text-sys-soft has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50 [@media(pointer:coarse)]:min-h-10", className)}>
+    <input type="checkbox" className="h-4 w-4 shrink-0 accent-[rgb(var(--sys-accent))]" {...props} /> {children}
+  </label>
+)
+
+/** Tabla en una superficie; si no entra, se desplaza adentro. */
+export function DataTable({ label, minWidth, head, children }: {
+  label: string
+  minWidth: number
+  head: Array<{ label: string; right?: boolean; title?: string }>
+  children: ReactNode
+}) {
   return (
-    <label className={cn("flex flex-col gap-1 text-[11px] text-[#a3a3a3]", className)}>
-      {label}
-      <select
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className="h-8 rounded-md border border-white/10 bg-[#141414] px-2 text-sm text-white/85 outline-none focus:border-white/25"
-      >
-        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-      </select>
-    </label>
+    <div className={cn(SURFACE, "overflow-x-auto")} role="region" aria-label={label} tabIndex={0}>
+      <table className="w-full text-[13px] text-sys-soft [&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2.5" style={{ minWidth }}>
+        <thead>
+          <tr className="text-left text-[12px] text-sys-dim">
+            {head.map((column) => <th key={column.label} scope="col" title={column.title} className={cn("font-normal", column.right && "text-right")}>{column.label}</th>)}
+          </tr>
+        </thead>
+        <tbody className="[&>tr:hover]:bg-sys-hover [&>tr]:border-t [&>tr]:border-sys-line">{children}</tbody>
+      </table>
+    </div>
   )
 }
 
-export function Button({ children, onClick, disabled, variant = "secondary", type = "button", title }: {
-  children: ReactNode
-  onClick?: () => void
-  disabled?: boolean
-  variant?: "primary" | "secondary" | "danger" | "ghost"
-  type?: "button" | "submit"
-  title?: string
-}) {
-  return (
-    <button
-      type={type}
-      title={title}
-      onClick={onClick}
-      disabled={disabled}
-      className={cn(
-        "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40",
-        variant === "primary" && "bg-white text-black hover:bg-white/90",
-        variant === "secondary" && "border border-white/10 bg-white/[0.03] text-white/80 hover:bg-white/[0.07]",
-        variant === "danger" && "border border-red-500/30 bg-red-500/10 text-red-200 hover:bg-red-500/20",
-        variant === "ghost" && "text-[#a3a3a3] hover:text-white",
-      )}
-    >
-      {children}
-    </button>
-  )
+export function Warnings({ items }: { items: string[] }) {
+  if (!items.length) return null
+  return <ul className="mt-3 space-y-1 text-[12px] text-sys-warn">{items.map((item) => <li key={item}>{item}</li>)}</ul>
+}
+
+/** "2026-12-01" → "1 dic". Lo que no es fecha queda igual. */
+export function shortDay(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(value)) return value
+  return new Date(`${value.slice(0, 10)}T12:00:00Z`).toLocaleDateString("es-AR", { day: "numeric", month: "short", timeZone: "UTC" }).replace(".", "")
+}
+
+/** Límites y marcas redondas para el eje vertical. */
+function niceScale(low: number, high: number, unit?: string) {
+  const rough = (high - low) / 3 || 1
+  const power = 10 ** Math.floor(Math.log10(rough))
+  const step = Math.max([1, 2, 5, 10].map((factor) => factor * power).find((value) => value >= rough)!, unit ? 0 : 1)
+  const min = Math.floor(low / step) * step
+  const count = Math.max(1, Math.ceil((high - min) / step - 1e-9))
+  return { min, max: min + step * count, ticks: Array.from({ length: count + 1 }, (_, index) => min + step * index) }
 }
 
 /** Serie única con crosshair y tooltip; vista de tabla accesible. */
 export function LineChart({ points, unit, title }: { points: Array<{ label: string; value: number | null; note?: string }>; unit?: string; title: string }) {
   const [hover, setHover] = useState<number | null>(null)
   const [asTable, setAsTable] = useState(false)
-  const width = 640
-  const height = 180
-  const pad = { top: 12, right: 12, bottom: 22, left: 48 }
-  const valid = points.filter((point) => point.value !== null) as Array<{ label: string; value: number }>
-  const { min, max } = useMemo(() => {
-    if (!valid.length) return { min: 0, max: 1 }
-    const values = valid.map((point) => point.value)
-    const low = Math.min(...values)
-    const high = Math.max(...values)
-    return { min: low === high ? low - 1 : low, max: low === high ? high + 1 : high }
-  }, [valid])
+  const [width, setWidth] = useState(640)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!box.current) return
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(240, entry.contentRect.width)))
+    observer.observe(box.current)
+    return () => observer.disconnect()
+  }, [asTable, points.length])
+  const height = 220
+  const pad = { top: 12, right: 12, bottom: 26, left: 56 }
+  const { min, max, ticks } = useMemo(() => {
+    const values = points.flatMap((point) => point.value === null ? [] : [point.value])
+    if (!values.length) return { min: 0, max: 1, ticks: [0, 1] }
+    return niceScale(Math.min(...values), Math.max(...values), unit)
+  }, [points, unit])
   if (points.length === 0) return <Empty>Sin datos para el período.</Empty>
   const x = (index: number) => pad.left + (points.length === 1 ? 0 : (index / (points.length - 1)) * (width - pad.left - pad.right))
   const y = (value: number) => pad.top + (1 - (value - min) / (max - min)) * (height - pad.top - pad.bottom)
@@ -196,64 +245,65 @@ export function LineChart({ points, unit, title }: { points: Array<{ label: stri
     const previous = points[index - 1]
     path += `${!previous || previous.value === null ? "M" : "L"}${x(index).toFixed(1)},${y(point.value).toFixed(1)} `
   })
+  // Un dato aislado entre huecos no dibuja línea: se marca con un punto.
+  const isolated = points.flatMap((point, index) => point.value !== null && (points[index - 1]?.value ?? null) === null && (points[index + 1]?.value ?? null) === null ? [index] : [])
+  const labelCount = Math.min(points.length, width < 480 ? 3 : 6)
+  const labels = Array.from(new Set(Array.from({ length: labelCount }, (_, index) => Math.round((index / Math.max(1, labelCount - 1)) * (points.length - 1)))))
   const active = hover !== null ? points[hover] : null
   return (
     <figure className="w-full">
-      <div className="mb-1 flex items-center justify-between">
-        <figcaption className="text-xs text-[#a3a3a3]">{title}</figcaption>
-        <button onClick={() => setAsTable((value) => !value)} className="text-[11px] text-[#a3a3a3] underline">
-          {asTable ? "Ver gráfico" : "Ver tabla"}
-        </button>
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <figcaption className="text-[12px] text-sys-dim">{title}</figcaption>
+        <Button variant="ghost" className="-mr-3" onClick={() => setAsTable((value) => !value)}>{asTable ? "Ver gráfico" : "Ver tabla"}</Button>
       </div>
       {asTable ? (
-        <div className="max-h-56 overflow-auto">
-          <table className="w-full text-xs">
+        <div className={cn(SURFACE, "max-h-64 overflow-auto")}>
+          <table className="w-full text-[13px]">
             <tbody>
               {points.map((point) => (
-                <tr key={point.label} className="border-b border-white/[0.04]">
-                  <td className="py-1 text-[#a3a3a3]">{point.label}</td>
-                  <td className="py-1 text-right tabular-nums text-white/80">{point.value === null ? "sin dato" : formatValue(point.value, unit)}</td>
-                  <td className="py-1 pl-2 text-[#a3a3a3]">{point.note}</td>
+                <tr key={point.label} className="border-b border-sys-line last:border-0">
+                  <td className="px-3 py-1.5 text-sys-soft">{point.label}</td>
+                  <td className="px-3 py-1.5 text-right tabular-nums text-sys-strong">{point.value === null ? <span className="text-sys-dim">Sin dato</span> : formatValue(point.value, unit)}</td>
+                  {points.some((item) => item.note) && <td className="px-3 py-1.5 text-[12px] text-sys-dim">{point.note}</td>}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ) : (
-        <div className="relative">
-          <svg viewBox={`0 0 ${width} ${height}`} className="h-auto w-full" role="img" aria-label={title}
-            onMouseLeave={() => setHover(null)}
-            onMouseMove={(event) => {
+        <div ref={box} className="relative w-full">
+          <svg viewBox={`0 0 ${width} ${height}`} className="block w-full touch-pan-y" style={{ height }} role="img" aria-label={title}
+            onPointerLeave={() => setHover(null)}
+            onPointerMove={(event) => {
               const rect = event.currentTarget.getBoundingClientRect()
               const relative = ((event.clientX - rect.left) / rect.width) * width
               const index = Math.round(((relative - pad.left) / (width - pad.left - pad.right)) * (points.length - 1))
               setHover(Math.max(0, Math.min(points.length - 1, index)))
             }}>
-            {[0, 0.5, 1].map((fraction) => {
-              const value = min + (max - min) * fraction
-              return (
-                <g key={fraction}>
-                  <line x1={pad.left} x2={width - pad.right} y1={y(value)} y2={y(value)} stroke="rgba(255,255,255,0.06)" />
-                  <text x={pad.left - 6} y={y(value) + 3} textAnchor="end" fontSize="10" fill="rgba(255,255,255,0.4)">{formatValue(value, unit)}</text>
-                </g>
-              )
-            })}
-            <text x={pad.left} y={height - 4} fontSize="10" fill="rgba(255,255,255,0.4)">{points[0]?.label}</text>
-            <text x={width - pad.right} y={height - 4} fontSize="10" textAnchor="end" fill="rgba(255,255,255,0.4)">{points.at(-1)?.label}</text>
-            <path d={path} fill="none" stroke={SERIES_COLOR} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+            {ticks.map((value) => (
+              <g key={value}>
+                <line x1={pad.left} x2={width - pad.right} y1={y(value)} y2={y(value)} className="stroke-sys-line" strokeWidth="1" />
+                <text x={pad.left - 8} y={y(value) + 4} textAnchor="end" fontSize="11" className="fill-sys-dim tabular-nums">{formatValue(value, unit)}</text>
+              </g>
+            ))}
+            {labels.map((index) => (
+              <text key={index} x={x(index)} y={height - 6} fontSize="11" textAnchor={index === 0 ? "start" : index === points.length - 1 ? "end" : "middle"} className="fill-sys-dim">{shortDay(points[index].label)}</text>
+            ))}
+            <path d={path} fill="none" className="stroke-sys-accent" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+            {isolated.map((index) => <circle key={index} cx={x(index)} cy={y(points[index].value!)} r="4" className="fill-sys-accent" />)}
             {hover !== null && active && (
               <>
-                <line x1={x(hover)} x2={x(hover)} y1={pad.top} y2={height - pad.bottom} stroke="rgba(255,255,255,0.2)" />
-                {active.value !== null && <circle cx={x(hover)} cy={y(active.value)} r="4" fill={SERIES_COLOR} stroke="#0a0a0a" strokeWidth="2" />}
+                <line x1={x(hover)} x2={x(hover)} y1={pad.top} y2={height - pad.bottom} className="stroke-sys-dim" strokeWidth="1" />
+                {active.value !== null && <circle cx={x(hover)} cy={y(active.value)} r="4" className="fill-sys-accent" />}
               </>
             )}
           </svg>
-          {active && (
-            <div className="pointer-events-none absolute top-0 rounded-md border border-white/10 bg-[#141414] px-2 py-1 text-xs text-white/80 shadow"
-              style={{ left: `${Math.min(80, (x(hover!) / width) * 100)}%` }}>
-              <div className="text-[#a3a3a3]">{active.label}</div>
-              <div className="tabular-nums">{active.value === null ? "sin dato" : formatValue(active.value, unit)}</div>
-              {active.note && <div className="text-[#a3a3a3]">{active.note}</div>}
+          {active && hover !== null && (
+            <div className="pointer-events-none absolute top-1 max-w-56 rounded-md border border-sys-line bg-sys-panel px-2.5 py-1.5 text-[12px]"
+              style={x(hover) > width / 2 ? { right: width - x(hover) + 10 } : { left: x(hover) + 10 }}>
+              <div className="font-semibold tabular-nums text-sys-strong">{active.value === null ? "Sin dato" : formatValue(active.value, unit)}</div>
+              <div className="text-sys-dim">{active.label}</div>
+              {active.note && <div className="text-sys-dim">{active.note}</div>}
             </div>
           )}
         </div>
@@ -268,5 +318,5 @@ export const PLATFORM_LABEL: Record<string, string> = {
 }
 
 export const FORMAT_LABEL: Record<string, string> = {
-  reel: "Reel", image: "Imagen", carousel: "Carrusel", video: "Video", story: "Story", text: "Texto", unknown: "Sin clasificar",
+  reel: "Reel", image: "Imagen", carousel: "Carrusel", video: "Video", story: "Historia", text: "Texto", unknown: "Sin clasificar",
 }

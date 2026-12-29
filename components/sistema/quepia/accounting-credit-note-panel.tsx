@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, useState } from "react"
-import { Loader2 } from "lucide-react"
+import { Button, Field, INPUT, Segmented } from "@/components/sistema/ui"
 import { cn } from "@/lib/sistema/utils"
 import { parseMoney } from "@/lib/sistema/money"
 import { MoneyInput } from "./money-input"
@@ -124,30 +124,27 @@ export function CreditNotePanel({ invoice, creditNotes, isTest, onIssued }: Cred
     }
 
     return (
-        <div className="mb-5 space-y-3 border-t border-white/10 pt-4">
+        <div className="mt-4 space-y-3 border-t border-sys-line pt-4 text-[13px]">
             {authorized.length > 0 && (
-                <ul className="space-y-1 text-sm">
+                <ul className="space-y-2">
                     {authorized.map((note) => (
                         <li key={note.id} className="flex items-center justify-between gap-3">
                             <a
                                 href={`/sistema/notas-de-credito/${note.id}`}
                                 target="_blank"
                                 rel="noopener"
-                                className="text-white/70 hover:text-white hover:underline underline-offset-2 tabular-nums"
+                                className="text-sys-soft underline decoration-sys-dim underline-offset-2 tabular-nums hover:text-sys-strong"
                             >
                                 Nota de crédito {note.voucher_class ?? "C"} {number(note.sales_point, note.voucher_number)}
                             </a>
-                            <span className="text-white/50 tabular-nums">{money(note.amount_cents)}</span>
+                            <span className="text-sys-dim tabular-nums">{money(note.amount_cents)}</span>
                         </li>
                     ))}
                 </ul>
             )}
 
             {result && (
-                <p className={cn(
-                    "text-sm rounded-lg px-3 py-2 border",
-                    result.ok ? "text-emerald-300 border-emerald-400/20" : "text-red-300 border-red-400/20",
-                )}>
+                <div role={result.ok ? "status" : "alert"} className={result.ok ? "text-sys-ok" : "text-sys-danger"}>
                     {result.message}
                     {result.ok && result.noteId && (
                         <a
@@ -160,98 +157,71 @@ export function CreditNotePanel({ invoice, creditNotes, isTest, onIssued }: Cred
                         </a>
                     )}
                     {result.canRepeat && valid && (
-                        <button
-                            onClick={() => submit(undefined, true)}
-                            disabled={submitting}
-                            className="mt-2 block underline underline-offset-2 disabled:opacity-50"
-                        >
+                        <Button variant="danger" className="mt-2 flex" onClick={() => submit(undefined, true)} disabled={submitting}>
                             Emitir otra igual
-                        </button>
+                        </Button>
                     )}
-                </p>
+                </div>
             )}
 
             {open ? (
-                <div className="text-sm text-amber-300/90 border border-amber-400/20 rounded-lg px-3 py-2 space-y-2">
+                <div className="space-y-3 text-sys-warn">
                     <p>
                         Hay una nota de crédito de {money(open.amount_cents)} sin confirmar
                         {open.last_error ? ` (${open.last_error})` : ""}. Se reintenta con el mismo número reservado; ARCA nunca recibe dos.
                     </p>
-                    <button
-                        onClick={() => submit(open)}
-                        disabled={submitting}
-                        className="flex items-center gap-2 px-3 py-1.5 bg-amber-500/90 hover:bg-amber-500 disabled:opacity-50 text-black rounded-md text-xs font-medium"
-                    >
-                        {submitting && <Loader2 className="h-3 w-3 animate-spin" />}
+                    <Button onClick={() => submit(open)} loading={submitting}>
                         Reintentar nota de crédito
-                    </button>
+                    </Button>
                 </div>
             ) : available <= 0 ? (
-                <p className="text-sm text-white/50">La factura está anulada por completo.</p>
+                <p className="text-sys-dim">La factura está anulada por completo.</p>
             ) : !showForm ? (
-                <div className="flex items-center justify-between gap-3">
-                    <p className="text-xs text-white/40">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="min-w-0 flex-1 basis-52 text-sys-dim">
                         {credited > 0 ? `Queda por acreditar ${money(available)}.` : "¿Hay que corregirla? Se anula con una nota de crédito."}
                     </p>
-                    <button
-                        onClick={() => { setShowForm(true); setResult(null) }}
-                        className="shrink-0 px-3 py-1.5 text-xs text-white/70 hover:text-white border border-white/10 hover:border-white/20 rounded-md"
-                    >
-                        Nota de crédito
-                    </button>
+                    <Button onClick={() => { setShowForm(true); setResult(null) }}>Nota de crédito</Button>
                 </div>
             ) : (
                 <div className="space-y-3">
-                    <div className="grid grid-cols-2 gap-2">
-                        {([
-                            ["total", "Anular toda la factura"],
-                            ["partial", "Por un importe"],
-                        ] as const).map(([value, label]) => (
-                            <button
-                                key={value}
-                                type="button"
-                                disabled={value === "total" && credited > 0}
-                                onClick={() => {
-                                    setMode(value)
-                                    setDescription(`${value === "total" ? "Anulación" : "Ajuste"} de la ${invoiceLabel}`)
-                                }}
-                                className={cn(
-                                    "px-3 py-2 rounded-lg text-sm border transition-colors disabled:opacity-40",
-                                    mode === value
-                                        ? "border-white/30 bg-white/[0.06] text-white"
-                                        : "border-white/10 text-white/50 hover:bg-white/[0.04]",
-                                )}
-                            >
-                                {label}
-                            </button>
-                        ))}
-                    </div>
+                    {(credited === 0 || mode === "total") && (
+                        <Segmented
+                            label="Alcance de la nota de crédito"
+                            items={[{ id: "total", label: "Anular toda la factura" }, { id: "partial", label: "Por un importe" }]}
+                            value={mode}
+                            onChange={(value) => {
+                                // Con parte ya acreditada solo se puede acreditar un importe.
+                                if (value === "total" && credited > 0) return
+                                setMode(value)
+                                setDescription(`${value === "total" ? "Anulación" : "Ajuste"} de la ${invoiceLabel}`)
+                            }}
+                        />
+                    )}
 
                     {mode === "partial" && (
-                        <label className="block">
-                            <span className="block text-xs text-white/50 mb-1.5">Importe a acreditar (máximo {money(available)})</span>
+                        <Field label={`Importe a acreditar (máximo ${money(available)})`}>
                             <MoneyInput
                                 placeholder="0,00"
                                 value={amount}
                                 onValueChange={setAmount}
                                 currency="ARS"
-                                className="w-full px-3 py-2 bg-white/[0.04] border border-white/10 rounded-lg text-sm text-white tabular-nums focus:outline-none focus:border-white/30"
+                                className={cn(INPUT, "tabular-nums")}
                             />
-                        </label>
+                        </Field>
                     )}
 
-                    <label className="block">
-                        <span className="block text-xs text-white/50 mb-1.5">Producto / Servicio</span>
+                    <Field label="Producto / Servicio">
                         <textarea
                             value={description}
                             onChange={(e) => setDescription(e.target.value)}
                             maxLength={500}
                             rows={2}
-                            className="w-full px-3 py-2 bg-white/[0.04] border border-white/10 rounded-lg text-sm text-white resize-none focus:outline-none focus:border-white/30"
+                            className={cn(INPUT, "resize-none")}
                         />
-                    </label>
+                    </Field>
 
-                    <p className={cn("text-xs", amountError ? "text-red-300" : "text-white/40")}>
+                    <p className={amountError ? "text-sys-danger" : "text-sys-soft"}>
                         {amountError ?? (
                             mode === "total"
                                 ? `Se acredita ${money(invoice.amount_cents)} y el cobro queda libre para emitir una factura nueva.`
@@ -261,17 +231,10 @@ export function CreditNotePanel({ invoice, creditNotes, isTest, onIssued }: Cred
                     </p>
 
                     <div className="flex justify-end gap-2">
-                        <button onClick={() => setShowForm(false)} className="px-3 py-2 text-sm text-white/60 hover:text-white rounded-lg">
-                            Cancelar
-                        </button>
-                        <button
-                            onClick={() => submit()}
-                            disabled={!valid || submitting}
-                            className="flex items-center gap-2 px-4 py-2 bg-red-500/90 hover:bg-red-500 disabled:opacity-50 text-white rounded-lg text-sm font-medium"
-                        >
-                            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                        <Button variant="ghost" onClick={() => setShowForm(false)}>Cancelar</Button>
+                        <Button variant="danger" onClick={() => submit()} disabled={!valid} loading={submitting}>
                             Emitir nota de crédito
-                        </button>
+                        </Button>
                     </div>
                 </div>
             )}

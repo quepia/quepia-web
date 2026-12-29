@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ChevronDown, ChevronRight, Loader2, X } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 import { useConfirm } from "@/components/ui/confirm-provider"
 import { useToast } from "@/components/ui/toast-provider"
 import {
@@ -10,6 +10,8 @@ import {
   scheduleClientTelegramNotification,
 } from "@/lib/sistema/actions/notifications"
 import { fromDateTimeInput, toDateTimeInput } from "@/lib/sistema/zoned-datetime"
+import { cn } from "@/lib/sistema/utils"
+import { Button, Field, INPUT, Loading } from "../ui"
 import type { AssetWithVersions, ClientNotificationSchedule, ClientNotificationScheduleStatus } from "@/types/sistema"
 
 interface ClientNotificationSchedulerProps {
@@ -42,12 +44,11 @@ const countFiles = (count: number) => `${count} ${count === 1 ? "archivo" : "arc
 /** Plegado no pide nada: la mayoría de las veces la ficha se abre para otra cosa. */
 export function ClientNotificationScheduler(props: ClientNotificationSchedulerProps) {
   const [open, setOpen] = useState(false)
-  const Icon = open ? ChevronDown : ChevronRight
   return (
-    <div className="rounded-lg border border-sys-line">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center justify-between px-3 py-2 text-left text-xs text-sys-soft hover:text-sys-strong">
+    <div>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-8 w-full items-center gap-1.5 text-left text-[13px] text-sys-soft hover:text-sys-strong [@media(pointer:coarse)]:min-h-10">
+        <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-sys-dim transition-transform", open && "rotate-90")} aria-hidden />
         Avisos programados por Telegram
-        <Icon className="h-4 w-4 text-sys-dim" />
       </button>
       {open && <Schedules key={props.taskId} {...props} />}
     </div>
@@ -109,35 +110,34 @@ function Schedules({ taskId, projectId, userId, assets }: ClientNotificationSche
   }
 
   return (
-    <div className="space-y-3 border-t border-sys-line p-3">
+    <div className="space-y-3 pb-2 pl-5 pt-1 text-[13px]">
       {loadError && (
-        <p role="alert" className="text-xs text-sys-danger">
+        <p role="alert" className="text-sys-danger">
           No se pudieron cargar los avisos.{" "}
           <button type="button" onClick={() => void load()} className="underline">Reintentar</button>
         </p>
       )}
-      {!schedules && !loadError && <Loader2 className="h-4 w-4 animate-spin text-sys-dim" />}
-      {schedules?.length === 0 && <p className="text-xs text-sys-dim">No hay avisos programados.</p>}
+      {!schedules && !loadError && <Loading label="Cargando avisos" className="justify-start py-1" />}
+      {schedules?.length === 0 && <p className="text-sys-dim">No hay avisos programados.</p>}
       {schedules && schedules.length > 0 && (
-        <ul className="space-y-1.5">
+        <ul className="divide-y divide-sys-line">
           {schedules.map((schedule) => (
-            <li key={schedule.id} className="flex items-center justify-between gap-2 text-xs">
+            <li key={schedule.id} className="flex min-h-11 items-center justify-between gap-3 py-1.5">
               <div className="min-w-0">
-                <p className="text-sys-soft">{formatDay(schedule.scheduled_at)} · {countFiles(schedule.asset_ids.length)}</p>
-                <p className={schedule.status === "failed" ? "text-[11px] text-sys-danger" : "text-[11px] text-sys-dim"}>
+                <p className="tabular-nums text-sys-strong">{formatDay(schedule.scheduled_at)}<span className="text-sys-dim">, {countFiles(schedule.asset_ids.length)}</span></p>
+                <p className={cn("break-words text-[12px]", schedule.status === "failed" ? "text-sys-danger" : "text-sys-dim")}>
                   {STATUS_LABELS[schedule.status]}{schedule.error_message ? `: ${schedule.error_message}` : ""}
                 </p>
               </div>
               {schedule.status === "pending" && (
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
                   onClick={() => void handleCancel(schedule)}
-                  disabled={cancellingId === schedule.id}
+                  loading={cancellingId === schedule.id}
                   aria-label={`Cancelar el aviso del ${formatDay(schedule.scheduled_at)}`}
-                  className="rounded-md p-1.5 text-sys-dim hover:text-sys-danger disabled:opacity-50"
                 >
-                  {cancellingId === schedule.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}
-                </button>
+                  Cancelar
+                </Button>
               )}
             </li>
           ))}
@@ -145,27 +145,16 @@ function Schedules({ taskId, projectId, userId, assets }: ClientNotificationSche
       )}
 
       {assetIds.length === 0 ? (
-        <p className="text-xs text-sys-dim">Para programar un aviso, subí al menos una entrega para el cliente.</p>
+        <p className="text-sys-dim">Para programar un aviso, subí al menos una entrega para el cliente.</p>
       ) : (
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="min-w-0 flex-1">
-            <span className="mb-1 block text-[11px] text-sys-dim">Día (sale a las 12, con {countFiles(assetIds.length)})</span>
-            <input
-              type="date"
-              value={day}
-              min={firstAvailableDay()}
-              onChange={(event) => setDay(event.target.value)}
-              className="w-full rounded-md border border-sys-line bg-sys-column px-2.5 py-1.5 text-xs text-sys-strong outline-none [color-scheme:dark] focus:border-sys-accent"
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => void handleSchedule()}
-            disabled={saving || !day}
-            className="rounded-md bg-sys-accent px-3 py-1.5 text-xs font-medium text-sys-on disabled:opacity-50"
-          >
-            {saving ? "Programando…" : "Programar"}
-          </button>
+        <div>
+          <div className="flex items-end gap-2">
+            <Field label="Día del aviso" className="min-w-0 flex-1 sm:max-w-48">
+              <input type="date" value={day} min={firstAvailableDay()} onChange={(event) => setDay(event.target.value)} className={INPUT} />
+            </Field>
+            <Button onClick={() => void handleSchedule()} disabled={!day} loading={saving} className="h-[34px] [@media(pointer:coarse)]:h-[42px]">{saving ? "Programando" : "Programar"}</Button>
+          </div>
+          <p className="mt-1 text-[12px] text-sys-dim">Sale a las 12 con {countFiles(assetIds.length)}.</p>
         </div>
       )}
     </div>

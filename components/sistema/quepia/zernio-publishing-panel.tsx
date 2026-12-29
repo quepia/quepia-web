@@ -2,8 +2,9 @@
 
 import dynamic from "next/dynamic"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { AlertTriangle, CheckCircle2, Crop, ExternalLink, Film, Loader2, Pencil, Plus, RefreshCw, RotateCcw, Send, Sparkles, Timer, Trash2, X } from "lucide-react"
+import { Check, ExternalLink, RefreshCw } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { Button, EmptyState, IconButton, INPUT, Loading, Segmented, Status, SURFACE } from "@/components/sistema/ui"
 import { useConfirm } from "@/components/ui/confirm-provider"
 import { useToast } from "@/components/ui/toast-provider"
 import { friendlyZernioError } from "@/lib/zernio/friendly-error"
@@ -31,6 +32,8 @@ const CONNECT_PLATFORMS = [
   { id: "twitter", label: "X / Twitter" },
   { id: "threads", label: "Threads" },
 ] as const
+
+const platformLabel = (id: string) => CONNECT_PLATFORMS.find((platform) => platform.id === id.toLowerCase())?.label ?? id
 
 const HOURS_24 = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"))
 const MINUTES = Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, "0"))
@@ -161,6 +164,8 @@ function dateTimeLocalValue(timestamp: number) {
   )
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`
 }
+
+const shortDateTime = (value: string) => new Date(value).toLocaleString("es-AR", { timeZone: ZERNIO_TIME_ZONE, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
 
 function defaultScheduleValue() {
   return dateTimeLocalValue(roundUp(Date.now() + 60 * 60 * 1000))
@@ -658,143 +663,105 @@ export function ZernioPublishingPanel({
     ])
   }
 
+  const publishTarget = instagramOptions.publicationType === "story" ? "historia" : selectedIsReel ? "reel" : null
+  const scheduleIsLate = selectedAssets.length > 0 && scheduledFor > scheduleMaximum
+  const heading = "mb-2 text-[13px] font-semibold text-sys-strong"
+
   return (
-    <div className="pb-5">
-      <div className="mb-3 flex items-start justify-between gap-3">
+    <div className="pb-5 text-[13px]">
+      <div className="mb-4 flex items-start justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <h3 className="text-[13px] font-semibold text-sys-strong">Publicación con Zernio</h3>
-          </div>
-          <p className="mt-1 text-xs text-sys-dim">Publicá o programá el contenido cuando esté listo.</p>
+          <h3 className="text-[13px] font-semibold text-sys-strong">Publicación con Zernio</h3>
+          <p className="mt-0.5 text-[12px] text-sys-dim">Publicá o programá el contenido cuando esté listo.</p>
         </div>
-        <button type="button" onClick={() => void load(true)} disabled={loading} className="rounded-lg p-1.5 hover:bg-sys-line/60" aria-label="Actualizar estado de Zernio">
-          <RefreshCw className={cn("h-3.5 w-3.5 text-sys-dim", loading && "animate-spin")} />
-        </button>
+        <IconButton label="Actualizar estado de Zernio" onClick={() => void load(true)} disabled={loading}>
+          <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+        </IconButton>
       </div>
 
-      {loading && !context ? (
-        <div className="flex justify-center py-5"><Loader2 className="h-4 w-4 animate-spin text-sys-accent" /></div>
-      ) : !context ? null
+      {loading && !context ? <Loading /> : !context ? null
       : !context.canPublish ? (
-        <p className="rounded-lg border border-sys-warn/10 bg-sys-warn/[0.04] p-3 text-xs text-sys-warn">
-          La publicación está reservada a operadores con rol administrador.
-        </p>
+        <p className="text-sys-warn">La publicación está reservada a operadores con rol administrador.</p>
       ) : !context.configured ? (
-        <div className="flex flex-col gap-3 rounded-lg border border-sys-line bg-sys-column px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-xs font-medium text-sys-soft">Zernio todavía no está conectado</p>
-            <p className="mt-0.5 text-[11px] text-sys-dim">Activá el perfil social del proyecto para publicar desde esta tarea.</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void activate()}
-            disabled={action === "activate"}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-sys-accent px-3 py-2 text-xs font-semibold text-sys-on disabled:opacity-50"
-          >
-            {action === "activate" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Activar
-          </button>
-        </div>
+        <EmptyState
+          className={SURFACE}
+          title="Zernio todavía no está conectado"
+          description="Activá el perfil social del proyecto para publicar desde esta tarea."
+          action={<Button variant="primary" loading={action === "activate"} onClick={() => void activate()}>Activar</Button>}
+        />
       ) : context.accounts.length === 0 ? (
         <div>
-          <p className="mb-3 text-xs text-sys-dim">Conectá al menos una cuenta para comenzar.</p>
+          <p className="mb-3 text-sys-dim">Conectá al menos una cuenta para comenzar.</p>
           <div className="flex flex-wrap gap-2">
             {CONNECT_PLATFORMS.map((platform) => (
-              <button
-                key={platform.id}
-                type="button"
-                onClick={() => void connect(platform.id)}
-                disabled={Boolean(action)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-sys-line px-3 py-2 text-xs text-sys-soft hover:border-sys-accent/30 hover:text-sys-accent disabled:opacity-40"
-              >
-                {action === platform.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
-                {platform.label}
-              </button>
+              <Button key={platform.id} loading={action === platform.id} disabled={Boolean(action)} onClick={() => void connect(platform.id)}>{platform.label}</Button>
             ))}
           </div>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-6">
           {editingPublicationId ? (
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-sys-accent/20 bg-sys-accent/[0.06] px-3 py-2 text-xs text-sys-accent">
-              <span className="inline-flex items-center gap-1.5"><Pencil className="h-3.5 w-3.5" />Editando una publicación existente</span>
-              <button type="button" onClick={() => { setEditingPublicationId(null); setContent(socialCopy, false); setMode("now"); setInstagramOptions({ ...DEFAULT_INSTAGRAM_OPTIONS, userTags: [] }) }} className="inline-flex items-center gap-1 text-sys-dim hover:text-sys-strong"><X className="h-3 w-3" />Salir</button>
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-sys-line py-1.5 pl-3 pr-1.5 text-sys-strong">
+              <span>Estás editando una publicación existente</span>
+              <Button variant="ghost" onClick={() => { setEditingPublicationId(null); setContent(socialCopy, false); setMode("now"); setInstagramOptions({ ...DEFAULT_INSTAGRAM_OPTIONS, userTags: [] }) }}>Salir</Button>
             </div>
           ) : null}
-          <div>
-            <p className="mb-2 text-xs font-medium text-sys-soft">Cuentas de destino</p>
-            <div className="grid gap-2 sm:grid-cols-2">
+          <section>
+            <h4 className={heading}>Cuentas de destino</h4>
+            <div className={cn(SURFACE, "divide-y divide-sys-line")}>
               {context.accounts.map((account) => {
                 const unavailable = !account.is_active || account.needs_reconnection
                 return (
-                  <label key={account.zernio_account_id} className={cn(
-                    "flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors",
-                    selectedAccounts.includes(account.zernio_account_id)
-                      ? "border-sys-accent/35 bg-sys-accent/[0.07] text-sys-strong"
-                      : "border-sys-line bg-sys-column text-sys-dim",
-                    unavailable && "cursor-not-allowed opacity-45",
-                  )}>
+                  <label key={account.zernio_account_id} className={cn("flex min-h-11 items-center gap-2.5 px-3 py-2", unavailable ? "cursor-not-allowed" : "cursor-pointer")}>
                     <input
                       type="checkbox"
                       checked={selectedAccounts.includes(account.zernio_account_id)}
                       disabled={unavailable}
                       onChange={() => toggle(account.zernio_account_id, selectedAccounts, setSelectedAccounts)}
-                      className="accent-[rgb(var(--sys-accent))]"
+                      className="h-4 w-4 shrink-0 accent-[rgb(var(--sys-accent))]"
                     />
-                    <span className="capitalize">{account.platform}</span>
-                    <span className="truncate text-sys-dim">{account.display_name || account.username}</span>
+                    <span className={cn("min-w-0 flex-1 truncate", unavailable ? "text-sys-dim" : "text-sys-strong")}>{account.display_name || account.username || "Cuenta conectada"} <span className="text-sys-dim">· {platformLabel(account.platform)}</span></span>
+                    {unavailable && <Status tone="warn">Necesita reconexión</Status>}
                   </label>
                 )
               })}
             </div>
-          </div>
+          </section>
 
-          <div>
-            <p className="mb-2 text-xs font-medium text-sys-soft">Copy a publicar</p>
+          <section>
+            <h4 className={heading}>Copy a publicar</h4>
             <textarea
+              aria-label="Copy a publicar"
               value={content}
               onChange={(event) => setContent(event.target.value)}
-              rows={4}
+              rows={5}
               placeholder="Texto de la publicación"
-              className="w-full resize-y rounded-lg border border-sys-line bg-sys-column px-3 py-2 text-sm text-sys-strong outline-none placeholder:text-sys-dim focus:border-sys-accent/40"
+              className={cn(INPUT, "resize-y py-2 leading-5")}
             />
-          </div>
+          </section>
 
-          <div>
-            <div className="mb-2 flex items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-medium text-sys-soft">Assets actuales</p>
-                <span className="text-[11px] text-sys-dim">La aprobación del cliente no es obligatoria</span>
-              </div>
-              {selectedAssets.length > 0 && (
-                <button type="button" onClick={() => setPreparerOpen(true)} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-sys-accent/25 bg-sys-accent/[0.06] px-2.5 py-1.5 text-[11px] text-sys-accent hover:bg-sys-accent/10">
-                  {selectedIsReel ? <Film className="h-3.5 w-3.5" /> : <Crop className="h-3.5 w-3.5" />}
-                  {selectedIsReel ? "Previsualizar Reel" : "Previsualizar y preparar"}
-                </button>
-              )}
+          <section>
+            <div className="mb-2 flex min-h-8 items-center justify-between gap-3">
+              <h4 className="text-[13px] font-semibold text-sys-strong">Archivos</h4>
+              {selectedAssets.length > 0 && <Button onClick={() => setPreparerOpen(true)}>{selectedIsReel ? "Ver el reel" : "Ver y encuadrar"}</Button>}
             </div>
             {context.assets.length === 0 ? (
-              <p className="rounded-lg border border-sys-line p-3 text-xs text-sys-dim">No hay assets cargados. Podés publicar texto si la plataforma lo admite.</p>
+              <p className="text-sys-dim">No hay archivos cargados. Podés publicar solo texto si la red lo admite.</p>
             ) : (
-              <div className="space-y-2">
+              <div className={cn(SURFACE, "divide-y divide-sys-line")}>
                 {context.assets.map((asset) => {
                   const approved = ["approved_final", "published"].includes(asset.approvalStatus)
                   return (
-                    <label key={asset.id} className={cn(
-                      "flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs",
-                      selectedAssets.includes(asset.id) ? "border-sys-line bg-sys-column" : "border-sys-line text-sys-dim",
-                    )}>
+                    <label key={asset.id} className="flex min-h-11 cursor-pointer items-center gap-2.5 px-3 py-2">
                       <input
                         type="checkbox"
                         checked={selectedAssets.includes(asset.id)}
                         onChange={() => toggleAsset(asset)}
-                        className="accent-[rgb(var(--sys-accent))]"
+                        className="h-4 w-4 shrink-0 accent-[rgb(var(--sys-accent))]"
                       />
-                      {asset.assetType === "reel" && <Film className="h-3.5 w-3.5 shrink-0 text-sys-soft" />}
-                      <span className="min-w-0 flex-1 truncate text-sys-soft">{asset.name} · v{asset.currentVersion}</span>
-                      {asset.assetType === "reel" && <span className="rounded-full bg-sys-line px-1.5 py-0.5 text-[11px] text-sys-soft">Reel</span>}
-                      <span className={approved ? "text-sys-ok" : "text-sys-warn"}>
-                        {ASSET_STATUS_LABELS[asset.approvalStatus] || asset.approvalStatus}
+                      <span className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
+                        <span className="block min-w-0 flex-1 truncate text-sys-strong">{asset.name} <span className="text-sys-dim">v{asset.currentVersion}{asset.assetType === "reel" && " · Reel"}</span></span>
+                        <Status tone={approved ? "ok" : "warn"} className="font-normal">{ASSET_STATUS_LABELS[asset.approvalStatus] || asset.approvalStatus}</Status>
                       </span>
                     </label>
                   )
@@ -802,15 +769,14 @@ export function ZernioPublishingPanel({
               </div>
             )}
             {unapprovedSelected.length > 0 && (
-              <div className="mt-2 flex items-start gap-2 rounded-lg border border-sys-warn/10 bg-sys-warn/[0.04] p-2.5 text-[11px] text-sys-warn">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                Vas a publicar {unapprovedSelected.length} asset(s) sin aprobación final. Está permitido para administradores y se confirmará antes de enviar.
-              </div>
+              <p className="mt-2 text-[12px] text-sys-warn">
+                {unapprovedSelected.length === 1 ? "Vas a publicar 1 archivo" : `Vas a publicar ${unapprovedSelected.length} archivos`} sin aprobación final. Está permitido para administradores y se confirma antes de enviar.
+              </p>
             )}
             {preparedAssetsCount > 0 && (
-              <p className="mt-2 text-[11px] text-sys-accent/70">{preparedAssetsCount} imagen(es) se enviarán con el recorte preparado. Los originales quedan intactos.</p>
+              <p className="mt-2 text-[12px] text-sys-dim">{preparedAssetsCount === 1 ? "1 imagen se envía" : `${preparedAssetsCount} imágenes se envían`} con el recorte preparado. Los originales quedan intactos.</p>
             )}
-          </div>
+          </section>
 
           {selectedIsInstagramReel ? (
             <ReelCoverPanel
@@ -838,182 +804,151 @@ export function ZernioPublishingPanel({
             />
           ) : null}
 
-          <div>
-            <div className="mb-2 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setMode("now")}
-                className={cn("rounded-lg border px-3 py-1.5 text-xs", mode === "now" ? "border-sys-accent/35 bg-sys-accent/10 text-sys-accent" : "border-sys-line text-sys-dim")}
-              >
-                Publicar ahora
-              </button>
-              <button
-                type="button"
-                onClick={selectScheduleMode}
-                className={cn("rounded-lg border px-3 py-1.5 text-xs", mode === "schedule" ? "border-sys-accent/35 bg-sys-accent/10 text-sys-accent" : "border-sys-line text-sys-dim")}
-              >
-                Programar
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode("draft")}
-                className={cn("rounded-lg border px-3 py-1.5 text-xs", mode === "draft" ? "border-sys-accent/35 bg-sys-accent/10 text-sys-accent" : "border-sys-line text-sys-dim")}
-              >
-                Borrador
-              </button>
-            </div>
+          <section className="border-t border-sys-line pt-5">
+            <h4 className={heading}>Cuándo</h4>
+            <Segmented
+              label="Cuándo se publica"
+              items={[{ id: "now", label: "Publicar ahora" }, { id: "schedule", label: "Programar" }, { id: "draft", label: "Borrador" }]}
+              value={mode}
+              onChange={(next) => next === "schedule" ? selectScheduleMode() : setMode(next)}
+            />
             {mode === "schedule" && (
-              <div className="mb-2">
-                <button type="button" onClick={() => void analyzeTiming()} disabled={timingLoading || !selectedAccounts.length || !scheduledDate} className="inline-flex items-center gap-1.5 rounded-lg border border-sys-accent/25 px-3 py-1.5 text-xs text-sys-accent hover:bg-sys-accent/10 disabled:opacity-40">
-                  {timingLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                  {timingLoading ? "Analizando histórico y tendencias…" : "Sugerir horarios con IA"}
-                </button>
+              <div className="mt-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="date"
+                    aria-label="Fecha de publicación"
+                    value={scheduledDate}
+                    min={scheduleMinimum.slice(0, 10)}
+                    max={selectedAssets.length > 0 ? scheduleMaximum.slice(0, 10) : undefined}
+                    onChange={(event) => updateScheduledDate(event.target.value)}
+                    className={cn(INPUT, "w-40")}
+                  />
+                  <div className="flex items-center gap-1" role="group" aria-label="Hora de publicación en formato de 24 horas">
+                    <select
+                      aria-label="Hora (00 a 23)"
+                      value={scheduledHour}
+                      onChange={(event) => updateScheduledTime(event.target.value, scheduledMinute)}
+                      className={cn(INPUT, "w-auto px-2 tabular-nums")}
+                    >
+                      {HOURS_24.map((hour) => <option key={hour} value={hour}>{hour}</option>)}
+                    </select>
+                    <span className="text-sys-dim">:</span>
+                    <select
+                      aria-label="Minutos (00 a 59)"
+                      value={scheduledMinute}
+                      onChange={(event) => updateScheduledTime(scheduledHour, event.target.value)}
+                      className={cn(INPUT, "w-auto px-2 tabular-nums")}
+                    >
+                      {MINUTES.map((minute) => <option key={minute} value={minute}>{minute}</option>)}
+                    </select>
+                  </div>
+                  <span className="text-[12px] text-sys-dim">Hora de Córdoba</span>
+                  <Button variant="ghost" loading={timingLoading} onClick={() => void analyzeTiming()} disabled={!selectedAccounts.length || !scheduledDate} className="sm:ml-auto">
+                    {timingLoading ? "Analizando histórico y tendencias…" : "Sugerir horarios con IA"}
+                  </Button>
+                </div>
+                <p className={cn("mt-2 text-[12px]", scheduleIsValid ? "text-sys-dim" : "text-sys-danger")}>
+                  {scheduleIsValid
+                    ? "Con archivos se puede programar hasta 7 días adelante, por la vigencia temporal en Zernio."
+                    : scheduleIsLate
+                      ? "Con archivos, elegí una fecha dentro de los próximos 7 días."
+                      : "Elegí una fecha futura en horario de Córdoba."}
+                </p>
                 <div aria-live="polite">
-                  {timingError && <p className="mt-2 text-xs text-sys-danger">{timingError}</p>}
-                  {timingResult && <div className="mt-2 space-y-2 rounded-lg border border-sys-accent/15 bg-sys-accent/[0.03] p-3">
-                    <p className="text-[11px] text-sys-dim">{timingResult.note} · Hora de Córdoba</p>
-                    {timingResult.suggestions.map((suggestion, index) => <div key={suggestion.scheduledFor} className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-xs text-sys-strong">{index === 0 ? "✦ " : ""}{new Date(`${suggestion.scheduledFor}:00-03:00`).toLocaleString("es-AR", { timeZone: ZERNIO_TIME_ZONE, weekday: "long", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p>
-                        <p className="text-[11px] text-sys-dim">{suggestion.reason}</p>
-                      </div>
-                      <button type="button" onClick={() => { setScheduledFor(suggestion.scheduledFor); setTimingResult(null) }} disabled={suggestion.scheduledFor < minimumScheduleValue() || suggestion.scheduledFor > maximumMediaScheduleValue()} className="shrink-0 rounded-md border border-sys-accent/25 px-2 py-1 text-[11px] text-sys-accent disabled:opacity-40">Usar horario</button>
-                    </div>)}
-                    {timingResult.sources.length > 0 && <details className="text-[11px] text-sys-dim"><summary className="cursor-pointer">Fuentes de tendencias</summary><div className="mt-1 flex flex-wrap gap-2">{timingResult.sources.map(source => <a key={source.url} href={source.url} target="_blank" rel="noopener noreferrer" className="text-sys-accent hover:underline">{source.title}</a>)}</div></details>}
+                  {timingError && <p className="mt-2 text-sys-danger">{timingError}</p>}
+                  {timingResult && <div className="mt-3">
+                    <ul className="divide-y divide-sys-line border-y border-sys-line">
+                      {timingResult.suggestions.map((suggestion) => <li key={suggestion.scheduledFor} className="flex items-center justify-between gap-3 py-2">
+                        <div className="min-w-0">
+                          <p className="font-medium text-sys-strong first-letter:uppercase">{new Date(`${suggestion.scheduledFor}:00-03:00`).toLocaleString("es-AR", { timeZone: ZERNIO_TIME_ZONE, weekday: "long", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</p>
+                          <p className="text-[12px] text-sys-dim">{suggestion.reason}</p>
+                        </div>
+                        <Button onClick={() => { setScheduledFor(suggestion.scheduledFor); setTimingResult(null) }} disabled={suggestion.scheduledFor < minimumScheduleValue() || suggestion.scheduledFor > maximumMediaScheduleValue()}>Usar horario</Button>
+                      </li>)}
+                    </ul>
+                    <p className="mt-2 text-[12px] text-sys-dim">{timingResult.note} · Hora de Córdoba</p>
+                    {timingResult.sources.length > 0 && <details className="mt-1 text-[12px] text-sys-dim"><summary className="w-fit cursor-pointer py-1 hover:text-sys-strong">Fuentes de tendencias</summary><div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">{timingResult.sources.map(source => <a key={source.url} href={source.url} target="_blank" rel="noopener noreferrer" className="text-sys-accent hover:underline">{source.title}</a>)}</div></details>}
                   </div>}
                 </div>
               </div>
             )}
-            {mode === "schedule" && (
-              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sys-line bg-sys-column px-3 py-2">
-                <Timer className="h-3.5 w-3.5 text-sys-dim" />
-                <input
-                  type="date"
-                  aria-label="Fecha de publicación"
-                  value={scheduledDate}
-                  min={scheduleMinimum.slice(0, 10)}
-                  max={selectedAssets.length > 0 ? scheduleMaximum.slice(0, 10) : undefined}
-                  onChange={(event) => updateScheduledDate(event.target.value)}
-                  className="min-w-32 flex-1 bg-transparent text-xs text-sys-soft outline-none [color-scheme:dark]"
-                />
-                <div className="flex items-center gap-1" aria-label="Hora de publicación en formato de 24 horas">
-                  <select
-                    aria-label="Hora (00 a 23)"
-                    value={scheduledHour}
-                    onChange={(event) => updateScheduledTime(event.target.value, scheduledMinute)}
-                    className="rounded-md border border-sys-line bg-sys-column px-1.5 py-1 text-xs text-sys-soft outline-none focus:border-sys-accent/35"
-                  >
-                    {HOURS_24.map((hour) => <option key={hour} value={hour}>{hour}</option>)}
-                  </select>
-                  <span className="text-xs text-sys-dim">:</span>
-                  <select
-                    aria-label="Minutos (00 a 59)"
-                    value={scheduledMinute}
-                    onChange={(event) => updateScheduledTime(scheduledHour, event.target.value)}
-                    className="rounded-md border border-sys-line bg-sys-column px-1.5 py-1 text-xs text-sys-soft outline-none focus:border-sys-accent/35"
-                  >
-                    {MINUTES.map((minute) => <option key={minute} value={minute}>{minute}</option>)}
-                  </select>
-                </div>
-                <span className="text-[11px] text-sys-dim">24 h · Córdoba</span>
-              </div>
-            )}
-            {mode === "schedule" && (
-              <p className={cn("mt-1.5 text-[11px]", scheduleIsValid ? "text-sys-dim" : "text-sys-danger")}>
-                {scheduleIsValid
-                  ? "Los contenidos con archivos pueden programarse hasta 7 días por la vigencia temporal en Zernio."
-                  : selectedAssets.length > 0 && scheduledFor > scheduleMaximum
-                    ? "Con archivos, elegí una fecha dentro de los próximos 7 días."
-                    : "Elegí una fecha futura en horario de Córdoba."}
-              </p>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void publish()}
-            disabled={!ready || Boolean(historyAction) || action === "publish" || selectedAccounts.length === 0 || (!content.trim() && selectedAssets.length === 0) || !scheduleIsValid || !storySelectionIsValid}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-sys-accent px-4 py-2.5 text-sm font-semibold text-sys-on disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {action === "publish" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-            {editingPublicationId
-              ? "Guardar cambios"
-              : mode === "now"
-                ? `Publicar ${instagramOptions.publicationType === "story" ? "Story" : selectedIsReel ? "Reel" : "ahora"}`
-                : mode === "draft"
-                  ? "Guardar borrador"
-                  : `Programar ${instagramOptions.publicationType === "story" ? "Story" : selectedIsReel ? "Reel" : "publicación"}`}
-          </button>
-          {!storySelectionIsValid ? <p className="text-[11px] text-sys-danger">Las Stories requieren exactamente un asset.</p> : null}
+            <Button
+              variant="primary"
+              loading={action === "publish"}
+              onClick={() => void publish()}
+              disabled={!ready || Boolean(historyAction) || action === "publish" || selectedAccounts.length === 0 || (!content.trim() && selectedAssets.length === 0) || !scheduleIsValid || !storySelectionIsValid}
+              className="mt-5 h-10 w-full"
+            >
+              {editingPublicationId
+                ? "Guardar cambios"
+                : mode === "now"
+                  ? `Publicar ${publishTarget ?? "ahora"}`
+                  : mode === "draft"
+                    ? "Guardar borrador"
+                    : `Programar ${publishTarget ?? "publicación"}`}
+            </Button>
+            {selectedAccounts.length === 0 ? <p className="mt-2 text-[12px] text-sys-dim">Elegí al menos una cuenta de destino.</p> : null}
+            {!storySelectionIsValid ? <p className="mt-2 text-[12px] text-sys-danger">Las historias requieren exactamente un archivo.</p> : null}
+          </section>
         </div>
       )}
 
       {(error || context?.syncError) && (
-        <p className="mt-3 rounded-lg border border-sys-danger/15 bg-sys-danger/[0.05] p-2.5 text-xs text-sys-danger">{error || (context?.syncError ? friendlyZernioError(context.syncError) : null)}</p>
+        <p role="alert" className="mt-3 text-sys-danger">{error || (context?.syncError ? friendlyZernioError(context.syncError) : null)}</p>
       )}
       {success && (
-        <p className="mt-3 flex items-center gap-2 rounded-lg border border-sys-ok/15 bg-sys-ok/[0.05] p-2.5 text-xs text-sys-ok">
-          <CheckCircle2 className="h-3.5 w-3.5" />{success}
+        <p role="status" className="mt-3 flex items-start gap-2 text-sys-ok">
+          <Check className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />{success}
         </p>
       )}
 
       {(context?.publications?.length || 0) > 0 && (
-        <div className="mt-4 border-t border-sys-line pt-3">
-          <p className="mb-2 text-[11px] font-medium text-sys-dim">Últimos envíos</p>
-          <div className="space-y-2">
+        <section className="mt-6 border-t border-sys-line pt-5">
+          <h4 className={heading}>Últimos envíos</h4>
+          <ul className={cn(SURFACE, "divide-y divide-sys-line")}>
             {context!.publications.slice(0, 4).map((publication) => {
               const urls = findPublicationUrls(publication.platform_results)
+              const failed = ["failed", "partial"].includes(publication.status)
+              const editable = ["draft", "scheduled"].includes(publication.status)
               return (
-                <div key={publication.id} className="rounded-lg border border-sys-line bg-sys-column px-3 py-2">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className={cn(
-                      "text-xs",
-                      publication.status === "published" ? "text-sys-ok" : publication.status === "failed" ? "text-sys-danger" : "text-sys-soft",
-                    )}>
-                      {STATUS_LABELS[publication.status] || publication.status}
-                    </span>
-                    <span className="text-[11px] text-sys-dim">{new Date(publication.created_at).toLocaleString("es-AR", { timeZone: ZERNIO_TIME_ZONE })}</span>
+                <li key={publication.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2.5">
+                  <div className="min-w-0 flex-1 basis-56">
+                    <p className="text-sys-strong">
+                      <Status tone={publication.status === "published" ? "ok" : failed ? "danger" : publication.status === "cancelled" ? "dim" : "default"} className="text-[13px]">{STATUS_LABELS[publication.status] || publication.status}</Status>
+                      {publication.scheduled_for && publication.status === "scheduled" && <> para el {shortDateTime(publication.scheduled_for)}</>}
+                    </p>
+                    <p className="text-[12px] text-sys-dim">Enviada el {shortDateTime(publication.created_at)}</p>
+                    {publication.error_message && <p className="mt-1 break-words text-sys-danger">{friendlyZernioError(publication.error_message)}</p>}
+                    {urls.length > 0 && (
+                      <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                        {urls.slice(0, 4).map((url, index) => (
+                          <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sys-accent hover:underline [@media(pointer:coarse)]:min-h-10">
+                            Ver publicación {urls.length > 1 ? index + 1 : ""}<ExternalLink className="h-3 w-3" aria-hidden />
+                          </a>
+                        ))}
+                      </p>
+                    )}
                   </div>
-                  {publication.error_message && <p className="mt-1 text-[11px] text-sys-danger">{friendlyZernioError(publication.error_message)}</p>}
-                  {publication.scheduled_for && publication.status === "scheduled" && (
-                    <p className="mt-1 text-[11px] text-sys-dim">Programada para {new Date(publication.scheduled_for).toLocaleString("es-AR", { timeZone: ZERNIO_TIME_ZONE })}</p>
-                  )}
-                  {urls.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-2">
-                      {urls.slice(0, 4).map((url, index) => (
-                        <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[11px] text-sys-accent hover:underline">
-                          Ver publicación {urls.length > 1 ? index + 1 : ""}<ExternalLink className="h-3 w-3" />
-                        </a>
-                      ))}
-                    </div>
-                  )}
-                  <div className="mt-2 flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-1">
                     {publication.status === "cancelled" ? (
-                      <button type="button" onClick={() => void editPublication(publication, true)} disabled={Boolean(historyAction)} className="inline-flex items-center gap-1 rounded-md border border-sys-line px-2 py-1 text-[11px] text-sys-dim hover:text-sys-strong disabled:opacity-40">
-                        {historyAction === `edit:${publication.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCcw className="h-3 w-3" />}Reutilizar como nueva
-                      </button>
+                      <Button loading={historyAction === `edit:${publication.id}`} disabled={Boolean(historyAction)} onClick={() => void editPublication(publication, true)}>Reutilizar como nueva</Button>
                     ) : null}
-                    {["draft", "scheduled"].includes(publication.status) ? (
+                    {editable ? (
                       <>
-                        <button type="button" onClick={() => void editPublication(publication)} disabled={Boolean(historyAction)} className="inline-flex items-center gap-1 rounded-md border border-sys-line px-2 py-1 text-[11px] text-sys-dim hover:text-sys-strong disabled:opacity-40">
-                          {historyAction === `edit:${publication.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Pencil className="h-3 w-3" />}Editar
-                        </button>
-                        <button type="button" onClick={() => void cancelPublication(publication)} disabled={Boolean(historyAction)} className="inline-flex items-center gap-1 rounded-md border border-sys-danger/10 px-2 py-1 text-[11px] text-sys-danger hover:text-sys-danger disabled:opacity-40">
-                          {historyAction === `cancel:${publication.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}Cancelar
-                        </button>
+                        <Button loading={historyAction === `edit:${publication.id}`} disabled={Boolean(historyAction)} onClick={() => void editPublication(publication)}>Editar</Button>
+                        <Button variant="ghost" loading={historyAction === `cancel:${publication.id}`} disabled={Boolean(historyAction)} onClick={() => void cancelPublication(publication)}>Cancelar</Button>
                       </>
                     ) : null}
-                    {["failed", "partial"].includes(publication.status) ? (
-                      <button type="button" onClick={() => void retryPublication(publication)} disabled={Boolean(historyAction)} className="inline-flex items-center gap-1 rounded-md border border-sys-warn/10 px-2 py-1 text-[11px] text-sys-warn hover:text-sys-warn disabled:opacity-40">
-                        {historyAction === `retry:${publication.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCcw className="h-3 w-3" />}Reintentar
-                      </button>
+                    {failed ? (
+                      <Button loading={historyAction === `retry:${publication.id}`} disabled={Boolean(historyAction)} onClick={() => void retryPublication(publication)}>Reintentar</Button>
                     ) : null}
                   </div>
-                </div>
+                </li>
               )
             })}
-          </div>
-        </div>
+          </ul>
+        </section>
       )}
 
       <ZernioMediaPreparer

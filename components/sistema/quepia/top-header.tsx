@@ -99,7 +99,7 @@ export function TopHeader({
     ]
 
     const iconButtonClass =
-        "relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-white/50 transition-colors hover:bg-white/[0.06] hover:text-white/80"
+        "relative flex h-10 w-10 shrink-0 items-center justify-center rounded-md md:h-8 md:w-8 text-sys-dim transition-colors hover:bg-sys-line/60 hover:text-sys-strong"
 
     const renderMenuItem = (action: HeaderAction, className?: string) => (
         <button
@@ -109,7 +109,7 @@ export function TopHeader({
                 setMenuOpen(false)
                 action.onClick()
             }}
-            className={cn("flex min-h-10 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-white/70 transition-colors hover:bg-white/[0.06]", className)}
+            className={cn("flex min-h-10 w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-[13px] text-sys-soft md:min-h-8 transition-colors hover:bg-sys-line/60", className)}
         >
             <action.icon className="h-4 w-4" />
             {action.label}
@@ -117,25 +117,25 @@ export function TopHeader({
     )
 
     return (
-        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-[#0a0a0a]/95 px-3 sm:px-4">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-sys-line bg-[#0a0a0a] px-3 sm:px-4">
             <div className="flex min-w-0 items-center gap-1">
                 <button onClick={onMenuClick} className={cn(iconButtonClass, "md:hidden")} aria-label="Abrir menú">
                     <Menu className="h-5 w-5" />
                 </button>
 
-                <nav aria-label="Ubicación" className="flex min-w-0 items-center gap-1 text-sm">
-                    <button onClick={onOpenHome} className="hidden shrink-0 rounded px-1 text-white/40 transition-colors hover:text-white/70 sm:block">
+                <nav aria-label="Ubicación" className="flex min-w-0 items-center gap-1 text-[13px]">
+                    <button onClick={onOpenHome} className="hidden shrink-0 rounded px-1 text-sys-dim transition-colors hover:text-sys-soft sm:block">
                         Quepia
                     </button>
                     {breadcrumb.map((item, index) => {
                         const isLast = index === breadcrumb.length - 1
                         return (
                             <span key={`${index}-${item}`} className="flex min-w-0 items-center gap-1">
-                                <span aria-hidden className={cn("text-white/20", index === 0 && "hidden sm:inline")}>/</span>
+                                <span aria-hidden className={cn("text-sys-dim", index === 0 && "hidden sm:inline")}>/</span>
                                 {isLast ? (
-                                    <span aria-current="page" className="truncate px-1 text-white/80">{item}</span>
+                                    <span aria-current="page" className="truncate px-1 font-medium text-sys-strong">{item}</span>
                                 ) : (
-                                    <button onClick={onOpenProject} className="truncate rounded px-1 text-white/40 transition-colors hover:text-white/70">
+                                    <button onClick={onOpenProject} className="truncate rounded px-1 text-sys-dim transition-colors hover:text-sys-soft">
                                         {item}
                                     </button>
                                 )}
@@ -150,7 +150,7 @@ export function TopHeader({
                     <button
                         key={action.label}
                         onClick={action.onClick}
-                        className="hidden min-h-10 items-center gap-1.5 rounded-lg px-3 text-sm text-white/50 transition-colors hover:bg-white/[0.06] hover:text-white/80 lg:flex"
+                        className="hidden h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-sys-soft transition-colors hover:bg-sys-line/60 hover:text-sys-strong lg:flex"
                     >
                         <action.icon className="h-4 w-4" />
                         {action.label}
@@ -181,7 +181,7 @@ export function TopHeader({
                         <MoreHorizontal className="h-4 w-4" />
                     </button>
                     {menuOpen && (
-                        <div role="menu" className="absolute right-0 top-full z-50 mt-1 w-52 rounded-lg border border-white/[0.08] bg-[#111] p-1">
+                        <div role="menu" className="absolute right-0 top-full z-50 mt-1 w-52 rounded-lg border border-sys-line bg-sys-panel p-1 shadow-xl">
                             {projectActions.map((action) => renderMenuItem(action, "lg:hidden"))}
                             {generalActions.map((action) => renderMenuItem(action))}
                         </div>

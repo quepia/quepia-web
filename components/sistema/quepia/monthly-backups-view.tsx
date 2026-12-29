@@ -1,19 +1,23 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, ExternalLink, RefreshCw } from 'lucide-react'
+import { cn } from '@/lib/sistema/utils'
 import {
-  Archive,
-  ArrowLeft,
-  CheckCircle2,
-  ChevronRight,
-  Clock3,
-  ExternalLink,
-  FolderArchive,
-  Loader2,
-  RefreshCw,
-  Search,
-  TriangleAlert,
-} from 'lucide-react'
+  Button,
+  EmptyState,
+  IconButton,
+  INPUT,
+  Loading,
+  Page,
+  PageHeader,
+  Section,
+  Stats,
+  Status,
+  SURFACE,
+} from '../ui'
+import { Count, MAIN, matches, ROW_TITLE, SearchField, TABLE, TD, TH, TR } from './admin-parts'
+import { LoadError } from './load-error'
 import type {
   BackupClient,
   BackupMonth,
@@ -33,9 +37,32 @@ const dateLabel = (value: string) =>
     timeZone: 'America/Argentina/Cordoba',
     dateStyle: 'short',
     timeStyle: 'short',
+    hour12: false,
   })
-const buttonClass =
-  'inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-sm transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40'
+const number = (value: number) => value.toLocaleString('es-AR')
+const plural = (count: number, one: string, many: string) =>
+  `${number(count)} ${count === 1 ? one : many}`
+
+type Counts = Pick<BackupMonth, 'total' | 'backedUp' | 'pending' | 'failed'>
+
+function sumMonths(months: BackupMonth[]): Counts {
+  return months.reduce(
+    (sum, m) => ({
+      total: sum.total + m.total,
+      backedUp: sum.backedUp + m.backedUp,
+      pending: sum.pending + m.pending,
+      failed: sum.failed + m.failed,
+    }),
+    { total: 0, backedUp: 0, pending: 0, failed: 0 },
+  )
+}
+
+function BackupStatus({ counts }: { counts: Counts }) {
+  if (!counts.total) return <Status>Sin archivos</Status>
+  if (counts.failed) return <Status tone="warn">{number(counts.failed)} para revisar</Status>
+  if (counts.backedUp === counts.total) return <Status tone="ok">Al día</Status>
+  return <Status>{plural(counts.total - counts.backedUp, 'pendiente', 'pendientes')}</Status>
+}
 
 async function readResponse(response: Response) {
   const body = await response.json()
@@ -99,27 +126,14 @@ export function MonthlyBackupsView() {
   }, [load])
 
   const totals = useMemo(
-    () =>
-      (data?.clients || [])
-        .flatMap((c) => c.months)
-        .reduce(
-          (a, m) => ({
-            total: a.total + m.total,
-            saved: a.saved + m.backedUp,
-            pending: a.pending + m.pending,
-            failed: a.failed + m.failed,
-          }),
-          { total: 0, saved: 0, pending: 0, failed: 0 },
-        ),
+    () => sumMonths((data?.clients || []).flatMap((c) => c.months)),
     [data],
   )
   const selected = data?.clients.find((c) => c.id === selectedId)
   const years = [
     ...new Set(selected?.months.map((m) => m.key.slice(0, 4)) || []),
   ]
-  const clients = (data?.clients || []).filter((c) =>
-    c.name.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es')),
-  )
+  const clients = (data?.clients || []).filter((c) => matches(search, c.name))
 
   async function processPending() {
     if (processing) return
@@ -173,36 +187,36 @@ export function MonthlyBackupsView() {
     }
   }
 
+  const back = () => {
+    setSelectedId(null)
+    setYear('all')
+  }
+
   return (
-    <div className="h-full overflow-y-auto bg-[#0a0a0a] text-white">
-      <div className="mx-auto max-w-6xl space-y-7 px-4 py-6 sm:px-8 sm:py-9">
-        <header className="flex flex-col justify-between gap-5 lg:flex-row lg:items-start">
-          <div>
-            <div className="mb-3 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.16em] text-quepia-cyan">
-              <Archive className="h-4 w-4" /> Archivo de la agencia
-            </div>
-            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-              Backups mensuales
-            </h1>
-            <p className="mt-2 max-w-xl text-sm leading-6 text-white/50">
-              Los archivos de cada cliente, organizados por su mes de subida.
-              Incluye todas las versiones disponibles desde el inicio.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={buttonClass}
-              onClick={() => void load()}
-              disabled={loading}
-              aria-label="Actualizar backups"
-            >
-              <RefreshCw className="h-4 w-4" /> Actualizar
-            </button>
+    <Page>
+      {selected && (
+        <button
+          type="button"
+          className="mb-3 flex items-center gap-1.5 text-[13px] text-sys-dim hover:text-sys-strong [@media(pointer:coarse)]:min-h-10"
+          onClick={back}
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Backups mensuales
+        </button>
+      )}
+      <PageHeader
+        title={selected ? selected.name : 'Backups mensuales'}
+        description={
+          selected
+            ? plural(selected.months.length, 'mes con archivos', 'meses con archivos')
+            : `Todas las versiones de cada cliente, copiadas en Drive por mes de subida. Se revisan una vez por día.${data ? (data.lastRun ? ` Última vez: ${dateLabel(data.lastRun)}.` : ' Todavía no se hizo ninguna copia.') : ''}`
+        }
+        actions={
+          <>
+            <IconButton label="Actualizar backups" onClick={() => void load()} disabled={loading}>
+              <RefreshCw className="h-4 w-4" />
+            </IconButton>
             {processing ? (
-              <button
-                type="button"
-                className={buttonClass}
+              <Button
                 onClick={() => {
                   stop.current = true
                   setNotice(
@@ -210,314 +224,236 @@ export function MonthlyBackupsView() {
                   )
                 }}
               >
-                <Loader2 className="h-4 w-4 animate-spin" /> Detener después de
-                este lote
-              </button>
+                Detener después de este lote
+              </Button>
             ) : (
-              <button
-                type="button"
+              <Button
+                variant="primary"
                 onClick={() => void processPending()}
                 disabled={
                   !data?.enabled ||
                   data.running ||
                   totals.pending + totals.failed === 0
                 }
-                className={`${buttonClass} bg-quepia-cyan text-black hover:bg-quepia-cyan/90`}
               >
-                <FolderArchive className="h-4 w-4" />{' '}
                 {data?.running ? 'Respaldo en curso' : 'Respaldar pendientes'}
-              </button>
+              </Button>
             )}
-          </div>
-        </header>
+          </>
+        }
+      />
 
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border border-red-400/20 bg-red-400/5 p-4 text-sm text-red-200"
-          >
-            {error}
-            <button
-              type="button"
-              className="ml-3 underline"
-              onClick={() => void load()}
-            >
-              Reintentar
-            </button>
-          </div>
-        )}
-        {notice && (
-          <p
-            role="status"
-            className="rounded-xl border border-white/10 bg-white/[0.03] p-4 text-sm text-white/70"
-          >
-            {notice}
-          </p>
-        )}
-        {data && !data.enabled && (
-          <p
-            role="alert"
-            className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-4 text-sm text-white/80"
-          >
-            La conexión de respaldo con Drive está desactivada. El historial se
-            muestra, pero las copias están pendientes.
-          </p>
-        )}
-        {data?.lastError && (
-          <p role="alert" className="text-sm text-white/80">
-            Última ejecución: {data.lastError}
-          </p>
-        )}
-
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {[
-            ['Versiones registradas', totals.total],
-            ['Respaldadas', totals.saved],
-            ['Pendientes', totals.pending],
-            ['Para revisar', totals.failed],
-          ].map(([label, value]) => (
-            <div
-              key={label}
-              className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-5"
-            >
-              <p className="text-xs text-white/60">{label}</p>
-              <p className="mt-2 text-3xl font-semibold tabular-nums">
-                {loading ? '—' : value}
-              </p>
-            </div>
-          ))}
+      {error && <LoadError message={error} onRetry={() => void load()} />}
+      {(notice || (data && !data.enabled) || data?.lastError) && (
+        <div className="mb-5 space-y-1 text-[13px]">
+          {notice && (
+            <p role="status" className="text-sys-soft">
+              {notice}
+            </p>
+          )}
+          {data && !data.enabled && (
+            <p role="alert" className="text-sys-warn">
+              La conexión con Drive está desactivada. Se ve el historial, pero no
+              se hacen copias nuevas.
+            </p>
+          )}
+          {data?.lastError && (
+            <p role="alert" className="break-words text-sys-warn">
+              La última ejecución falló: {data.lastError}
+            </p>
+          )}
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/40">
-          <span>Revisión automática diaria · Horario de Argentina</span>
-          <span>
-            {data?.lastRun
-              ? `Última ejecución: ${dateLabel(data.lastRun)}`
-              : 'Sin ejecuciones registradas'}
-          </span>
-        </div>
-
-        {loading ? (
-          <div className="flex items-center justify-center gap-3 py-20 text-white/50">
-            <Loader2 className="h-5 w-5 animate-spin" /> Cargando historial…
-          </div>
-        ) : selected ? (
-          <section className="space-y-5">
-            <button
-              type="button"
-              className="flex items-center gap-2 text-sm text-white/50 hover:text-white"
-              onClick={() => {
-                setSelectedId(null)
-                setYear('all')
-              }}
-            >
-              <ArrowLeft className="h-4 w-4" /> Todos los clientes
-            </button>
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h2 className="text-xl font-semibold">{selected.name}</h2>
-                <p className="mt-1 text-sm text-white/60">
-                  {selected.months.length} meses con archivos registrados
-                </p>
-              </div>
-              <select
-                aria-label="Filtrar por año"
-                value={year}
-                onChange={(event) => setYear(event.target.value)}
-                className="rounded-lg border border-white/10 bg-[#1a1a1a] px-3 py-2 text-sm"
-              >
-                <option value="all">Todos los años</option>
-                {years.map((value) => (
-                  <option key={value}>{value}</option>
-                ))}
-              </select>
-            </div>
-            {!selected.months.length && <EmptyState />}
-            {years
-              .filter((value) => year === 'all' || year === value)
-              .map((value) => (
-                <div key={value} className="space-y-3">
-                  <h3 className="text-sm font-medium text-white/40">{value}</h3>
-                  <div className="grid gap-4 md:grid-cols-2">
-                    {selected.months
-                      .filter((m) => m.key.startsWith(value))
-                      .map((month) => (
-                        <MonthCard key={month.key} month={month} />
-                      ))}
-                  </div>
-                </div>
-              ))}
-          </section>
-        ) : (
-          <section className="space-y-5">
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-              <h2 className="text-lg font-medium">
-                Por cliente{' '}
-                <span className="ml-2 text-sm text-white/50">
-                  {data?.clients.length || 0}
-                </span>
-              </h2>
-              <label className="flex items-center gap-2 rounded-xl border border-white/10 px-3 py-2.5">
-                <Search className="h-4 w-4 text-white/50" />
-                <input
-                  aria-label="Buscar cliente"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Buscar cliente…"
-                  className="w-full bg-transparent text-sm outline-none placeholder:text-white/40 sm:w-48"
-                />
-              </label>
-            </div>
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {clients.map((client) => {
-                const total = client.months.reduce((sum, m) => sum + m.total, 0)
-                const saved = client.months.reduce(
-                  (sum, m) => sum + m.backedUp,
-                  0,
-                )
-                const failed = client.months.reduce(
-                  (sum, m) => sum + m.failed,
-                  0,
-                )
-                return (
-                  <button
-                    type="button"
-                    key={client.id}
-                    onClick={() => {
-                      setSelectedId(client.id)
-                      setYear('all')
-                    }}
-                    className="group rounded-2xl border border-white/[0.08] bg-white/[0.02] p-5 text-left transition hover:border-quepia-cyan/30 hover:bg-white/[0.04]"
-                  >
-                    <div className="mb-5 flex items-center justify-between">
-                      <span className="rounded-xl bg-quepia-cyan/10 p-2.5 text-quepia-cyan">
-                        <FolderArchive className="h-5 w-5" />
-                      </span>
-                      <ChevronRight className="h-4 w-4 text-white/25 group-hover:text-quepia-cyan" />
-                    </div>
-                    <h3 className="font-medium">{client.name}</h3>
-                    <p className="mt-1 text-xs text-white/40">
-                      {client.months.length} meses · {total} versiones
-                    </p>
-                    <div className="my-4 h-1 overflow-hidden rounded-full bg-white/5">
-                      <div
-                        className="h-full rounded-full bg-quepia-cyan"
-                        style={{
-                          width: `${total ? (saved / total) * 100 : 0}%`,
-                        }}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-white/50">
-                        {saved} de {total} respaldadas
-                      </span>
-                      {failed > 0 ? (
-                        <span className="text-white/80">
-                          {failed} para revisar
-                        </span>
-                      ) : total > 0 && saved === total ? (
-                        <CheckCircle2
-                          aria-label="Todo respaldado"
-                          className="h-4 w-4 text-quepia-cyan"
-                        />
-                      ) : (
-                        <Clock3 className="h-4 w-4 text-white/50" />
-                      )}
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
-            {!clients.length && (
-              <p className="py-12 text-center text-sm text-white/40">
-                No se encontraron clientes.
-              </p>
-            )}
-          </section>
-        )}
-        <p className="border-t border-white/[0.06] pt-5 text-xs leading-5 text-white/50">
-          El historial incluye archivos y versiones subidos al sistema, no
-          archivos que nunca se cargaron. Los meses sin subidas no generan
-          carpetas. Las copias se conservan si se elimina una tarea; los errores
-          indican material que necesita revisión.
-        </p>
-      </div>
-    </div>
-  )
-}
-
-function EmptyState() {
-  return (
-    <div className="rounded-2xl border border-dashed border-white/10 p-10 text-center text-sm text-white/40">
-      Todavía no hay archivos subidos para este cliente.
-    </div>
-  )
-}
-
-function MonthCard({ month }: { month: BackupMonth }) {
-  const complete = month.backedUp === month.total
-  return (
-    <article className="space-y-4 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-5">
-      <div className="flex items-center justify-between gap-3">
-        <h4 className="font-medium capitalize">
-          {monthLabel(month.key)} {month.key.slice(0, 4)}
-        </h4>
-        <span
-          className={`rounded-full px-2.5 py-1 text-[11px] ${month.failed ? 'bg-amber-400/10 text-white/80' : complete ? 'bg-quepia-cyan/10 text-quepia-cyan' : 'bg-white/5 text-white/50'}`}
-        >
-          {month.failed
-            ? 'Para revisar'
-            : complete
-              ? 'Respaldado'
-              : 'Pendiente'}
-        </span>
-      </div>
-      <p className="text-sm text-white/55">
-        {month.backedUp} de {month.total} versiones respaldadas
-        {month.open && (
-          <span className="ml-2 text-xs text-white/50">· Mes en curso</span>
-        )}
-      </p>
-      {month.lastVerified && (
-        <p className="text-xs text-white/50">
-          Copias verificadas desde {dateLabel(month.lastVerified)}
-        </p>
       )}
-      {month.folders.length ? (
-        <div className="flex flex-wrap gap-2">
-          {month.folders.map((id, index) => (
-            <a
-              key={id}
-              href={`https://drive.google.com/drive/folders/${encodeURIComponent(id)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs text-white/75 transition hover:border-quepia-cyan/30 hover:text-quepia-cyan"
-            >
-              <ExternalLink className="h-3.5 w-3.5" /> Abrir en Drive
-              {month.folders.length > 1 ? ` ${index + 1}` : ''}
-            </a>
-          ))}
-        </div>
+
+      {loading ? (
+        <Loading label="Cargando historial" />
+      ) : !data ? null : selected ? (
+        <ClientMonths
+          months={selected.months}
+          years={years}
+          year={year}
+          onYearChange={setYear}
+        />
       ) : (
-        <p className="text-xs text-white/50">
-          La carpeta estará disponible cuando se complete la primera copia.
-        </p>
+        <>
+          <Stats
+            className="mb-6"
+            items={[
+              { label: 'Versiones', value: number(totals.total) },
+              { label: 'Respaldadas', value: number(totals.backedUp) },
+              { label: 'Pendientes', value: number(totals.pending) },
+              {
+                label: 'Para revisar',
+                value: number(totals.failed),
+                tone: totals.failed ? 'warn' : 'default',
+              },
+            ]}
+          />
+          <div className="mb-3 flex items-center gap-3">
+            <SearchField value={search} onChange={setSearch} label="Buscar cliente" />
+            <Count
+              shown={clients.length}
+              total={data.clients.length}
+              unit={data.clients.length === 1 ? 'cliente' : 'clientes'}
+              searching={!!search.trim()}
+            />
+          </div>
+          <div className={SURFACE}>
+            {!clients.length ? (
+              <EmptyState title={search ? 'Ningún cliente coincide con la búsqueda' : 'Todavía no hay clientes con archivos'} />
+            ) : (
+              <table className={TABLE}>
+                <thead>
+                  <tr>
+                    <th className={TH}>Cliente</th>
+                    <th className={cn(TH, 'hidden text-right sm:table-cell')}>Meses</th>
+                    <th className={cn(TH, 'hidden text-right sm:table-cell')}>Versiones</th>
+                    <th className={cn(TH, 'hidden text-right sm:table-cell')}>Respaldadas</th>
+                    <th className={cn(TH, 'text-right')}>Estado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {clients.map((client) => {
+                    const counts = sumMonths(client.months)
+                    return (
+                      <tr key={client.id} className={cn(TR, 'relative')}>
+                        <td className={cn(TD, MAIN, 'h-11')}>
+                          <button
+                            type="button"
+                            title={client.name}
+                            className={cn(ROW_TITLE, 'after:absolute after:inset-0')}
+                            onClick={() => {
+                              setSelectedId(client.id)
+                              setYear('all')
+                            }}
+                          >
+                            {client.name}
+                          </button>
+                          <p className="text-[12px] tabular-nums text-sys-dim sm:hidden">
+                            {number(counts.backedUp)} de {number(counts.total)} respaldadas
+                          </p>
+                        </td>
+                        <td className={cn(TD, 'hidden text-right tabular-nums sm:table-cell')}>{client.months.length}</td>
+                        <td className={cn(TD, 'hidden text-right tabular-nums sm:table-cell')}>{number(counts.total)}</td>
+                        <td className={cn(TD, 'hidden text-right tabular-nums sm:table-cell')}>{number(counts.backedUp)}</td>
+                        <td className={cn(TD, 'text-right sm:min-w-32')}><BackupStatus counts={counts} /></td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </>
       )}
+
+      <p className="mt-6 max-w-[75ch] text-[12px] text-sys-dim">
+        El historial incluye los archivos y versiones que se subieron al sistema.
+        Los meses sin subidas no generan carpeta. Las copias se conservan aunque
+        se elimine la tarea.
+      </p>
+    </Page>
+  )
+}
+
+function ClientMonths({
+  months,
+  years,
+  year,
+  onYearChange,
+}: {
+  months: BackupMonth[]
+  years: string[]
+  year: string
+  onYearChange: (year: string) => void
+}) {
+  if (!months.length)
+    return (
+      <div className={SURFACE}>
+        <EmptyState title="Este cliente todavía no tiene archivos subidos" />
+      </div>
+    )
+  return (
+    <>
+      {years.length > 1 && (
+        <select
+          aria-label="Filtrar por año"
+          value={year}
+          onChange={(event) => onYearChange(event.target.value)}
+          className={cn(INPUT, 'mb-4 w-44')}
+        >
+          <option value="all">Todos los años</option>
+          {years.map((value) => (
+            <option key={value}>{value}</option>
+          ))}
+        </select>
+      )}
+      {years
+        .filter((value) => year === 'all' || year === value)
+        .map((value, index) => (
+          <Section key={value} title={value} first={index === 0}>
+            <ul className={cn(SURFACE, 'divide-y divide-sys-line')}>
+              {months
+                .filter((m) => m.key.startsWith(value))
+                .map((month) => (
+                  <MonthRow key={month.key} month={month} />
+                ))}
+            </ul>
+          </Section>
+        ))}
+    </>
+  )
+}
+
+function MonthRow({ month }: { month: BackupMonth }) {
+  return (
+    <li className="px-3 py-2.5 text-[13px] text-sys-soft">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:flex-nowrap">
+        <div className="min-w-0 flex-1">
+          <p className="font-medium text-sys-strong">
+            <span className="inline-block first-letter:uppercase">{monthLabel(month.key)}</span>
+            {month.open && <span className="font-normal text-sys-dim"> (en curso)</span>}
+          </p>
+          <p className="text-[12px] tabular-nums text-sys-dim">
+            {number(month.backedUp)} de {number(month.total)} respaldadas
+            {month.lastVerified && `, verificadas desde ${dateLabel(month.lastVerified)}`}
+          </p>
+        </div>
+        <BackupStatus counts={month} />
+        <div className="flex basis-full flex-wrap items-center gap-x-4 sm:w-32 sm:basis-auto sm:flex-col sm:items-end">
+          {month.folders.length ? (
+            month.folders.map((id, index) => (
+              <a
+                key={id}
+                href={`https://drive.google.com/drive/folders/${encodeURIComponent(id)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-sys-accent hover:underline [@media(pointer:coarse)]:min-h-10"
+              >
+                Abrir en Drive{month.folders.length > 1 ? ` ${index + 1}` : ''}
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+              </a>
+            ))
+          ) : (
+            <span className="text-[12px] text-sys-dim">Sin carpeta todavía</span>
+          )}
+        </div>
+      </div>
       {month.errors.length > 0 && (
-        <details className="border-t border-white/5 pt-3">
-          <summary className="cursor-pointer text-xs text-white/80">
-            <TriangleAlert className="mr-1.5 inline h-3.5 w-3.5" />{' '}
-            {month.errors.length} archivos para revisar
+        <details className="mt-1">
+          <summary className="w-fit cursor-pointer text-[12px] text-sys-soft hover:text-sys-strong [@media(pointer:coarse)]:py-2.5">
+            Ver {plural(month.errors.length, 'archivo con error', 'archivos con error')}
           </summary>
-          <ul className="mt-3 space-y-3">
+          <ul className="mt-2 space-y-2 text-[12px]">
             {month.errors.map((item) => (
-              <li key={item.id} className="text-xs">
-                <p className="break-words text-white/70">{item.name}</p>
-                <p className="mt-1 break-words text-white/40">{item.message}</p>
+              <li key={item.id}>
+                <p className="break-words text-sys-soft">{item.name}</p>
+                <p className="break-words text-sys-dim">{item.message}</p>
               </li>
             ))}
           </ul>
         </details>
       )}
-    </article>
+    </li>
   )
 }

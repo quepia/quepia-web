@@ -47,29 +47,29 @@ export function OAuthLifecycleList({
 
   return (
     <section className="mt-6">
-      <h2 className="text-sm font-semibold text-white">
+      <h2 className="text-[13px] font-semibold text-sys-strong">
         Tus conexiones{" "}
-        <span className="font-normal text-white/45">{rows.length}</span>
+        <span className="font-normal text-sys-dim">{rows.length}</span>
       </h2>
-      <p className="mt-1 text-xs leading-5 text-white/50">
+      <p className="mt-1 max-w-[75ch] text-[12px] leading-5 text-sys-dim">
         Cada aplicación se registra de nuevo al conectarla, por eso un mismo
         nombre puede repetirse. Las que dicen «Sin uso registrado» suelen ser
         intentos viejos.
       </p>
 
       {!lifecycle.oauthGrantStateAvailable ? (
-        <p className="mt-3 rounded-lg border border-amber-400/40 px-3 py-2 text-sm text-amber-100">
+        <p className="mt-3 rounded-lg border border-sys-line px-3 py-2 text-[13px] text-sys-warn">
           Supabase no respondió el estado de sus aprobaciones. La lista sale de
           la base de Quepia y podés revocar igual.
         </p>
       ) : null}
 
       {rows.length === 0 ? (
-        <p className="mt-3 rounded-lg border border-white/10 px-3 py-6 text-center text-sm text-white/50">
+        <p className="mt-3 rounded-lg bg-sys-column px-3 py-10 text-center text-[13px] text-sys-dim">
           No tenés aplicaciones conectadas.
         </p>
       ) : (
-        <ul className="mt-3 divide-y divide-white/10 rounded-lg border border-white/10">
+        <ul className="mt-3 divide-y divide-sys-line rounded-lg bg-sys-column">
           {rows.map(({ client, state }) => (
             <OAuthClientRow key={client.id} client={client} state={state} />
           ))}
@@ -89,19 +89,19 @@ function OAuthClientRow({
   const needsAction = state !== "active"
 
   return (
-    <li className="flex flex-col gap-3 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+    <li className="flex flex-col gap-3 px-3 py-3 sm:px-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
-        <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
-          <span className="break-words font-medium text-white">
+        <p className="flex flex-wrap items-baseline gap-x-3 text-[13px]">
+          <span className="break-words font-medium text-sys-strong">
             {client.name ?? "Aplicación sin nombre"}
           </span>
           <span
-            className={`text-xs ${needsAction ? "font-medium text-amber-200" : "text-white/45"}`}
+            className={`text-[12px] ${needsAction ? "font-medium text-sys-warn" : "text-sys-dim"}`}
           >
             {STATE_LABELS[state]}
           </span>
         </p>
-        <p className="mt-0.5 text-xs text-white/50">
+        <p className="mt-0.5 text-[12px] text-sys-dim">
           {client.lastUsedAt
             ? `Último uso: ${formatDate(client.lastUsedAt)}`
             : "Sin uso registrado"}
@@ -112,11 +112,11 @@ function OAuthClientRow({
             ? ` · Vence: ${formatDate(client.grant.expiresAt)}`
             : ""}
         </p>
-        <p className="mt-0.5 break-all font-mono text-[11px] text-white/35">
+        <p className="mt-0.5 break-all font-mono text-[11px] text-sys-dim">
           {client.id}
         </p>
         {state === "incomplete" ? (
-          <p className="mt-1 text-xs leading-5 text-amber-100/80">
+          <p className="mt-1 text-[12px] leading-5 text-sys-warn">
             Quedó aprobada, pero sin acceso. Descartala y conectala de nuevo
             desde la aplicación.
           </p>
@@ -132,7 +132,7 @@ function OAuthClientRow({
         <button
           type="submit"
           aria-label={`${state === "incomplete" ? "Descartar" : "Revocar"} ${client.name ?? "aplicación"} ${client.id}`}
-          className="inline-flex min-h-9 items-center rounded-lg border border-white/15 px-3 text-xs font-medium text-red-200 transition-colors hover:border-red-400/50 hover:bg-red-500/10"
+          className="inline-flex h-8 items-center rounded-md border border-sys-line px-3 text-[13px] text-sys-danger transition-colors hover:bg-sys-danger/10 [@media(pointer:coarse)]:h-10"
         >
           {state === "incomplete" ? "Descartar" : "Revocar"}
         </button>

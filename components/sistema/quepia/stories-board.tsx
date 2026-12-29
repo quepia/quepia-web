@@ -3,21 +3,29 @@
 import Image from "next/image"
 import { useVisiblePolling } from "@/lib/hooks/use-visible-polling"
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Check, ImageIcon, Loader2, Plus, RefreshCw, Send, Sparkles, X } from "lucide-react"
+import { Loader2, Plus, RefreshCw } from "lucide-react"
 import type { ClientBrief, ColumnWithTasks, Task } from "@/types/sistema"
 import { EMPTY_STORY, readStorySettings, storyReservation, STORY_JOB_LABELS, type StoryJob, type StorySettings } from "@/lib/ai/stories"
-import { StoryEditor, StoryFields, storyRequest, STORY_BUTTON, STORY_INPUT } from "./story-editor"
+import { StoryEditor, StoryFields, storyRequest } from "./story-editor"
+import { Button, EmptyState, Field, IconButton, INPUT, Loading, Modal, Status, type Tone } from "@/components/sistema/ui"
+import { useConfirm } from "@/components/ui/confirm-provider"
+import { BoardPopover } from "./board-popover"
+import { Fold } from "./fold"
 import { ZernioPublishingPanel } from "./zernio-publishing-panel"
 import { cn } from "@/lib/sistema/utils"
 
 type BoardJob = StoryJob & { recoverable: boolean; approved: boolean }
 type StoriesData = { monthly: { limit: number; spent: number; reserved: number; remaining: number }; tasks: Task[]; jobs: BoardJob[]; brief: ClientBrief | null; configured: boolean; model: string; userId: string; canPublish: boolean }
 type Draft = { title: string; settings: StorySettings }
+const JOB_TONES: Record<StoryJob["status"], Tone> = { queued:"dim", running:"dim", succeeded:"warn", failed:"danger", needs_attention:"danger", cancelled:"dim" }
+const usd = (value: number) => `USD ${value.toFixed(2).replace(".",",")}`
+const storyDate = (value: string) => value ? new Date(`${value}T12:00:00Z`).toLocaleDateString("es-AR",{weekday:"short",day:"numeric",month:"short",timeZone:"UTC"}) : "Sin fecha"
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Cordoba", year:"numeric",month:"2-digit",day:"2-digit" }).format(new Date())
 
 export function StoriesBoard({ projectId, columns, onTaskClick, onChanged }: {
   projectId: string; columns: ColumnWithTasks[]; onTaskClick?: (task: Task) => void; onChanged: () => void
 }) {
+  const { confirm } = useConfirm()
   const [data,setData] = useState<StoriesData | null>(null)
   const [error,setError] = useState("")
   const [busy,setBusy] = useState("")
@@ -34,6 +42,7 @@ export function StoriesBoard({ projectId, columns, onTaskClick, onChanged }: {
   const [rules,setRules] = useState("")
   const [filter,setFilter] = useState("all")
   const mounted = useRef(true)
+  const publishingTouched = useRef(false)
   const loadingRef = useRef(false)
   const generationKey = useRef<string | null>(null)
   const load = useCallback(async () => {
@@ -93,70 +102,134 @@ export function StoriesBoard({ projectId, columns, onTaskClick, onChanged }: {
     generationKey.current=null; setSelected([])
   }
 
-  return <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-    <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
-      <div><h2 className="text-lg font-semibold text-sys-strong">Historias</h2><p className="mt-1 text-xs text-sys-dim">Usamos la descripción de cada tarea y el brief. Seleccioná historias y generá; podés ajustar las opciones antes.</p></div>
-      <div className="flex gap-2"><button className={STORY_BUTTON} onClick={()=>void load()} disabled={Boolean(busy)} aria-label="Actualizar historias"><RefreshCw size={14}/></button><button className={STORY_BUTTON} onClick={()=>{setRules(data?.brief?.ai_generation_notes || "");setRulesOpen(true)}}>Reglas del cliente</button><button className={cn(STORY_BUTTON,"border-sys-accent/40 text-sys-accent")} disabled={!data||!columns.length} onClick={()=>{setCreating(true);setColumnId(columns[0]?.id || "");setDrafts([])}}><Plus size={14}/>Crear historias</button></div>
+  // La ventana se cierra también con Escape o tocando afuera: antes de perder algo escrito, preguntamos.
+  async function closeKeeping(dirty: boolean, description: string, close: () => void) {
+    if (busy) return
+    if (dirty && !await confirm({ title:"¿Cerrar sin guardar?", description, confirmText:"Cerrar", cancelText:"Seguir acá", tone:"danger" })) return
+    close()
+  }
+  const closeCreating = () => void closeKeeping(Boolean(drafts.length || request.trim()),"Se pierde lo que preparaste en este lote.",()=>setCreating(false))
+  const closeRules = () => void closeKeeping(rules!==(data?.brief?.ai_generation_notes || ""),"Se pierden los cambios en las reglas.",()=>setRulesOpen(false))
+  const closePublishing = () => void closeKeeping(publishingTouched.current,"Se pierde lo que cambiaste y todavía no programaste.",()=>setPublishing(null))
+
+  const clearSelection = () => { setSelected([]); generationKey.current=null }
+  const cantAfford = reservation>(data?.monthly.remaining ?? 0)
+
+  return <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-2 sm:px-5">
+      <select aria-label="Filtrar historias" className={cn(INPUT,"mr-1 w-auto")} value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Todas las historias</option><option value="today">Hoy</option><option value="queued">En cola</option><option value="running">Generando</option><option value="succeeded">Para revisar</option><option value="failed">Fallidas</option><option value="needs_attention">Requieren revisión</option></select>
+      <Button variant="ghost" className="px-2.5" disabled={Boolean(busy)||!visibleTasks.length} onClick={()=>{setSelected(visibleTasks.slice(0,20).map(task=>task.id));generationKey.current=null}}>Seleccionar{visibleTasks.length>20?" 20":" todas"}</Button>
+      {pending&&<span role="status" className="flex items-center gap-2 px-2 text-[12px] text-sys-dim"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden/>Generando historias</span>}
+      <div className="flex flex-1 flex-wrap items-center justify-end gap-1">
+        {data&&<BoardPopover label="Saldo mensual de IA" align="right" trigger={<>Saldo <span className={cn("tabular-nums",data.monthly.remaining<=0?"text-sys-warn":"text-sys-dim")}>{usd(data.monthly.remaining)}</span></>}>
+          {()=><div className="p-2 text-[12px] leading-5 text-sys-dim">
+            <dl className="space-y-1 tabular-nums">{([["Límite del mes",data.monthly.limit],["Consumido",data.monthly.spent],["Reservado",data.monthly.reserved],["Disponible",data.monthly.remaining]] as const).map(([label,value])=><div key={label} className="flex justify-between gap-3"><dt>{label}</dt><dd className="text-sys-strong">{usd(value)}</dd></div>)}</dl>
+            <p className="mt-2 border-t border-sys-line pt-2">Se comparte entre todos los clientes. No es el saldo de la cuenta de OpenAI.</p>
+          </div>}
+        </BoardPopover>}
+        <Button variant="ghost" className="px-2.5" onClick={()=>{setRules(data?.brief?.ai_generation_notes || "");setRulesOpen(true)}}>Reglas del cliente</Button>
+        <IconButton label="Actualizar historias" onClick={()=>void load()} disabled={Boolean(busy)}><RefreshCw className="h-3.5 w-3.5"/></IconButton>
+        <Button className="ml-1" variant={selectedTasks.length?"secondary":"primary"} disabled={!data||!columns.length} onClick={()=>{setCreating(true);setColumnId(columns[0]?.id || "");setDrafts([])}}><Plus className="h-3.5 w-3.5"/>Crear historias</Button>
+      </div>
     </div>
-    {error&&<p role="alert" className="mb-4 rounded-lg border border-sys-danger/20 bg-sys-danger/10 p-3 text-sm text-sys-danger">{error}</p>}
-    {!data&&!error&&<div className="flex justify-center py-20"><Loader2 className="animate-spin text-sys-accent"/></div>}
-    {data&&!data.configured&&<p className="mb-4 rounded-lg bg-sys-warn/10 p-3 text-xs text-sys-warn">La generación con IA está pendiente de configuración. Podés preparar historias; para generar la pieza completa hace falta configurar OpenAI.</p>}
-    {data&&!data.brief&&<p className="mb-4 rounded-lg bg-sys-warn/10 p-3 text-xs text-sys-warn">Este cliente necesita un brief para preparar prompts y generar imágenes con su identidad.</p>}
-    {data&&<>
-      <div className="mb-4 rounded-lg border border-sys-line bg-sys-column p-4">
-        <p className="text-sm text-sys-strong">Saldo mensual disponible en la app: <strong className="text-sys-accent">USD {data.monthly.remaining.toFixed(2)}</strong></p>
-        <p className="mt-1 text-xs text-sys-dim">Compartido entre clientes · Límite: USD {data.monthly.limit.toFixed(2)} · Consumido: USD {data.monthly.spent.toFixed(2)} · Reservado: USD {data.monthly.reserved.toFixed(2)}. No representa el saldo de la cuenta de OpenAI.</p>
-      </div>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-2"><select aria-label="Filtrar historias" className={cn(STORY_INPUT,"w-auto")} value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Todas las historias</option><option value="today">Hoy</option><option value="queued">En cola</option><option value="running">Generando</option><option value="succeeded">Para revisar</option><option value="failed">Fallidas</option><option value="needs_attention">Requieren revisión</option></select><button className={STORY_BUTTON} disabled={Boolean(busy)} onClick={()=>{setSelected(visibleTasks.slice(0,20).map(task=>task.id));generationKey.current=null}}>Seleccionar hasta 20</button></div>
-        {pending&&<span className="flex items-center gap-2 text-xs text-sys-accent"><Loader2 size={13} className="animate-spin"/>Procesando historias</span>}
-      </div>
-      {selectedTasks.length>0&&<div className="mb-5 rounded-lg border border-sys-accent/20 bg-sys-accent/5 p-4">
-        <div className="flex flex-wrap items-center gap-3"><span className="text-sm text-sys-strong">{selectedTasks.length} seleccionadas</span><button disabled={Boolean(busy)||!selectedReady||reservation>(data?.monthly.remaining ?? 0)||selected.length>20} className={cn(STORY_BUTTON,"border-sys-accent/40 text-sys-accent")} onClick={()=>void action("generate",generate)}>{busy==="generate"?<Loader2 size={14} className="animate-spin"/>:<Sparkles size={14}/>}Generar seleccionadas</button><button className={STORY_BUTTON} onClick={()=>{setSelected([]);generationKey.current=null}}>Limpiar selección</button></div>
-        <p className="mt-2 text-[11px] text-sys-dim">Con fotos del banco, OpenAI genera el diseño en una capa transparente y el sistema la coloca sobre la foto original, sin regenerarla. Los textos, el logo y los recursos gráficos los resuelve la IA usando el brief y los diseños de referencia. Reserva automática de este lote: USD {reservation.toFixed(2)}. El costo real depende del consumo de OpenAI; no es una cotización ni un tope garantizado. Cada regeneración es un nuevo intento.</p>
-        {reservation>data.monthly.remaining&&<p role="status" className="mt-2 text-xs text-sys-warn">El saldo mensual disponible de la app no alcanza para este lote. Seleccioná menos historias o esperá a que se libere saldo reservado.</p>}
-        {!selectedReady&&<p className="mt-2 text-xs text-sys-warn">Completá el brief para generar con IA, o elegí una foto para composición fiel. Esperá a que terminen las historias que ya están generando.</p>}
-      </div>}
-      {visibleTasks.length===0?<div className="rounded-lg border border-dashed border-sys-line p-14 text-center"><ImageIcon className="mx-auto mb-3 text-sys-dim" size={32}/><p className="text-sm text-sys-soft">Todavía no hay historias en esta vista.</p><p className="mt-2 text-xs text-sys-dim">Creá una historia o prepará un lote desde una descripción.</p></div>:<div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">{visibleTasks.map(task=>{
+
+    <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6 pt-1 sm:px-5">
+      {error&&<p role="alert" className="mb-3 text-[13px] text-sys-danger">{error}</p>}
+      {data&&!data.configured&&<p className="mb-3 text-[13px] text-sys-warn">Falta configurar OpenAI para generar. Mientras tanto, podés preparar las historias.</p>}
+      {data&&!data.brief&&<p className="mb-3 text-[13px] text-sys-warn">Este cliente no tiene brief. Hace falta para generar con su identidad.</p>}
+      {!data&&!error&&<Loading label="Cargando historias" className="py-20"/>}
+      {data&&(visibleTasks.length===0?(
+        <EmptyState className="py-20" title={filter==="all"?"Todavía no hay historias":"No hay historias en esta vista"} description={filter==="all"?"Creá una a mano o prepará un lote con IA a partir de una descripción.":"Probá con otro filtro."} action={filter==="all"?undefined:<Button onClick={()=>setFilter("all")}>Ver todas</Button>}/>
+      ):<ul className="grid grid-cols-2 gap-x-3 gap-y-6 sm:gap-x-4 md:grid-cols-3 xl:grid-cols-5 2xl:grid-cols-6">{visibleTasks.map(task=>{
         const settings=readStorySettings(task.type_metadata, task),job=latest(task.id)
         const blocked=job&&["queued","running"].includes(job.status)
-        return <article key={task.id} className={cn("overflow-hidden rounded-lg border bg-sys-card", selected.includes(task.id)?"border-sys-accent/60":"border-sys-line")}>
-          <div className="relative aspect-[9/16] overflow-hidden bg-sys-column">
-            {job?.previewUrl?<Image unoptimized fill sizes="(max-width:768px) 45vw, 240px" className="object-contain" src={job.previewUrl} alt={task.titulo}/>:<div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">{blocked?<Loader2 className="animate-spin text-sys-accent"/>:<ImageIcon className="text-sys-dim"/>}<span className="text-xs text-sys-dim">{job?STORY_JOB_LABELS[job.status]:"Borrador"}</span></div>}
-            <label className="absolute left-2 top-2 flex h-7 w-7 items-center justify-center rounded-lg bg-black/70"><input type="checkbox" aria-label={`Seleccionar ${task.titulo}`} disabled={Boolean(busy)||Boolean(blocked)} checked={selected.includes(task.id)} onChange={e=>{generationKey.current=null;setSelected(current=>e.target.checked?[...current,task.id]:current.filter(id=>id!==task.id))}}/></label>
-            <span className="absolute right-2 top-2 rounded bg-black/75 px-2 py-1 text-[11px] text-white/80">{job?.approved?"Aprobada":job?STORY_JOB_LABELS[job.status]:"Borrador"}</span>
+        const checked=selected.includes(task.id)
+        const versions=data.jobs.filter(j=>j.task_id===task.id).length
+        return <li key={task.id} className="flex min-w-0 flex-col">
+          <div className={cn("relative aspect-[9/16] overflow-hidden rounded-lg bg-sys-column",checked&&"ring-2 ring-sys-accent")}>
+            {job?.previewUrl
+              ?<a href={job.previewUrl} target="_blank" rel="noreferrer" aria-label={`Ver la imagen de ${task.titulo}`} className="absolute inset-0"><Image unoptimized fill sizes="(max-width:768px) 45vw, 240px" className="object-contain" src={job.previewUrl} alt={task.titulo}/></a>
+              :<div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-[13px] leading-5 text-sys-dim">
+                {blocked?<><Loader2 className="h-4 w-4 animate-spin" aria-hidden/>{STORY_JOB_LABELS[job.status]}</>:<span className="line-clamp-6">{settings.headline||settings.request||"Sin imagen todavía"}</span>}
+              </div>}
+            <label className="absolute left-0 top-0 flex h-11 w-11 cursor-pointer items-center justify-center"><span className="flex h-7 w-7 items-center justify-center rounded-md bg-black/60"><input type="checkbox" className="h-4 w-4 accent-sys-accent" aria-label={`Seleccionar ${task.titulo}`} disabled={Boolean(busy)||Boolean(blocked)} checked={checked} onChange={e=>{generationKey.current=null;setSelected(current=>e.target.checked?[...current,task.id]:current.filter(id=>id!==task.id))}}/></span></label>
           </div>
-          <div className="space-y-2 p-3"><p className="truncate text-sm font-medium text-sys-strong" title={task.titulo}>{task.titulo}</p><p className="text-[11px] text-sys-dim">{settings.date||"Sin fecha"} · {job?.settings.renderMode==="ai-overlay" ? "Foto original + diseño IA" : job && job.settings.renderMode!=="full-ai" ? (job.settings.mode==="faithful"?"Foto original · anterior":"IA · anterior") : "OpenAI · pieza completa"}{job?.cost_usd!=null?` · USD ${Number(job.cost_usd).toFixed(3)}`:""}</p>
-            {job?.error_message&&<p className="text-[11px] text-sys-danger">{job.error_message}</p>}
-            {selected.includes(task.id)&&<button className={cn(STORY_BUTTON,"w-full border-sys-accent/40 text-sys-accent")} disabled={Boolean(busy)||!selectedReady||reservation>data.monthly.remaining||selectedTasks.length>20} onClick={()=>void action("generate",generate)}>{busy==="generate"?<Loader2 size={14} className="animate-spin"/>:<Sparkles size={14}/>}{selectedTasks.length===1?"Generar historia":`Generar ${selectedTasks.length} seleccionadas`}</button>}
-            <div className="flex flex-wrap gap-1.5"><button className={STORY_BUTTON} disabled={Boolean(busy)} onClick={()=>setEditor(task)}>Editar</button>
-              {job?.status==="queued"&&<button className={STORY_BUTTON} disabled={Boolean(busy)} onClick={()=>void action("cancel",()=>storyRequest({action:"cancel",projectId,jobId:job.id}))}>Cancelar</button>}
-              {job?.recoverable&&["failed","needs_attention"].includes(job.status)&&<button className={STORY_BUTTON} disabled={Boolean(busy)} onClick={()=>void action("recover",()=>storyRequest({action:"recover",projectId,jobId:job.id}))}>Recuperar sin regenerar</button>}
-              {job?.status==="succeeded"&&!job.approved&&<button className={cn(STORY_BUTTON,"text-sys-accent")} disabled={Boolean(busy)} onClick={()=>void action("approve",()=>storyRequest({action:"approve",projectId,jobId:job.id}))}><Check size={12}/>Aprobar</button>}
-              {job?.approved&&data.canPublish&&<button className={cn(STORY_BUTTON,"text-sys-accent")} onClick={()=>setPublishing({task,job})}><Send size={12}/>Publicar</button>}
-              {job?.previewUrl&&<a className={STORY_BUTTON} href={job.previewUrl} target="_blank" rel="noreferrer">Ver imagen</a>}
-              {data.jobs.filter(j=>j.task_id===task.id).length>1&&<button className={STORY_BUTTON} onClick={()=>onTaskClick?.(task)}>Ver versiones</button>}
-            </div>
+          <p className="mt-2 line-clamp-2 text-[13px] font-medium leading-[1.35] text-sys-strong" title={task.titulo}>{task.titulo}</p>
+          <p className="mt-1 flex flex-wrap gap-x-2 text-[12px] tabular-nums text-sys-dim">
+            <span>{storyDate(settings.date)}</span>
+            <Status tone={job?.approved?"ok":job?JOB_TONES[job.status]:"dim"}>{job?.approved?"Aprobada":job?STORY_JOB_LABELS[job.status]:"Borrador"}</Status>
+          </p>
+          {job&&<p className="mt-0.5 text-[12px] tabular-nums text-sys-dim">{job.settings.renderMode==="ai-overlay"?"Foto original":job.settings.renderMode!=="full-ai"?(job.settings.mode==="faithful"?"Foto original, sistema anterior":"IA, sistema anterior"):"Todo con IA"}{job.cost_usd!=null?`, USD ${Number(job.cost_usd).toFixed(3).replace(".",",")}`:""}</p>}
+          {job?.error_message&&<p className="mt-1 text-[12px] text-sys-danger">{job.error_message}</p>}
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {job?.status==="succeeded"&&!job.approved&&<Button className={SMALL} disabled={Boolean(busy)} onClick={()=>void action("approve",()=>storyRequest({action:"approve",projectId,jobId:job.id}))}>Aprobar</Button>}
+            {job?.approved&&data.canPublish&&<Button className={SMALL} onClick={()=>{publishingTouched.current=false;setPublishing({task,job})}}>Publicar</Button>}
+            {job?.status==="queued"&&<Button className={SMALL} disabled={Boolean(busy)} onClick={()=>void action("cancel",()=>storyRequest({action:"cancel",projectId,jobId:job.id}))}>Cancelar</Button>}
+            {job?.recoverable&&["failed","needs_attention"].includes(job.status)&&<Button className={SMALL} title="Recupera la imagen ya generada, sin pagar otra" disabled={Boolean(busy)} onClick={()=>void action("recover",()=>storyRequest({action:"recover",projectId,jobId:job.id}))}>Recuperar</Button>}
+            <Button variant={job?"ghost":"secondary"} className={SMALL} disabled={Boolean(busy)} onClick={()=>setEditor(task)}>Editar</Button>
+            {versions>1&&<Button variant="ghost" className={SMALL} onClick={()=>onTaskClick?.(task)}>{versions} versiones</Button>}
           </div>
-        </article>
-      })}</div>}
-    </>}
-    {editor&&data&&<StoryEditor key={editor.id} task={editor} projectId={projectId} userId={data.userId} brief={data.brief} canGenerate={data.configured && !["queued","running"].includes(latest(editor.id)?.status || "")} onClose={()=>setEditor(null)} onSaved={()=>{void load();onChanged()}} onTaskClick={onTaskClick}/>}
-    {creating&&<div role="dialog" aria-modal="true" aria-label="Crear historias" className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-3">
-      <div className="flex max-h-[92vh] w-full max-w-3xl flex-col rounded-lg border border-sys-line bg-sys-card">
-        <div className="flex items-center justify-between border-b border-sys-line p-5"><h2 className="font-medium text-sys-strong">Crear historias</h2><button className={STORY_BUTTON} aria-label="Cerrar creación" disabled={Boolean(busy)} onClick={()=>setCreating(false)}><X size={16}/></button></div>
-        <fieldset disabled={Boolean(busy)} className="space-y-4 overflow-y-auto p-5">
-          {error&&<p role="alert" className="text-sm text-sys-danger">{error}</p>}
-          <label className="block text-xs text-sys-soft">Qué querés comunicar <textarea className={cn(STORY_INPUT,"mt-2")} rows={3} value={request} onChange={e=>setRequest(e.target.value)} maxLength={4000} placeholder="Cinco historias para esta semana, destacando las reservas y la experiencia del camping"/></label>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3"><label className="text-xs text-sys-soft">Cantidad<input type="number" min={1} max={20} className={cn(STORY_INPUT,"mt-2")} value={count} onChange={e=>setCount(Number(e.target.value))}/></label><label className="text-xs text-sys-soft">Desde<input type="date" className={cn(STORY_INPUT,"mt-2")} value={date} onChange={e=>setDate(e.target.value)}/></label><label className="text-xs text-sys-soft">Columna<select className={cn(STORY_INPUT,"mt-2")} value={columnId} onChange={e=>setColumnId(e.target.value)}>{columns.map(column=><option key={column.id} value={column.id}>{column.nombre}</option>)}</select></label></div>
-          <div className="flex flex-wrap gap-2"><button className={STORY_BUTTON} disabled={!request.trim()||!data?.brief||count<1||count>20||!date} onClick={()=>void action("plan",plan,false)}><Sparkles size={14}/>Preparar lote con IA</button><button className={STORY_BUTTON} onClick={()=>setDrafts([{title:request.slice(0,100)||"Nueva historia",settings:{...EMPTY_STORY,request,date,referenceAssetIds:[]}}])}>Crear una manualmente</button></div>
-          {busy==="plan"&&<p className="flex items-center gap-2 text-xs text-sys-accent"><Loader2 size={14} className="animate-spin"/>Preparando propuestas…</p>}
-          {drafts.map((draft,i)=><details key={i} className="rounded-lg border border-sys-line p-4" open={drafts.length===1}><summary className="cursor-pointer text-sm text-sys-soft">{i+1}. {draft.title}</summary><div className="mt-4 space-y-4"><input aria-label={`Nombre de historia ${i+1}`} className={STORY_INPUT} value={draft.title} onChange={e=>updateDraft(i,{title:e.target.value})}/><StoryFields settings={draft.settings} onChange={settings=>updateDraft(i,{settings})}/><label className="block text-xs text-sys-soft">Prompt<textarea className={cn(STORY_INPUT,"mt-2")} rows={5} value={draft.settings.prompt} onChange={e=>updateDraft(i,{settings:{...draft.settings,prompt:e.target.value}})}/></label></div></details>)}
-          {drafts.length>0&&<p className="text-xs text-sys-dim">Guardá las historias y luego agregá sus referencias. Las imágenes se generan al seleccionar las piezas y tocar Generar.</p>}
-        </fieldset><div className="flex justify-end border-t border-sys-line p-4"><button className={cn(STORY_BUTTON,"text-sys-accent")} disabled={Boolean(busy)||!drafts.length||!columnId||drafts.some(d=>!d.title.trim())} onClick={()=>void action("create",createDrafts)}>{busy==="create"&&<Loader2 className="animate-spin" size={14}/>}Guardar {drafts.length||""} historias</button></div>
+        </li>
+      })}</ul>)}
+    </div>
+
+    {data&&selectedTasks.length>0&&<div className="shrink-0 border-t border-sys-line bg-sys-panel px-3 py-3 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1 basis-64 text-[12px] text-sys-dim">
+          <p className="text-[13px] font-medium text-sys-strong">{selectedTasks.length===1?"1 historia seleccionada":`${selectedTasks.length} historias seleccionadas`}</p>
+          {cantAfford?<p role="status" className="text-sys-warn">El saldo no alcanza: este lote reserva {usd(reservation)}. Elegí menos o esperá a que se libere.</p>
+            :!selectedReady?<p className="text-sys-warn">No se puede generar todavía: revisá que haya brief, una foto elegida y que ninguna esté en proceso.</p>
+            :selected.length>20?<p className="text-sys-warn">Se pueden generar hasta 20 por vez.</p>
+            :<p>Reserva {usd(reservation)}. Es una estimación: el costo real depende de OpenAI y cada intento se cobra.</p>}
+        </div>
+        <div className="flex gap-2">
+          <Button variant="ghost" onClick={clearSelection}>Limpiar</Button>
+          <Button variant="primary" disabled={Boolean(busy)||!selectedReady||cantAfford||selected.length>20} loading={busy==="generate"} onClick={()=>void action("generate",generate)}>{selectedTasks.length===1?"Generar historia":`Generar ${selectedTasks.length} historias`}</Button>
+        </div>
       </div>
     </div>}
-    {rulesOpen&&<div role="dialog" aria-modal="true" aria-label="Reglas del cliente" className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-3"><div className="w-full max-w-xl rounded-lg border border-sys-line bg-sys-card p-5"><div className="mb-4 flex items-center justify-between"><h2 className="font-medium text-sys-strong">Reglas visuales del cliente</h2><button className={STORY_BUTTON} aria-label="Cerrar reglas" disabled={Boolean(busy)} onClick={()=>setRulesOpen(false)}><X size={16}/></button></div><p className="mb-3 text-xs text-sys-dim">Se guardan en las notas de IA del brief y se aplican a las nuevas generaciones junto con la paleta, el logo y la dirección visual.</p><textarea rows={9} className={STORY_INPUT} maxLength={8000} value={rules} onChange={e=>setRules(e.target.value)} placeholder="Estética, restricciones y ejemplos de lo que esta marca debe conservar"/>{error&&<p className="mt-2 text-xs text-sys-danger">{error}</p>}<button className={cn(STORY_BUTTON,"mt-4 text-sys-accent")} disabled={Boolean(busy)||!data?.brief} onClick={()=>void action("profile",async()=>{await storyRequest({action:"profile",projectId,rules});setRulesOpen(false)})}>Guardar reglas</button></div></div>}
-    {publishing&&<div role="dialog" aria-modal="true" aria-label="Publicar historia" className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-3"><div className="flex max-h-[92vh] w-full max-w-3xl flex-col rounded-lg border border-sys-line bg-sys-card"><div className="flex items-center justify-between border-b border-sys-line p-4"><h2 className="text-sys-strong">Publicar · {publishing.task.titulo}</h2><button className={STORY_BUTTON} aria-label="Cerrar publicación" onClick={()=>setPublishing(null)}><X size={16}/></button></div><div className="overflow-y-auto p-5"><ZernioPublishingPanel key={publishing.job.id} taskId={publishing.task.id} projectId={projectId} socialCopy={publishing.task.social_copy||""} initialAssetId={publishing.job.asset_id || undefined} initialPublicationType={publishing.job.settings.format==="story"?"story":"feed"} onPublished={()=>{void load();onChanged()}}/></div></div></div>}
+
+    {editor&&data&&<StoryEditor key={editor.id} task={editor} projectId={projectId} userId={data.userId} brief={data.brief} canGenerate={data.configured && !["queued","running"].includes(latest(editor.id)?.status || "")} onClose={()=>setEditor(null)} onSaved={()=>{void load();onChanged()}} onTaskClick={onTaskClick}/>}
+
+    {creating&&<Modal title="Crear historias" size="lg" onClose={closeCreating} footer={<>
+      {error&&<p role="alert" className="basis-full text-[12px] text-sys-danger">{error}</p>}
+      {drafts.length===0&&!data?.brief&&<p className="basis-full text-[12px] text-sys-warn">Sin brief no se puede preparar con IA. Podés crear una a mano.</p>}
+      <Button disabled={Boolean(busy)} onClick={()=>setDrafts([{title:request.slice(0,100)||"Nueva historia",settings:{...EMPTY_STORY,request,date,referenceAssetIds:[]}}])}>Crear una a mano</Button>
+      <Button variant={drafts.length?"secondary":"primary"} disabled={Boolean(busy)||!request.trim()||!data?.brief||count<1||count>20||!date} loading={busy==="plan"} onClick={()=>void action("plan",plan,false)}>{busy==="plan"?"Preparando propuestas…":drafts.length?"Preparar de nuevo":"Preparar con IA"}</Button>
+      {drafts.length>0&&<Button variant="primary" disabled={Boolean(busy)||!columnId||drafts.some(d=>!d.title.trim())} loading={busy==="create"} onClick={()=>void action("create",createDrafts)}>{drafts.length===1?"Guardar historia":`Guardar ${drafts.length} historias`}</Button>}
+    </>}>
+      <fieldset disabled={Boolean(busy)} className="min-w-0 space-y-4 disabled:opacity-60">
+        <Field label="Qué querés comunicar"><textarea className={cn(INPUT,"resize-y leading-5")} rows={3} value={request} onChange={e=>setRequest(e.target.value)} maxLength={4000} placeholder="Cinco historias para esta semana, con foco en las reservas y la experiencia del camping"/></Field>
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          <Field label="Cantidad"><input type="number" min={1} max={20} className={INPUT} value={count} onChange={e=>setCount(Number(e.target.value))}/></Field>
+          <Field label="Desde"><input type="date" className={INPUT} value={date} onChange={e=>setDate(e.target.value)}/></Field>
+          <Field label="Columna" className="max-sm:col-span-2"><select className={INPUT} value={columnId} onChange={e=>setColumnId(e.target.value)}>{columns.map(column=><option key={column.id} value={column.id}>{column.nombre}</option>)}</select></Field>
+        </div>
+        {drafts.length>0&&<div>
+          {drafts.map((draft,i)=><Fold key={i} title={`${i+1}. ${draft.title}`} summary={storyDate(draft.settings.date)} defaultOpen={drafts.length===1}>
+            <Field label="Nombre"><input className={INPUT} value={draft.title} onChange={e=>updateDraft(i,{title:e.target.value})}/></Field>
+            <StoryFields settings={draft.settings} onChange={settings=>updateDraft(i,{settings})}/>
+            <Field label="Prompt"><textarea className={cn(INPUT,"resize-y leading-5")} rows={5} value={draft.settings.prompt} onChange={e=>updateDraft(i,{settings:{...draft.settings,prompt:e.target.value}})}/></Field>
+          </Fold>)}
+          <p className="border-t border-sys-line pt-3 text-[12px] text-sys-dim">Guardar no genera imágenes. Después elegís las fotos de cada una y tocás Generar.</p>
+        </div>}
+      </fieldset>
+    </Modal>}
+
+    {rulesOpen&&<Modal title="Reglas visuales del cliente" description="Se guardan en el brief y valen para las próximas generaciones, junto con la paleta y el logo." onClose={closeRules} footer={<>
+      {error&&<p role="alert" className="mr-auto text-[12px] text-sys-danger">{error}</p>}
+      {data&&!data.brief&&<p className="mr-auto text-[12px] text-sys-warn">Primero hay que crear el brief.</p>}
+      <Button variant="primary" disabled={Boolean(busy)||!data?.brief} loading={busy==="profile"} onClick={()=>void action("profile",async()=>{await storyRequest({action:"profile",projectId,rules});setRulesOpen(false)})}>Guardar reglas</Button>
+    </>}>
+      <textarea aria-label="Reglas visuales" rows={10} className={cn(INPUT,"resize-y leading-5")} maxLength={8000} value={rules} onChange={e=>setRules(e.target.value)} placeholder="Estética, restricciones y qué debe conservar siempre esta marca"/>
+    </Modal>}
+
+    {publishing&&<Modal title="Publicar historia" description={publishing.task.titulo} size="lg" onClose={closePublishing}>
+      <div onChange={()=>{publishingTouched.current=true}}>
+        <ZernioPublishingPanel key={publishing.job.id} taskId={publishing.task.id} projectId={projectId} socialCopy={publishing.task.social_copy||""} initialAssetId={publishing.job.asset_id || undefined} initialPublicationType={publishing.job.settings.format==="story"?"story":"feed"} onPublished={()=>{publishingTouched.current=false;void load();onChanged()}}/>
+      </div>
+    </Modal>}
   </div>
 }
+
+const SMALL = "h-7 px-2.5 text-[12px]"

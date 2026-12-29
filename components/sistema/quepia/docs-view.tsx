@@ -1,6 +1,7 @@
 "use client"
 
 import { useSearchParams } from "next/navigation"
+import { Page, PageHeader } from "@/components/sistema/ui"
 import { cn } from "@/lib/sistema/utils"
 import { VIEW_LABELS, type SistemaView } from "@/lib/sistema/navigation"
 
@@ -28,7 +29,7 @@ const SECTIONS: { id: string; title: string; adminOnly?: boolean; intro: string;
     title: "Secciones",
     intro: "Lo que ve todo el equipo.",
     entries: [
-      view("dashboard", "Resumen general: tareas de hoy, vencidas, próximas, eventos y piezas que esperan revisión."),
+      view("dashboard", "Lo que hay que resolver hoy: lo vencido, lo del día y las piezas que esperan revisión. Al lado, lo que viene en la semana; abajo, cada cliente con sus cifras."),
       view("today", "Lo vencido, lo de hoy y lo que falta ordenar. «Mías» muestra solo tus tareas. Las ideas y referencias quedan aparte."),
       view("inbox", "Todas las tareas que cambiaron en los últimos 7 días. Para lo que te toca a vos, usá la campana."),
       view("search", "Busca por tarea, cliente, responsable, columna o etiqueta, con o sin tildes. También filtra por estado, prioridad y fecha."),
@@ -100,17 +101,18 @@ export function DocsView({ isAdmin = false }: { isAdmin?: boolean }) {
   }
 
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto flex max-w-4xl flex-col gap-5 px-3 py-5 sm:px-6 md:flex-row md:gap-8">
-        <nav aria-label="Temas de ayuda" className="flex shrink-0 flex-wrap gap-1 md:w-48 md:flex-col">
+    <Page className="max-w-5xl">
+      <PageHeader title="Ayuda" />
+      <div className="flex flex-col gap-6 md:flex-row md:gap-10">
+        <nav aria-label="Temas de ayuda" className="flex shrink-0 flex-wrap gap-1 md:w-44 md:flex-col md:self-start">
           {sections.map((section) => (
             <button
               key={section.id}
               onClick={() => openSection(section.id)}
               aria-current={section.id === active.id ? "page" : undefined}
               className={cn(
-                "min-h-10 rounded-lg px-3 text-left text-sm transition-colors",
-                section.id === active.id ? "bg-white/[0.08] text-white" : "text-white/55 hover:bg-white/[0.04] hover:text-white"
+                "min-h-8 rounded-md px-3 text-left text-[13px] transition-colors [@media(pointer:coarse)]:min-h-10",
+                section.id === active.id ? "bg-sys-column font-medium text-sys-strong" : "text-sys-dim hover:text-sys-strong"
               )}
             >
               {section.title}
@@ -118,18 +120,18 @@ export function DocsView({ isAdmin = false }: { isAdmin?: boolean }) {
           ))}
         </nav>
         <article className="min-w-0 flex-1">
-          <h2 className="text-lg font-semibold text-white">{active.title}</h2>
-          {active.intro && <p className="mt-1 text-sm text-white/50">{active.intro}</p>}
-          <dl className="mt-4 divide-y divide-white/[0.06] border-y border-white/[0.06]">
+          <h2 className="text-[15px] font-semibold text-sys-strong">{active.title}</h2>
+          {active.intro && <p className="mt-0.5 text-[13px] text-sys-dim">{active.intro}</p>}
+          <dl className="mt-3 divide-y divide-sys-line border-t border-sys-line">
             {active.entries.map((entry) => (
-              <div key={entry.title} className="py-3 sm:grid sm:grid-cols-[11rem_1fr] sm:gap-4">
-                <dt className="text-sm font-medium text-white/90">{entry.title}</dt>
-                <dd className="mt-0.5 text-sm leading-6 text-white/55 sm:mt-0">{entry.text}</dd>
+              <div key={entry.title} className="py-3 sm:grid sm:grid-cols-[11rem_1fr] sm:gap-6">
+                <dt className="text-[13px] font-medium text-sys-strong">{entry.title}</dt>
+                <dd className="mt-0.5 max-w-[65ch] text-[13px] leading-[1.55] text-sys-soft sm:mt-0">{entry.text}</dd>
               </div>
             ))}
           </dl>
         </article>
       </div>
-    </div>
+    </Page>
   )
 }

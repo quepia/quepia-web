@@ -1,9 +1,11 @@
 "use client"
 
-import { useState, useMemo } from "react"
-import { Tags, Plus, Edit2, Trash2, X, Check, Loader2, Palette, ChevronDown, ChevronRight } from "lucide-react"
+import { useState } from "react"
+import { ChevronRight, MoreHorizontal, Pencil, Plus, Trash2, X } from "lucide-react"
 import { useConfirm } from "@/components/ui/confirm-provider"
+import { Button, EmptyState, Field, IconButton, INPUT, Loading, Modal, Page, SURFACE } from "@/components/sistema/ui"
 import { cn } from "@/lib/sistema/utils"
+import { BoardPopover, PanelDivider, PanelItem } from "./board-popover"
 import type { ExpenseCategory, ExpenseCategoryInsert, ExpenseCategoryUpdate, ExpenseSubcategory, ExpenseSubcategoryInsert } from "@/types/accounting"
 
 interface AccountingCategoriesViewProps {
@@ -129,263 +131,169 @@ export function AccountingCategoriesView({
         if (accepted) await onDeleteSubcategory(subcategory.id)
     }
 
-    if (loading) {
-        return (
-            <div className="flex items-center justify-center h-64">
-                <div className="animate-spin h-8 w-8 border-2 border-white/20 border-t-purple-400 rounded-full" />
-            </div>
-        )
+    if (loading) return <Page><Loading /></Page>
+
+    const startSubcategory = (categoryId: string) => {
+        setExpandedCategory(categoryId)
+        setAddingSubcategoryTo(categoryId)
     }
 
     return (
-        <div className="p-4 sm:p-6">
-            {/* Header */}
-            <div className="flex items-center justify-between mb-6">
-                <div>
-                    <h2 className="text-lg font-semibold text-white">Categorías de Gastos</h2>
-                    <p className="text-white/40 text-sm">Organiza tus gastos en categorías personalizadas</p>
-                </div>
-                <button
-                    onClick={openCreateModal}
-                    className="flex items-center gap-2 px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-lg text-sm font-medium transition-colors"
-                >
-                    <Plus className="h-4 w-4" />
-                    Nueva Categoría
-                </button>
+        <Page>
+            <div className="max-w-4xl">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-[13px] text-sys-dim">Ordenan los gastos en los listados y en los gráficos.</p>
+                    <Button variant="primary" onClick={openCreateModal}><Plus className="h-4 w-4" /> Nueva categoría</Button>
             </div>
 
-            {/* Categories Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className={SURFACE}>
                 {categories.length === 0 ? (
-                    <div className="col-span-full text-center py-12 text-white/40">
-                        No hay categorías. Crea una para empezar.
-                    </div>
+                    <EmptyState title="No hay categorías" description="Creá la primera para poder clasificar los gastos." />
                 ) : (
-                    categories.map((category) => (
-                        <div
-                            key={category.id}
-                            className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 hover:border-white/[0.1] transition-colors"
-                        >
-                            <div className="flex items-start justify-between mb-3">
-                                <div className="flex items-center gap-3">
-                                    <div
-                                        className="w-10 h-10 rounded-lg flex items-center justify-center"
-                                        style={{ backgroundColor: `${category.color}20` }}
-                                    >
-                                        <Tags className="h-5 w-5" style={{ color: category.color }} />
-                                    </div>
-                                    <div>
-                                        <h3 className="font-medium text-white">{category.name}</h3>
-                                        {category.is_default && (
-                                            <span className="text-[10px] bg-white/[0.1] px-2 py-0.5 rounded-full text-white/50">
-                                                Por defecto
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
-
-                                <div className="flex items-center gap-1">
-                                    <button
-                                        onClick={() => openEditModal(category)}
-                                        className="p-1.5 text-white/40 hover:text-white hover:bg-white/[0.05] rounded-lg transition-colors"
-                                    >
-                                        <Edit2 className="h-4 w-4" />
-                                    </button>
-                                    <button
-                                            onClick={() => handleDelete(category)}
-                                                    aria-label="Eliminar categoría"
-                                            className="p-1.5 text-white/40 hover:text-red-400 hover:bg-red-400/10 rounded-lg transition-colors"
+                    <ul className="divide-y divide-sys-line">
+                        {categories.map((category) => {
+                            const subs = getSubcategoriesForCategory(category.id)
+                            const expanded = expandedCategory === category.id
+                            return (
+                                <li key={category.id}>
+                                    <div className="flex items-center gap-1 pr-2 transition-colors hover:bg-sys-hover">
+                                        <button
+                                            type="button"
+                                            aria-expanded={expanded}
+                                            onClick={() => setExpandedCategory(expanded ? null : category.id)}
+                                            className="flex min-h-12 min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left text-[13px] focus-visible:!outline-offset-[-2px]"
                                         >
-                                            <Trash2 className="h-4 w-4" />
+                                            <ChevronRight className={cn("h-4 w-4 shrink-0 text-sys-dim transition-transform", expanded && "rotate-90")} aria-hidden />
+                                            <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: category.color }} aria-hidden />
+                                            <span className="min-w-0 flex-1">
+                                                <span className="block truncate font-medium text-sys-strong">
+                                                    {category.name}
+                                                    {category.is_default && <span className="ml-2 text-[12px] font-normal text-sys-dim">Por defecto</span>}
+                                                </span>
+                                                {category.description && <span className="block truncate text-[12px] text-sys-dim" title={category.description}>{category.description}</span>}
+                                            </span>
+                                            <span className="shrink-0 text-[12px] tabular-nums text-sys-dim">
+                                                {subs.length}<span className="hidden sm:inline"> {subs.length === 1 ? 'subcategoría' : 'subcategorías'}</span>
+                                            </span>
                                         </button>
-                                </div>
-                            </div>
-
-                            {category.description && (
-                                <p className="text-white/40 text-sm line-clamp-2">{category.description}</p>
-                            )}
-
-                            {/* Subcategories section */}
-                            <div className="mt-3 pt-3 border-t border-white/[0.06]">
-                                <button
-                                    onClick={() => setExpandedCategory(expandedCategory === category.id ? null : category.id)}
-                                    className="flex items-center gap-2 text-sm text-white/60 hover:text-white transition-colors w-full"
-                                >
-                                    {expandedCategory === category.id ? (
-                                        <ChevronDown className="h-4 w-4" />
-                                    ) : (
-                                        <ChevronRight className="h-4 w-4" />
-                                    )}
-                                    <span>Subcategorías ({getSubcategoriesForCategory(category.id).length})</span>
-                                </button>
-
-                                {expandedCategory === category.id && (
-                                    <div className="mt-2 space-y-1.5 pl-6">
-                                        {getSubcategoriesForCategory(category.id).map(sub => (
-                                            <div key={sub.id} className="flex items-center justify-between group">
-                                                <span className="text-sm text-white/60">{sub.name}</span>
-                                                <button
-                                                    onClick={() => handleDeleteSubcategory(sub)}
-                                                    aria-label={`Eliminar subcategoría ${sub.name}`}
-                                                    className="p-1 text-white/30 hover:text-red-400 opacity-60 group-hover:opacity-100 transition-all"
-                                                >
-                                                    <X className="h-3 w-3" />
-                                                </button>
-                                            </div>
-                                        ))}
-
-                                        {addingSubcategoryTo === category.id ? (
-                                            <div className="flex items-center gap-2 mt-2">
-                                                <input
-                                                    type="text"
-                                                    value={newSubcategoryName}
-                                                    onChange={(e) => setNewSubcategoryName(e.target.value)}
-                                                    placeholder="Nombre..."
-                                                    className="flex-1 px-2 py-1 bg-white/[0.05] border border-white/[0.1] rounded text-sm text-white placeholder:text-white/40 outline-none focus:border-purple-500"
-                                                    onKeyDown={(e) => {
-                                                        if (e.key === 'Enter') handleAddSubcategory(category.id)
-                                                        if (e.key === 'Escape') setAddingSubcategoryTo(null)
-                                                    }}
-                                                    autoFocus
-                                                />
-                                                <button
-                                                    onClick={() => handleAddSubcategory(category.id)}
-                                                    className="p-1 text-emerald-400 hover:bg-emerald-400/10 rounded"
-                                                >
-                                                    <Check className="h-4 w-4" />
-                                                </button>
-                                                <button
-                                                    onClick={() => {
-                                                        setAddingSubcategoryTo(null)
-                                                        setNewSubcategoryName("")
-                                                    }}
-                                                    className="p-1 text-white/40 hover:bg-white/[0.05] rounded"
-                                                >
-                                                    <X className="h-4 w-4" />
-                                                </button>
-                                            </div>
-                                        ) : (
-                                            <button
-                                                onClick={() => {
-                                                    setAddingSubcategoryTo(category.id)
-                                                    setExpandedCategory(category.id)
-                                                }}
-                                                className="flex items-center gap-1 text-xs text-white/40 hover:text-white/60 mt-2 transition-colors"
-                                            >
-                                                <Plus className="h-3 w-3" />
-                                                Agregar subcategoría
-                                            </button>
-                                        )}
+                                        <BoardPopover
+                                            label={`Acciones de ${category.name}`}
+                                            align="right"
+                                            trigger={<MoreHorizontal className="h-4 w-4" />}
+                                            triggerClassName="w-8 justify-center px-0 [@media(pointer:coarse)]:w-10"
+                                        >
+                                            {(close) => (<>
+                                                <PanelItem onClick={() => { close(); openEditModal(category) }}><Pencil className="h-3.5 w-3.5" /> Editar categoría</PanelItem>
+                                                <PanelItem onClick={() => { close(); startSubcategory(category.id) }}><Plus className="h-3.5 w-3.5" /> Agregar subcategoría</PanelItem>
+                                                <PanelDivider />
+                                                <PanelItem danger onClick={() => { close(); void handleDelete(category) }}><Trash2 className="h-3.5 w-3.5" /> Eliminar categoría</PanelItem>
+                                            </>)}
+                                        </BoardPopover>
                                     </div>
-                                )}
-                            </div>
 
-                            {/* Color indicator */}
-                            <div className="mt-3 flex items-center gap-2">
-                                <div
-                                    className="w-4 h-4 rounded-full border border-white/20"
-                                    style={{ backgroundColor: category.color }}
-                                />
-                                <span className="text-white/30 text-xs uppercase">{category.color}</span>
-                            </div>
-                        </div>
-                    ))
+                                    {expanded && (
+                                        <div className="pb-2 pl-[52px] pr-2">
+                                            {subs.length > 0 && (
+                                                <ul>
+                                                    {subs.map(sub => (
+                                                        <li key={sub.id} className="flex items-center justify-between text-[13px] text-sys-soft">
+                                                            <span className="min-w-0 truncate">{sub.name}</span>
+                                                            <IconButton label={`Eliminar subcategoría ${sub.name}`} className="hover:text-sys-danger" onClick={() => handleDeleteSubcategory(sub)}>
+                                                                <X className="h-3.5 w-3.5" />
+                                                            </IconButton>
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            )}
+                                            {addingSubcategoryTo === category.id ? (
+                                                <div className="mt-1 flex flex-wrap items-center gap-2">
+                                                    <input
+                                                        type="text"
+                                                        aria-label={`Nueva subcategoría de ${category.name}`}
+                                                        value={newSubcategoryName}
+                                                        onChange={(e) => setNewSubcategoryName(e.target.value)}
+                                                        placeholder="Nombre de la subcategoría"
+                                                        className={cn(INPUT, "min-w-40 flex-1 sm:max-w-xs")}
+                                                        onKeyDown={(e) => {
+                                                            if (e.key === 'Enter') handleAddSubcategory(category.id)
+                                                            if (e.key === 'Escape') setAddingSubcategoryTo(null)
+                                                        }}
+                                                        autoFocus
+                                                    />
+                                                    <Button onClick={() => handleAddSubcategory(category.id)} disabled={!newSubcategoryName.trim()}>Agregar</Button>
+                                                    <Button
+                                                        variant="ghost"
+                                                        onClick={() => {
+                                                            setAddingSubcategoryTo(null)
+                                                            setNewSubcategoryName("")
+                                                        }}
+                                                    >
+                                                        Cancelar
+                                                    </Button>
+                                                </div>
+                                            ) : (
+                                                <Button variant="ghost" className="-ml-3 text-sys-dim" onClick={() => startSubcategory(category.id)}>
+                                                    <Plus className="h-3.5 w-3.5" /> Agregar subcategoría
+                                                </Button>
+                                            )}
+                                        </div>
+                                    )}
+                                </li>
+                            )
+                        })}
+                    </ul>
                 )}
             </div>
+            </div>
 
-            {/* Modal */}
-            {isModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-                    <div
-                        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-                        onClick={() => setIsModalOpen(false)}
-                    />
-                    <div className="relative bg-[#1a1a1a] w-full h-[100svh] sm:h-auto sm:max-w-md p-4 sm:p-6 border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl shadow-2xl">
-                        <h2 className="text-xl font-bold text-white mb-6">
-                            {editingCategory ? 'Editar Categoría' : 'Nueva Categoría'}
-                        </h2>
-
-                        <div className="space-y-4">
-                            {/* Nombre */}
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">Nombre *</label>
-                                <input
-                                    type="text"
-                                    value={formName}
-                                    onChange={(e) => setFormName(e.target.value)}
-                                    placeholder="Ej: Marketing"
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-purple-500 transition-colors"
-                                />
-                            </div>
-
-                            {/* Descripción */}
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">Descripción</label>
-                                <textarea
-                                    value={formDescription}
-                                    onChange={(e) => setFormDescription(e.target.value)}
-                                    placeholder="Descripción opcional..."
-                                    rows={2}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-purple-500 resize-none"
-                                />
-                            </div>
-
-                            {/* Color */}
-                            <div>
-                                <label className="block text-sm font-medium text-white/80 mb-2">
-                                    <div className="flex items-center gap-2">
-                                        <Palette className="h-4 w-4" />
-                                        Color
-                                    </div>
-                                </label>
-                                <div className="grid grid-cols-9 gap-2">
-                                    {PRESET_COLORS.map((color) => (
-                                        <button
-                                            key={color}
-                                            type="button"
-                                            onClick={() => setFormColor(color)}
-                                            className={cn(
-                                                "w-8 h-8 rounded-lg border-2 transition-all",
-                                                formColor === color
-                                                    ? "border-white scale-110"
-                                                    : "border-transparent hover:scale-105"
-                                            )}
-                                            style={{ backgroundColor: color }}
-                                        />
-                                    ))}
-                                </div>
-                                <div className="mt-3 flex items-center gap-3">
-                                    <input
-                                        type="color"
-                                        value={formColor}
-                                        onChange={(e) => setFormColor(e.target.value)}
-                                        className="w-10 h-10 rounded-lg cursor-pointer bg-transparent"
-                                    />
-                                    <input
-                                        type="text"
-                                        value={formColor}
-                                        onChange={(e) => setFormColor(e.target.value)}
-                                        className="flex-1 px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-white text-sm uppercase outline-none focus:border-purple-500"
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Submit */}
-                            <button
-                                onClick={handleSubmit}
-                                disabled={!formName.trim() || isSubmitting}
-                                className="w-full mt-2 px-4 py-3 bg-purple-500 text-white font-medium rounded-lg hover:bg-purple-600 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-                            >
-                                {isSubmitting ? (
-                                    <Loader2 className="h-5 w-5 animate-spin" />
-                                ) : (
-                                    editingCategory ? "Guardar Cambios" : "Crear Categoría"
-                                )}
-                            </button>
+            <Modal
+                open={isModalOpen}
+                onClose={() => setIsModalOpen(false)}
+                title={editingCategory ? 'Editar categoría' : 'Nueva categoría'}
+                size="sm"
+                footer={<>
+                    <Button variant="ghost" onClick={() => setIsModalOpen(false)}>Cancelar</Button>
+                    <Button variant="primary" onClick={handleSubmit} disabled={!formName.trim()} loading={isSubmitting}>
+                        {editingCategory ? 'Guardar cambios' : 'Crear categoría'}
+                    </Button>
+                </>}
+            >
+                <div className="space-y-4">
+                    <Field label="Nombre">
+                        <input data-autofocus type="text" value={formName} onChange={(e) => setFormName(e.target.value)} placeholder="Ej: Marketing" className={INPUT} />
+                    </Field>
+                    <Field label="Descripción (opcional)">
+                        <textarea value={formDescription} onChange={(e) => setFormDescription(e.target.value)} rows={2} className={cn(INPUT, "resize-none")} />
+                    </Field>
+                    <fieldset>
+                        <legend className="mb-1.5 text-[12px] text-sys-dim">Color en listados y gráficos</legend>
+                        <div className="grid grid-cols-9 gap-1">
+                            {PRESET_COLORS.map((color) => (
+                                <button
+                                    key={color}
+                                    type="button"
+                                    aria-label={`Color ${color}`}
+                                    aria-pressed={formColor === color}
+                                    onClick={() => setFormColor(color)}
+                                    className={cn("flex h-9 items-center justify-center rounded-md border hover:bg-sys-line/60", formColor === color ? "border-sys-strong" : "border-transparent")}
+                                >
+                                    <span className="h-5 w-5 rounded-full" style={{ backgroundColor: color }} />
+                                </button>
+                            ))}
                         </div>
-                    </div>
+                        <div className="mt-2 flex items-center gap-2">
+                            <input
+                                type="color"
+                                aria-label="Elegir otro color"
+                                value={formColor}
+                                onChange={(e) => setFormColor(e.target.value)}
+                                className="h-9 w-10 shrink-0 cursor-pointer rounded-md bg-transparent"
+                            />
+                            <input type="text" aria-label="Código del color" value={formColor} onChange={(e) => setFormColor(e.target.value)} className={INPUT} />
+                        </div>
+                    </fieldset>
                 </div>
-            )}
-        </div>
+            </Modal>
+        </Page>
     )
 }

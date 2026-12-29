@@ -1,10 +1,9 @@
 "use client"
 
 import { useState, useMemo, useEffect, useCallback } from "react"
-import { Calculator, CreditCard, Receipt, Tags, AlertCircle, BarChart3, Wallet, Sparkles, History, HandCoins, FileText, Repeat } from "lucide-react"
-import { cn } from "@/lib/sistema/utils"
 import { currentAccountingYear, useAccounting, type AccountingDataset } from "@/lib/sistema/hooks/useAccounting"
-import { AccountingPaymentsView } from "./accounting-payments-view"
+import { PageHeader, TabBar, Button } from "../ui"
+import { AccountingPaymentsView, summarizeReceivables, type PaymentFilter } from "./accounting-payments-view"
 import { AccountingExpensesView } from "./accounting-expenses-view"
 import { AccountingCategoriesView } from "./accounting-categories-view"
 import { AccountingAccountsView } from "./accounting-accounts-view"
@@ -40,8 +39,23 @@ const TAB_DATA: Record<TabType, readonly AccountingDataset[]> = {
 const HISTORY_DATA: readonly AccountingDataset[] = ['history', 'historySummary']
 const CHART_DATA: readonly AccountingDataset[] = ['monthlyChart', 'expenseDistribution']
 
+const TABS: { id: TabType; label: string }[] = [
+    { id: 'accounts', label: 'Cuentas' },
+    { id: 'payments', label: 'Pagos' },
+    { id: 'expenses', label: 'Gastos' },
+    { id: 'subscriptions', label: 'Suscripciones' },
+    { id: 'contributions', label: 'Aportes' },
+    { id: 'investments', label: 'Inversiones' },
+    { id: 'history', label: 'Historial' },
+    { id: 'categories', label: 'Categorías' },
+    { id: 'charts', label: 'Gráficos' },
+    { id: 'invoicing', label: 'Facturación' },
+]
+
 export function AccountingView({ projects }: AccountingViewProps) {
     const [activeTab, setActiveTab] = useState<TabType>('accounts')
+    // Filtro con el que se abre Pagos al llegar desde los totales de Cuentas.
+    const [paymentsFilter, setPaymentsFilter] = useState<PaymentFilter | null>(null)
     const [selectedYear, setSelectedYear] = useState(currentAccountingYear)
     const accounting = useAccounting()
     const { ensure, load } = accounting
@@ -76,19 +90,6 @@ export function AccountingView({ projects }: AccountingViewProps) {
     const missingData = failedData.some((key) => !accounting.ready[key] || CHART_DATA.includes(key))
     const loadError = failedData.length > 0 ? accounting.loadErrors[failedData[0]] : null
 
-    const tabs = [
-        { id: 'accounts' as TabType, label: 'Cuentas', icon: Wallet },
-        { id: 'payments' as TabType, label: 'Pagos', icon: CreditCard },
-        { id: 'expenses' as TabType, label: 'Gastos', icon: Receipt },
-        { id: 'subscriptions' as TabType, label: 'Suscripciones', icon: Repeat },
-        { id: 'contributions' as TabType, label: 'Aportes', icon: HandCoins },
-        { id: 'investments' as TabType, label: 'Inversiones', icon: Sparkles },
-        { id: 'history' as TabType, label: 'Historial', icon: History },
-        { id: 'categories' as TabType, label: 'Categorías', icon: Tags },
-        { id: 'charts' as TabType, label: 'Gráficos', icon: BarChart3 },
-        { id: 'invoicing' as TabType, label: 'Facturación', icon: FileText },
-    ]
-
     // Calcular saldo sin distribuir
     const unassignedBalance = useMemo(() => {
         const unassignedPayments = accounting.payments
@@ -111,57 +112,37 @@ export function AccountingView({ projects }: AccountingViewProps) {
         return unassignedPayments + unassignedContributions
     }, [accounting.payments, accounting.contributions, selectedYear])
 
-    return (
-        <div className="flex-1 flex flex-col h-full bg-[#0a0a0a] text-white">
-            {/* Header */}
-            <div className="p-4 sm:p-6 border-b border-white/[0.06]">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
-                    <div className="flex items-center gap-3">
-                        <div className="p-2 bg-emerald-500/20 rounded-lg">
-                            <Calculator className="h-6 w-6 text-emerald-400" />
-                        </div>
-                        <div>
-                            <h1 className="text-2xl font-bold">Contabilidad</h1>
-                            <p className="text-white/40 text-sm">Gestión de cuentas, pagos y gastos</p>
-                        </div>
-                    </div>
-                </div>
+    const receivables = useMemo(() => summarizeReceivables(accounting.payments), [accounting.payments])
 
-                {/* Tabs */}
-                <div className="flex gap-1 bg-white/[0.03] p-1 rounded-lg w-full sm:w-fit overflow-x-auto">
-                    {tabs.map((tab) => (
-                        <button
-                            key={tab.id}
-                            onClick={() => setActiveTab(tab.id)}
-                            className={cn(
-                                "flex items-center gap-2 px-3 sm:px-4 py-2 rounded-md text-sm font-medium transition-all whitespace-nowrap",
-                                activeTab === tab.id
-                                    ? "bg-white/[0.1] text-white"
-                                    : "text-white/50 hover:text-white/80"
-                            )}
-                        >
-                            <tab.icon className="h-4 w-4" />
-                            {tab.label}
-                        </button>
-                    ))}
+    const openTab = (tab: TabType) => {
+        setPaymentsFilter(null)
+        setActiveTab(tab)
+    }
+
+    const openPayments = (filter: PaymentFilter) => {
+        setPaymentsFilter(filter)
+        setActiveTab('payments')
+    }
+
+    // El título y las pestañas quedan fijos; cada vista trae su propio <Page>.
+    return (
+        <div className="flex h-full min-h-0 flex-1 flex-col bg-[#0a0a0a]">
+            <div className="shrink-0 border-b border-sys-line">
+                <div className="mx-auto w-full max-w-6xl px-4 pt-4 sm:px-6 sm:pt-5">
+                    <PageHeader title="Contabilidad" className="mb-1" />
+                    <TabBar items={TABS} value={activeTab} onChange={openTab} label="Secciones de contabilidad" className="-mb-px border-b-0 pb-px" />
                 </div>
             </div>
 
-            {/* Content */}
-            <div className="flex-1 overflow-auto">
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
                 {loadError && (
-                    <div role="alert" className="mx-4 sm:mx-6 mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-red-500/30 px-3 py-2 text-sm text-red-200">
-                        <AlertCircle className="h-4 w-4 shrink-0" />
-                        <span className="flex-1">
-                            {missingData ? 'No se pudieron cargar los datos.' : 'No se pudo actualizar: ves los últimos datos cargados.'} {loadError}
-                        </span>
-                        <button
-                            type="button"
-                            onClick={() => ensure(failedData)}
-                            className="rounded-md border border-white/10 px-2.5 py-1 text-xs text-white/80 hover:text-white hover:border-white/20"
-                        >
-                            Reintentar
-                        </button>
+                    <div className="mx-auto w-full max-w-6xl shrink-0 px-4 pt-4 sm:px-6">
+                        <div role="alert" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-sys-column px-3 py-2 text-[13px]">
+                            <span className="min-w-0 flex-1 basis-60 text-sys-danger">
+                                {missingData ? 'No se pudieron cargar los datos.' : 'No se pudo actualizar: ves los últimos datos cargados.'} {loadError}
+                            </span>
+                            <Button onClick={() => ensure(failedData)}>Reintentar</Button>
+                        </div>
                     </div>
                 )}
                 {!missingData && (<>
@@ -170,6 +151,8 @@ export function AccountingView({ projects }: AccountingViewProps) {
                         accounts={accounting.accounts}
                         loading={accounting.isLoading('accounts')}
                         unassignedBalance={unassignedBalance}
+                        receivables={accounting.isLoading('payments') ? null : receivables}
+                        onOpenPayments={openPayments}
                         onCreateAccount={accounting.createAccount}
                         onCreateTransfer={accounting.createTransfer}
                         onCreateBalanceAdjustment={accounting.createBalanceAdjustment}
@@ -182,6 +165,7 @@ export function AccountingView({ projects }: AccountingViewProps) {
                         payments={accounting.payments}
                         loading={accounting.isLoading('payments')}
                         projects={projects}
+                        initialFilter={paymentsFilter}
                         accounts={accounting.accounts}
                         onCreatePayment={accounting.createPayment}
                         onUpdatePayment={accounting.updatePayment}

@@ -2,21 +2,7 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
-import {
-  ArrowLeftRight,
-  Ban,
-  Columns3,
-  FolderPlus,
-  Layers,
-  Link2,
-  ListChecks,
-  LoaderCircle,
-  MessageSquare,
-  Pencil,
-  ReceiptText,
-  SquareCheck,
-  TrendingUp,
-} from "lucide-react"
+import { Button, EmptyState, Status } from "@/components/sistema/ui"
 import { useConfirm } from "@/components/ui/confirm-provider"
 import type { McpActivityEntry, McpActivityKind } from "@/lib/mcp/activity"
 
@@ -44,25 +30,6 @@ const KIND_LABELS: Record<McpActivityKind, string> = {
   "tasks.post_update": "Aviso",
   "tasks.create_column": "Columna nueva",
   "tasks.create_project": "Proyecto nuevo",
-}
-
-const KIND_ICONS: Record<McpActivityKind, typeof ReceiptText> = {
-  "accounting.create_expense": ReceiptText,
-  "accounting.create_income": TrendingUp,
-  "accounting.mark_income_paid": TrendingUp,
-  "accounting.create_transfer": ArrowLeftRight,
-  "tasks.create_task": SquareCheck,
-  "tasks.create_tasks_batch": Layers,
-  "tasks.update_task": Pencil,
-  "tasks.apply_batch_update": Layers,
-  "tasks.link_publication": Link2,
-  "tasks.create_subtasks": ListChecks,
-  "tasks.update_subtask": ListChecks,
-  "tasks.set_dependencies": ArrowLeftRight,
-  "tasks.add_links": Link2,
-  "tasks.post_update": MessageSquare,
-  "tasks.create_column": Columns3,
-  "tasks.create_project": FolderPlus,
 }
 
 function formatAmount(amount: string | null, currency: string | null): string {
@@ -110,14 +77,15 @@ export function ActivityList({
 }) {
   if (entries.length === 0) {
     return (
-      <p className="mt-6 rounded-xl border border-white/10 bg-white/5 p-6 text-sm text-white/60">
-        El MCP no escribió nada en las últimas {windowHours} horas.
-      </p>
+      <EmptyState
+        className="mt-5 rounded-lg bg-sys-column"
+        title={`El MCP no escribió nada en las últimas ${windowHours} horas.`}
+      />
     )
   }
 
   return (
-    <ul className="mt-6 space-y-3">
+    <ul className="mt-5 divide-y divide-sys-line rounded-lg bg-sys-column">
       {entries.map((entry) => (
         <ActivityRow key={entry.operationId} entry={entry} />
       ))}
@@ -132,8 +100,6 @@ function ActivityRow({ entry }: { entry: McpActivityEntry }) {
   const [isVoiding, setIsVoiding] = useState(false)
   const [voided, setVoided] = useState(entry.status === "voided")
   const [message, setMessage] = useState<string | null>(null)
-
-  const Icon = KIND_ICONS[entry.kind]
 
   async function voidOperation() {
     const accepted = await confirm({
@@ -193,97 +159,57 @@ function ActivityRow({ entry }: { entry: McpActivityEntry }) {
     }
   }
 
+  const title = isTask
+    ? (entry.description ?? entry.taskTitle ?? "Sin detalle")
+    : (entry.description ?? entry.clientName ?? entry.projectName ?? "Sin detalle")
+  const meta = [
+    KIND_LABELS[entry.kind],
+    isTask ? (entry.projectName ?? "Sin proyecto") : entry.accountName,
+    isTask
+      ? entry.rowCount && entry.rowCount > 1 ? `${entry.rowCount} filas` : null
+      : entry.date ? `fecha ${entry.date}` : null,
+    `registrado ${formatTimestamp(entry.recordedAt)}`,
+  ].filter(Boolean)
+
   return (
-    <li
-      className={`rounded-xl border p-4 transition ${
-        voided
-          ? "border-white/5 bg-white/[0.02] opacity-60"
-          : "border-white/10 bg-white/5"
-      }`}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-white/50">
-            <Icon className="h-4 w-4" aria-hidden="true" />
-            <span>{KIND_LABELS[entry.kind]}</span>
-            {entry.riskLevel === 3 && !voided ? (
-              <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
-                revisar
-              </span>
-            ) : null}
-            {voided ? (
-              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white/60">
-                anulado
-              </span>
-            ) : null}
-          </div>
-
-          <p className="mt-1 text-base font-semibold text-white">
-            {entry.module === "tasks"
-              ? (entry.description ?? entry.taskTitle ?? "Sin detalle")
-              : formatAmount(entry.amount, entry.currency)}
-          </p>
-
-          {entry.module === "tasks" ? (
-            entry.taskTitle && entry.taskTitle !== entry.description ? (
-              <p className="mt-1 break-words text-sm text-white/70">
-                {entry.taskTitle}
-              </p>
-            ) : null
-          ) : (
-            <p className="mt-1 break-words text-sm text-white/70">
-              {entry.description ??
-                entry.clientName ??
-                entry.projectName ??
-                "Sin detalle"}
+    <li className="px-3 py-3 text-[13px] sm:px-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:flex-nowrap">
+        <div className="min-w-0 flex-1 basis-full sm:basis-0">
+          <div className="flex flex-wrap items-baseline gap-x-3">
+            <p className={`min-w-0 break-words font-medium ${voided ? "text-sys-dim line-through" : "text-sys-strong"}`}>
+              {title}
             </p>
-          )}
-
-          <p className="mt-1 text-xs text-white/40">
-            {entry.module === "tasks"
-              ? (entry.projectName ?? "Sin proyecto")
-              : (entry.date ?? "—")}
-            {entry.module === "tasks"
-              ? entry.rowCount && entry.rowCount > 1
-                ? ` · ${entry.rowCount} filas`
-                : ""
-              : entry.accountName
-                ? ` · ${entry.accountName}`
-                : ""}
-            {` · registrado ${formatTimestamp(entry.recordedAt)}`}
-          </p>
+            {voided ? <Status>Anulado</Status> : entry.riskLevel === 3 ? <Status tone="warn">Revisar</Status> : null}
+          </div>
+          {isTask && entry.taskTitle && entry.taskTitle !== title ? (
+            <p className="break-words text-sys-soft">{entry.taskTitle}</p>
+          ) : null}
+          <p className="mt-0.5 break-words text-[12px] text-sys-dim">{meta.join(" · ")}</p>
         </div>
 
+        {isTask ? null : (
+          <p className={`mr-auto shrink-0 font-semibold tabular-nums sm:mr-0 ${voided ? "text-sys-dim line-through" : "text-sys-strong"}`}>
+            {formatAmount(entry.amount, entry.currency)}
+          </p>
+        )}
+
         {voided ? null : (
-          <button
-            type="button"
-            disabled={isVoiding}
-            onClick={voidOperation}
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/15 px-4 py-2 text-sm font-semibold text-white/80 transition hover:border-red-400/40 hover:text-red-300 focus:outline-none focus:ring-2 focus:ring-red-400/40 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {isVoiding ? (
-              <LoaderCircle
-                className="h-4 w-4 animate-spin"
-                aria-hidden="true"
-              />
-            ) : (
-              <Ban className="h-4 w-4" aria-hidden="true" />
-            )}
+          <Button loading={isVoiding} onClick={voidOperation} aria-label={`Anular ${title}`}>
             {isVoiding ? "Anulando…" : "Anular"}
-          </button>
+          </Button>
         )}
       </div>
 
       {message ? (
         <p
-          className={`mt-3 text-sm ${voided ? "text-white/50" : "text-amber-300"}`}
+          className={`mt-2 text-[12px] ${voided ? "text-sys-dim" : "text-sys-warn"}`}
           role="status"
           aria-live="polite"
         >
           {message}
         </p>
       ) : entry.voidReason ? (
-        <p className="mt-3 text-sm text-white/40">{entry.voidReason}</p>
+        <p className="mt-1 text-[12px] text-sys-dim">{entry.voidReason}</p>
       ) : null}
     </li>
   )

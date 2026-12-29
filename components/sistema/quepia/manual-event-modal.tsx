@@ -1,13 +1,12 @@
 "use client"
 
 import React, { useState } from "react"
-import { X, Loader2 } from "lucide-react"
 import { useToast } from "@/components/ui/toast-provider"
-import { useDialog } from "@/lib/sistema/hooks/useDialog"
 import { describeWriteError } from "@/lib/sistema/task-writes"
 import { buildEventTimestamp, getLocalDateKey } from "@/lib/sistema/task-deadlines"
 import { createClient } from "@/lib/sistema/supabase/client"
 import { EVENT_TYPE_LABELS, EVENT_TYPE_COLORS, type CalendarEventType } from "@/types/sistema"
+import { Button, Field, INPUT, Modal } from "@/components/sistema/ui"
 
 interface ProjectOption {
   id: string
@@ -35,7 +34,6 @@ export function ManualEventModal({
   preselectedDate,
 }: ManualEventModalProps) {
   const { toast } = useToast()
-  const dialogRef = useDialog<HTMLDivElement>(isOpen, onClose)
   const [loading, setLoading] = useState(false)
   const [title, setTitle] = useState("")
   const [description, setDescription] = useState("")
@@ -99,149 +97,84 @@ export function ManualEventModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div 
-        className="fixed inset-0 bg-black/70 backdrop-blur-sm transition-opacity" 
-        onClick={onClose}
-      />
-      
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Nuevo evento" className="relative z-50 w-full h-[100svh] sm:h-auto sm:max-w-md bg-[#1a1a1a] border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl shadow-2xl flex flex-col sm:max-h-[90vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-white/10">
-          <h2 className="text-lg font-semibold text-white">Nuevo evento</h2>
-          <button 
-            onClick={onClose}
-            aria-label="Cerrar"
-            className="p-1 rounded hover:bg-white/10 text-white/50 hover:text-white transition-colors"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        {/* Form */}
-        <form id="manual-event-form" onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 overflow-y-auto">
-          {/* Title */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-white/60 uppercase tracking-wide">Título</label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ej: Publicación Instagram"
-              data-autofocus
-              aria-label="Título"
-              className="w-full bg-[#0a0a0a] border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-quepia-cyan focus:ring-1 focus:ring-quepia-cyan/50 transition-all placeholder:text-white/20"
-            />
-          </div>
-
-          {/* Project */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-white/60 uppercase tracking-wide">Cliente</label>
-            <div className="relative">
-              <select
-                aria-label="Proyecto"
-                value={projectId}
-                onChange={(e) => setProjectId(e.target.value)}
-                className="w-full bg-[#0a0a0a] border border-white/10 rounded-lg px-3 py-2 text-sm text-white appearance-none focus:outline-none focus:border-quepia-cyan focus:ring-1 focus:ring-quepia-cyan/50 transition-all"
-              >
-                <option value="">Elegir cliente…</option>
-                {projects.map(p => (
-                  <option key={p.id} value={p.id}>{p.nombre}</option>
-                ))}
-              </select>
-              <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
-                <div className="w-2 h-2 rounded-full" style={{ backgroundColor: projects.find(p => p.id === projectId)?.color }} />
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            {/* Type */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-white/60 uppercase tracking-wide">Tipo</label>
-              <select
-                aria-label="Tipo"
-                value={type}
-                onChange={(e) => setType(e.target.value as CalendarEventType)}
-                className="w-full bg-[#0a0a0a] border border-white/10 rounded-lg px-3 py-2 text-sm text-white appearance-none focus:outline-none focus:border-quepia-cyan focus:ring-1 focus:ring-quepia-cyan/50 transition-all"
-              >
-                {EVENT_TYPES.map(t => (
-                  <option key={t} value={t}>{EVENT_TYPE_LABELS[t]}</option>
-                ))}
-              </select>
-            </div>
-
-            {/* Date */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-white/60 uppercase tracking-wide">Fecha</label>
-              <input
-                aria-label="Fecha"
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full bg-[#0a0a0a] border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-quepia-cyan focus:ring-1 focus:ring-quepia-cyan/50 transition-all calendar-picker-indicator-invert"
-              />
-            </div>
-          </div>
-
-          {/* Time & All Day */}
-          <div className="flex items-center gap-4">
-             <label className="flex items-center gap-2 cursor-pointer select-none">
-              <input 
-                type="checkbox" 
-                checked={allDay} 
-                onChange={(e) => setAllDay(e.target.checked)} 
-                className="h-4 w-4 accent-[#2AE7E4]"
-              />
-              <span className="text-sm text-white/80">Todo el día</span>
-            </label>
-
-            {!allDay && (
-              <div className="flex-1">
-                 <input
-                aria-label="Hora"
-                  type="time"
-                  value={time}
-                  onChange={(e) => setTime(e.target.value)}
-                  className="w-full bg-[#0a0a0a] border border-white/10 rounded-lg px-3 py-1.5 text-sm text-white focus:outline-none focus:border-quepia-cyan focus:ring-1 focus:ring-quepia-cyan/50 transition-all"
-                />
-              </div>
-            )}
-          </div>
-
-          {/* Description */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-white/60 uppercase tracking-wide">Descripción</label>
-            <textarea
-                aria-label="Descripción"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              rows={3}
-              placeholder="Detalles del evento..."
-              className="w-full bg-[#0a0a0a] border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-quepia-cyan focus:ring-1 focus:ring-quepia-cyan/50 transition-all placeholder:text-white/20 resize-none"
-            />
-          </div>
-        </form>
-
-        {/* Footer */}
-        <div className="p-4 border-t border-white/10 flex justify-end gap-3">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 rounded-lg text-sm font-medium text-white/60 hover:text-white hover:bg-white/5 transition-colors"
-          >
-            Cancelar
-          </button>
-          <button
+    <Modal
+      title="Nuevo evento"
+      size="sm"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+          <Button
             type="submit"
             form="manual-event-form"
-            disabled={loading || !title.trim() || !projectId || !date || (!allDay && !time)}
-            className="px-4 py-2 rounded-lg text-sm font-medium bg-quepia-cyan text-black hover:bg-quepia-cyan/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+            variant="primary"
+            loading={loading}
+            disabled={!title.trim() || !projectId || !date || (!allDay && !time)}
           >
-            {loading && <Loader2 className="h-4 w-4 animate-spin" />}
             Crear evento
-          </button>
+          </Button>
+        </>
+      }
+    >
+      <form id="manual-event-form" onSubmit={handleSubmit} className="space-y-4">
+        <Field label="Título">
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Ej.: Publicación en Instagram"
+            data-autofocus
+            className={INPUT}
+          />
+        </Field>
+
+        <Field label="Cliente">
+          <select value={projectId} onChange={(e) => setProjectId(e.target.value)} className={INPUT}>
+            <option value="">Elegir cliente…</option>
+            {projects.map(p => (
+              <option key={p.id} value={p.id}>{p.nombre}</option>
+            ))}
+          </select>
+        </Field>
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Tipo">
+            <select value={type} onChange={(e) => setType(e.target.value as CalendarEventType)} className={INPUT}>
+              {EVENT_TYPES.map(t => (
+                <option key={t} value={t}>{EVENT_TYPE_LABELS[t]}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Fecha">
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={INPUT} />
+          </Field>
         </div>
-      </div>
-    </div>
+
+        <div className="flex min-h-10 items-center gap-4">
+          <label className="flex min-h-10 cursor-pointer select-none items-center gap-2 text-[13px] text-sys-strong">
+            <input
+              type="checkbox"
+              checked={allDay}
+              onChange={(e) => setAllDay(e.target.checked)}
+              className="h-4 w-4 accent-[rgb(var(--sys-accent))]"
+            />
+            Todo el día
+          </label>
+          {!allDay && (
+            <input aria-label="Hora" type="time" value={time} onChange={(e) => setTime(e.target.value)} className={`${INPUT} flex-1`} />
+          )}
+        </div>
+
+        <Field label="Descripción">
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={3}
+            placeholder="Opcional"
+            className={`${INPUT} resize-none`}
+          />
+        </Field>
+      </form>
+    </Modal>
   )
 }

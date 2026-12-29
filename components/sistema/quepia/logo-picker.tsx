@@ -1,11 +1,11 @@
 "use client"
 
 import { useState, useRef } from "react"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useToast } from "@/components/ui/toast-provider"
 import { uploadImage } from "@/lib/storage"
+import { cn } from "@/lib/sistema/utils"
+import { Button, INPUT, Segmented } from "../ui"
 import {
-    Loader2,
     Upload,
     Type,
     Briefcase,
@@ -32,11 +32,11 @@ const ICONS = [
     { id: "briefcase", icon: Briefcase, label: "Maletín" },
     { id: "building-2", icon: Building2, label: "Edificio" },
     { id: "store", icon: Store, label: "Tienda" },
-    { id: "globe", icon: Globe, label: "Global" },
-    { id: "laptop", icon: Laptop, label: "Laptop" },
-    { id: "megaphone", icon: Megaphone, label: "Marketing" },
-    { id: "camera", icon: Camera, label: "Foto" },
-    { id: "pen-tool", icon: PenTool, label: "Diseño" },
+    { id: "globe", icon: Globe, label: "Mundo" },
+    { id: "laptop", icon: Laptop, label: "Computadora" },
+    { id: "megaphone", icon: Megaphone, label: "Megáfono" },
+    { id: "camera", icon: Camera, label: "Cámara" },
+    { id: "pen-tool", icon: PenTool, label: "Lapicera" },
     { id: "music", icon: Music, label: "Música" },
     { id: "video", icon: Video, label: "Video" },
     { id: "code", icon: Code, label: "Código" },
@@ -47,7 +47,7 @@ export function LogoPicker({ currentLogo, currentIcon, onLogoChange, onIconChang
     const { toast } = useToast()
     const [url, setUrl] = useState("")
     const [uploading, setUploading] = useState(false)
-    const [activeTab, setActiveTab] = useState(currentLogo ? "image" : "icon")
+    const [activeTab, setActiveTab] = useState<"icon" | "image">(currentLogo ? "image" : "icon")
     const fileInputRef = useRef<HTMLInputElement>(null)
 
     const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -80,84 +80,58 @@ export function LogoPicker({ currentLogo, currentIcon, onLogoChange, onIconChang
     }
 
     return (
-        <div className="space-y-4">
-            <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-                <TabsList className="grid w-full grid-cols-2 bg-white/5 p-1 rounded-lg pb-0">
-                    <TabsTrigger
-                        value="icon"
-                        className="rounded-md py-2 text-sm font-medium transition-all data-[state=active]:bg-white/10 data-[state=active]:text-white data-[state=inactive]:text-white/40 hover:text-white/60"
-                    >
-                        Íconos
-                    </TabsTrigger>
-                    <TabsTrigger
-                        value="image"
-                        className="rounded-md py-2 text-sm font-medium transition-all data-[state=active]:bg-white/10 data-[state=active]:text-white data-[state=inactive]:text-white/40 hover:text-white/60"
-                    >
-                        Logo
-                    </TabsTrigger>
-                </TabsList>
+        <div>
+            <div className="mb-2 flex items-center justify-between gap-3">
+                <span className="text-[12px] text-sys-dim">Imagen</span>
+                <Segmented
+                    label="Imagen"
+                    items={[{ id: "icon", label: "Ícono" }, { id: "image", label: "Logo" }]}
+                    value={activeTab}
+                    onChange={setActiveTab}
+                />
+            </div>
 
-                <TabsContent value="icon" className="mt-4">
-                    <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 max-h-[300px] overflow-y-auto pr-1 custom-scrollbar">
-                        {ICONS.map((item) => {
-                            const Icon = item.icon
-                            const isSelected = !currentLogo && currentIcon === item.id
-                            return (
-                                <button
-                                    type="button"
-                                    aria-pressed={isSelected}
-                                    key={item.id}
-                                    onClick={() => {
-                                        onIconChange(item.id)
-                                        onLogoChange(null) // Clear logo when icon is selected
-                                    }}
-                                    className={`aspect-square p-2 rounded-xl border flex flex-col items-center justify-center gap-1.5 transition-all duration-200 group ${isSelected
-                                            ? "border-quepia-cyan/60 text-white"
-                                            : "border-white/5 bg-white/[0.02] text-white/40 hover:bg-white/5 hover:border-white/10 hover:text-white"
-                                        }`}
-                                >
-                                    <Icon className={`w-5 h-5 ${isSelected ? "text-quepia-cyan" : ""}`} />
-                                    <span className="text-[9px] font-medium tracking-wide">{item.label}</span>
-                                </button>
-                            )
-                        })}
-                    </div>
-                </TabsContent>
-
-                <TabsContent value="image" className="mt-4">
-                    <div className="space-y-4">
-                        {currentLogo ? (
-                            <div className="flex items-center gap-3 rounded-lg border border-white/10 p-3">
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img src={currentLogo} alt="Logo actual" className="h-14 w-14 rounded object-contain" />
-                                <button type="button" disabled={uploading} onClick={() => fileInputRef.current?.click()} className="min-h-10 rounded-lg border border-white/10 px-3 text-xs text-white/70 hover:bg-white/[0.06] disabled:opacity-50">
-                                    {uploading ? "Subiendo…" : "Cambiar"}
-                                </button>
-                                <button type="button" disabled={uploading} onClick={() => onLogoChange(null)} className="min-h-10 rounded-lg px-3 text-xs text-white/50 hover:bg-white/[0.06] hover:text-white disabled:opacity-50">
-                                    Quitar logo
-                                </button>
-                            </div>
-                        ) : (
+            {activeTab === "icon" ? (
+                <div className="grid grid-cols-6 gap-1">
+                    {ICONS.map((item) => {
+                        const Icon = item.icon
+                        const isSelected = !currentLogo && currentIcon === item.id
+                        return (
                             <button
                                 type="button"
-                                disabled={uploading}
-                                onClick={() => fileInputRef.current?.click()}
-                                className="flex min-h-20 w-full items-center justify-center gap-2 rounded-lg border border-dashed border-white/15 text-sm text-white/60 transition-colors hover:border-white/30 hover:text-white"
+                                aria-pressed={isSelected}
+                                aria-label={item.label}
+                                title={item.label}
+                                key={item.id}
+                                onClick={() => {
+                                    onIconChange(item.id)
+                                    onLogoChange(null) // Clear logo when icon is selected
+                                }}
+                                className={cn(
+                                    "flex h-10 items-center justify-center rounded-md border transition-colors",
+                                    isSelected ? "border-sys-accent text-sys-strong" : "border-transparent text-sys-dim hover:bg-sys-line/60 hover:text-sys-strong",
+                                )}
                             >
-                                {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                                {uploading ? "Subiendo…" : "Subir una imagen"}
+                                <Icon className="h-4 w-4" />
                             </button>
-                        )}
-
-                        <input
-                            ref={fileInputRef}
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={handleFileUpload}
-                        />
-
-                        {!currentLogo && (
+                        )
+                    })}
+                </div>
+            ) : (
+                <div className="space-y-2">
+                    {currentLogo ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={currentLogo} alt="Logo actual" className="mr-1 h-12 w-12 rounded object-contain" />
+                            <Button loading={uploading} onClick={() => fileInputRef.current?.click()}>{uploading ? "Subiendo…" : "Cambiar"}</Button>
+                            <Button variant="ghost" disabled={uploading} onClick={() => onLogoChange(null)}>Quitar logo</Button>
+                        </div>
+                    ) : (
+                        <>
+                            <Button className="w-full" loading={uploading} onClick={() => fileInputRef.current?.click()}>
+                                {!uploading && <Upload className="h-3.5 w-3.5" />}
+                                {uploading ? "Subiendo…" : "Subir una imagen"}
+                            </Button>
                             <div className="flex gap-2">
                                 <input
                                     type="url"
@@ -170,14 +144,15 @@ export function LogoPicker({ currentLogo, currentIcon, onLogoChange, onIconChang
                                     }}
                                     aria-label="Enlace del logo"
                                     placeholder="O pegá el enlace de la imagen"
-                                    className="h-10 min-w-0 flex-1 rounded-lg border border-white/10 bg-white/[0.03] px-3 text-xs text-white outline-none placeholder:text-white/35 focus:border-quepia-cyan/60"
+                                    className={cn(INPUT, "min-w-0 flex-1")}
                                 />
-                                <button type="button" onClick={applyUrl} disabled={!url.trim()} className="h-10 rounded-lg border border-white/10 px-3 text-xs text-white/70 hover:bg-white/[0.06] disabled:opacity-40">Usar</button>
+                                <Button onClick={applyUrl} disabled={!url.trim()}>Usar</Button>
                             </div>
-                        )}
-                    </div>
-                </TabsContent>
-            </Tabs>
+                        </>
+                    )}
+                    <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />
+                </div>
+            )}
         </div>
     )
 }

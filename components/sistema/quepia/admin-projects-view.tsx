@@ -10,11 +10,14 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { createClient } from '@/lib/supabase/client';
 import { uploadImage, deleteImage } from '@/lib/storage';
 import { Proyecto, ProyectoInsert, CATEGORIES, WorkCategory } from '@/types/database';
-import { Plus, Pencil, Trash2, X, Star, StarOff, Loader2, FolderOpen, ImagePlus } from 'lucide-react';
+import { ImagePlus, Plus, Star, X } from 'lucide-react';
 import { getProjectCoverImage, getProjectGalleryImages } from '@/lib/project-images';
 import { getCategoryLabel, getProjectCategories, normalizeWorkCategories } from '@/lib/project-categories';
-import Button from '@/components/ui/Button';
 import Image from 'next/image';
+import { cn } from '@/lib/sistema/utils';
+import { Button, EmptyState, Field, IconButton, INPUT, Loading, Modal, Page, PageHeader, SURFACE } from '../ui';
+import { PanelDivider, PanelItem } from './board-popover';
+import { CHECKBOX, Count, MAIN, matches, ROW_TITLE, RowMenu, SearchField, TABLE, TD, TH, TR } from './admin-parts';
 
 interface PendingImage {
     id: string;
@@ -143,6 +146,7 @@ export function AdminProjectsView() {
     const { confirm } = useConfirm();
     const announceSaved = useAnnounceSaved();
     const [loadError, setLoadError] = useState<string | null>(null);
+    const [query, setQuery] = useState('');
 
     // Form state
     const [form, setForm] = useState<ProyectoInsert>(INITIAL_FORM);
@@ -427,391 +431,239 @@ export function AdminProjectsView() {
         await announceSaved(proyecto.destacado ? 'Ya no se muestra en la página principal' : 'Se muestra en la página principal');
     };
 
-    if (loading) {
-        return (
-            <div className="flex items-center justify-center h-64">
-                <Loader2 className="w-8 h-8 animate-spin text-quepia-cyan" />
-            </div>
-        );
-    }
+    const closeModal = () => {
+        if (saving) return;
+        setModalOpen(false);
+        resetForm();
+    };
+
+    const visible = proyectos.filter((proyecto) => matches(query, proyecto.titulo, ...getProjectCategories(proyecto).map(getCategoryLabel)));
+    const imageCount = existingGallery.length + pendingImages.length;
 
     return (
-        <div className="flex-1 flex flex-col h-full bg-[#0a0a0a] text-white p-4 sm:p-6 overflow-auto">
-            {/* Header */}
-            <div className="flex items-center justify-between mb-8">
-                <div className="flex items-center gap-3">
-                    <div className="p-2 bg-quepia-purple/20 rounded-lg">
-                        <FolderOpen className="h-6 w-6 text-quepia-purple" />
-                    </div>
-                    <div>
-                        <h1 className="text-2xl font-bold">Proyectos (Portfolio)</h1>
-                        <p className="text-white/40 text-sm">Gestiona los proyectos visibles en la web pública y sus galerías</p>
-                    </div>
-                </div>
-                    <Button onClick={openNewModal} className="flex items-center gap-2">
-                    <Plus size={20} />
-                    Nuevo Proyecto
-                </Button>
-            </div>
+        <Page className="pb-24">
+            <PageHeader
+                title="Portfolio"
+                description="Trabajos que se muestran en la web."
+                actions={<Button variant="primary" onClick={openNewModal}><Plus className="h-4 w-4" /> Nuevo trabajo</Button>}
+            />
 
             {loadError && <LoadError message={`No se pudieron cargar los trabajos. ${loadError}`} onRetry={() => void fetchProyectos()} />}
 
-            {/* Table */}
-            {proyectos.length === 0 ? !loadError && (
-                <div className="admin-card p-12 text-center border border-white/[0.06] rounded-xl">
-                    <p className="text-gray-400 mb-4">No hay proyectos todavía</p>
-                    <Button onClick={openNewModal} variant="outline">
-                        Crear primer proyecto
-                    </Button>
+            {loading ? <Loading label="Cargando trabajos" /> : proyectos.length === 0 ? !loadError && (
+                <div className={SURFACE}>
+                    <EmptyState title="Todavía no hay trabajos" description="Cargá el primero con sus fotos y va a aparecer en la web." />
                 </div>
             ) : (
-                <div className="admin-card overflow-x-auto border border-white/[0.06] rounded-xl">
-                    <table className="w-full min-w-[860px] text-left text-sm">
-                        <thead className="bg-white/[0.02] border-b border-white/[0.06]">
-                            <tr>
-                                <th className="px-6 py-4 font-medium text-white/40">Imagen</th>
-                                <th className="px-6 py-4 font-medium text-white/40">Título</th>
-                                <th className="px-6 py-4 font-medium text-white/40">Categorías</th>
-                                <th className="px-6 py-4 font-medium text-white/40">Fotos</th>
-                                <th className="px-6 py-4 font-medium text-white/40">Destacado</th>
-                                <th className="px-6 py-4 font-medium text-white/40">Acciones</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-white/[0.06]">
-                            {proyectos.map((proyecto) => {
-                                const coverImage = getProjectCoverImage(proyecto);
-                                const galleryCount = getProjectGalleryImages(proyecto).length;
-                                const projectCategories = getProjectCategories(proyecto);
-
-                                return (
-                                    <tr key={proyecto.id} className="hover:bg-white/[0.02] transition-colors">
-                                        <td className="px-6 py-4">
-                                            {coverImage ? (
-                                                <div className="w-16 h-12 rounded-lg overflow-hidden bg-white/5 relative">
-                                                    <Image
-                                                        src={coverImage}
-                                                        alt={proyecto.titulo}
-                                                        fill
-                                                        className="object-cover"
-                                                    />
-                                                </div>
-                                            ) : (
-                                                <div className="w-16 h-12 rounded-lg bg-white/5 flex items-center justify-center text-gray-500 text-xs">
-                                                    Sin img
-                                                </div>
-                                            )}
-                                        </td>
-                                        <td className="px-6 py-4 text-white font-medium">{proyecto.titulo}</td>
-                                        <td className="px-6 py-4">
-                                            <div className="flex flex-wrap gap-2">
-                                                {projectCategories.map((categoryId, index) => (
-                                                    <span
-                                                        key={`${proyecto.id}-${categoryId}`}
-                                                        className={`px-3 py-1 rounded-full text-xs ${index === 0
-                                                            ? 'bg-quepia-cyan/15 text-quepia-cyan'
-                                                            : 'bg-white/10 text-gray-300'
-                                                            }`}
-                                                    >
-                                                        {getCategoryLabel(categoryId)}
-                                                    </span>
-                                                ))}
-                                            </div>
-                                        </td>
-                                        <td className="px-6 py-4 text-white/70">{galleryCount || 0}</td>
-                                        <td className="px-6 py-4">
-                                            <button
-                                                onClick={() => toggleDestacado(proyecto)}
-                                                aria-pressed={proyecto.destacado}
-                                                aria-label="Mostrar en la página principal"
-                                                title="Mostrar en la página principal"
-                                                className={`p-2 rounded-lg transition-colors ${proyecto.destacado
-                                                    ? 'bg-yellow-500/20 text-yellow-400'
-                                                    : 'bg-white/5 text-gray-500 hover:text-yellow-400'
-                                                    }`}
-                                            >
-                                                {proyecto.destacado ? <Star size={18} /> : <StarOff size={18} />}
-                                            </button>
-                                        </td>
-                                        <td className="px-6 py-4">
-                                            <div className="flex items-center gap-2">
-                                                <button
-                                                    onClick={() => openEditModal(proyecto)}
-                                                    aria-label="Editar"
-                                                    title="Editar"
-                                                    className="p-2 rounded-lg bg-white/5 text-gray-400 hover:text-white hover:bg-white/10 transition-colors"
-                                                >
-                                                    <Pencil size={18} />
-                                                </button>
-                                                <button
-                                                    onClick={() => handleDelete(proyecto)}
-                                                    aria-label="Eliminar"
-                                                    title="Eliminar"
-                                                    className="p-2 rounded-lg bg-white/5 text-gray-400 hover:text-red-400 hover:bg-red-400/10 transition-colors"
-                                                >
-                                                    <Trash2 size={18} />
-                                                </button>
-                                            </div>
-                                        </td>
+                <>
+                    <div className="mb-3 flex items-center gap-3">
+                        <SearchField value={query} onChange={setQuery} label="Buscar por título o categoría" />
+                        <Count shown={visible.length} total={proyectos.length} unit={proyectos.length === 1 ? 'trabajo' : 'trabajos'} searching={!!query.trim()} />
+                    </div>
+                    <div className={SURFACE}>
+                        {visible.length === 0 ? <EmptyState title="Ningún trabajo coincide con la búsqueda" /> : (
+                            <table className={TABLE}>
+                                <thead>
+                                    <tr>
+                                        <th className={TH}>Trabajo</th>
+                                        <th className={cn(TH, 'hidden md:table-cell')}>Categorías</th>
+                                        <th className={cn(TH, 'hidden text-right sm:table-cell')}>Fotos</th>
+                                        <th className={cn(TH, 'hidden text-right sm:table-cell')}>Orden</th>
+                                        <th className={cn(TH, 'text-center')}><span className="sm:hidden">Inicio</span><span className="hidden sm:inline">Página principal</span></th>
+                                        <th className={TH}><span className="sr-only">Acciones</span></th>
                                     </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
-                </div>
+                                </thead>
+                                <tbody>
+                                    {visible.map((proyecto) => {
+                                        const coverImage = getProjectCoverImage(proyecto);
+                                        const galleryCount = getProjectGalleryImages(proyecto).length;
+                                        const categories = getProjectCategories(proyecto).map(getCategoryLabel).join(', ');
+
+                                        return (
+                                            <tr key={proyecto.id} className={TR}>
+                                                <td className={cn(TD, MAIN)}>
+                                                    <div className="flex items-center gap-3">
+                                                        <div className="relative flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded bg-sys-line">
+                                                            {coverImage
+                                                                ? <Image src={coverImage} alt="" fill sizes="56px" className="object-cover" />
+                                                                : <span className="text-[11px] text-sys-dim">Sin foto</span>}
+                                                        </div>
+                                                        <div className="min-w-0">
+                                                            <button type="button" onClick={() => openEditModal(proyecto)} title={proyecto.titulo} className={ROW_TITLE}>{proyecto.titulo}</button>
+                                                            <p className="truncate text-[12px] text-sys-dim md:hidden">{categories}</p>
+                                                        </div>
+                                                    </div>
+                                                </td>
+                                                <td className={cn(TD, 'hidden md:table-cell')}>
+                                                    <p className="w-52 truncate lg:w-72" title={categories}>{categories}</p>
+                                                </td>
+                                                <td className={cn(TD, 'hidden text-right tabular-nums sm:table-cell')}>{galleryCount}</td>
+                                                <td className={cn(TD, 'hidden text-right tabular-nums sm:table-cell')}>{proyecto.orden}</td>
+                                                <td className={cn(TD, 'text-center')}>
+                                                    <IconButton
+                                                        label="Mostrar en la página principal"
+                                                        aria-pressed={proyecto.destacado}
+                                                        onClick={() => toggleDestacado(proyecto)}
+                                                        className={proyecto.destacado ? 'text-sys-strong' : undefined}
+                                                    >
+                                                        <Star className={cn('h-4 w-4', proyecto.destacado && 'fill-current')} />
+                                                    </IconButton>
+                                                </td>
+                                                <td className={cn(TD, 'pl-0')}>
+                                                    <RowMenu label={`Acciones de ${proyecto.titulo}`}>
+                                                        {(close) => (
+                                                            <>
+                                                                <PanelItem onClick={() => { close(); openEditModal(proyecto); }}>Editar</PanelItem>
+                                                                <PanelDivider />
+                                                                <PanelItem danger onClick={() => { close(); void handleDelete(proyecto); }}>Eliminar</PanelItem>
+                                                            </>
+                                                        )}
+                                                    </RowMenu>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        )}
+                    </div>
+                </>
             )}
 
-            {/* Modal */}
             {modalOpen && (
-                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-                    <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setModalOpen(false)} />
-                    <div className="relative w-full h-[100svh] sm:h-auto sm:max-w-2xl bg-[#1a1a1a] border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 sm:max-h-[90vh] overflow-y-auto shadow-2xl">
-                        <div className="flex items-center justify-between mb-6">
-                            <h2 className="text-xl font-bold text-white">
-                                {editingId ? 'Editar Proyecto' : 'Nuevo Proyecto'}
-                            </h2>
-                            <button
-                                onClick={() => { setModalOpen(false); resetForm(); }}
-                                className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-white/10"
-                            >
-                                <X size={20} />
-                            </button>
-                        </div>
+                <Modal
+                    title={editingId ? 'Editar trabajo' : 'Nuevo trabajo'}
+                    size="lg"
+                    onClose={closeModal}
+                    footer={
+                        <>
+                            <Button variant="ghost" onClick={closeModal} disabled={saving}>Cancelar</Button>
+                            <Button variant="primary" type="submit" form="project-work-form" loading={saving}>
+                                {!saving ? 'Guardar' : uploadProgress.total > 0 ? `Subiendo ${uploadProgress.done} de ${uploadProgress.total}` : 'Guardando'}
+                            </Button>
+                        </>
+                    }
+                >
+                    <form id="project-work-form" onSubmit={handleSubmit} className="space-y-5">
+                        <Field label="Título">
+                            <input
+                                type="text"
+                                required
+                                data-autofocus
+                                value={form.titulo}
+                                onChange={(e) => setForm({ ...form, titulo: e.target.value })}
+                                className={INPUT}
+                            />
+                        </Field>
 
-                        <form onSubmit={handleSubmit} className="space-y-4">
-                            {/* Título */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">
-                                    Título *
-                                </label>
-                                <input
-                                    type="text"
-                                    required
-                                    value={form.titulo}
-                                    onChange={(e) => setForm({ ...form, titulo: e.target.value })}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-cyan transition-colors"
-                                    placeholder="Nombre del proyecto"
-                                />
-                            </div>
+                        <Field label="Descripción (opcional)">
+                            <textarea
+                                rows={4}
+                                value={form.descripcion || ''}
+                                onChange={(e) => setForm({ ...form, descripcion: e.target.value })}
+                                className={INPUT}
+                            />
+                        </Field>
 
-                            {/* Categorías */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">
-                                    Categorías *
-                                </label>
-                                <div className="space-y-3 rounded-lg border border-white/10 bg-white/5 p-3">
-                                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                                        {CATEGORIES.map((cat) => {
-                                            const isSelected = selectedFormCategories.includes(cat.id);
-
-                                            return (
-                                                <label
-                                                    key={cat.id}
-                                                    className={`flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors ${isSelected
-                                                        ? 'border-quepia-cyan/40 bg-quepia-cyan/10 text-white'
-                                                        : 'border-white/10 bg-black/20 text-white/70 hover:border-white/20'
-                                                        }`}
-                                                >
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={isSelected}
-                                                        onChange={() => toggleCategorySelection(cat.id)}
-                                                        className="h-4 w-4 rounded border-white/20 bg-black text-quepia-cyan focus:ring-quepia-cyan"
-                                                    />
-                                                    <span className="text-sm">{cat.label}</span>
-                                                </label>
-                                            );
-                                        })}
-                                    </div>
-
-                                    <div className="flex flex-wrap gap-2">
-                                        {selectedFormCategories.map((categoryId, index) => (
-                                            <button
-                                                key={`selected-${categoryId}`}
-                                                type="button"
-                                                onClick={() => setPrimaryCategory(categoryId)}
-                                                className={`rounded-full border px-3 py-1 text-xs transition-colors ${index === 0
-                                                    ? 'border-quepia-cyan/40 bg-quepia-cyan/15 text-quepia-cyan'
-                                                    : 'border-white/10 bg-black/25 text-white/70 hover:border-white/20 hover:text-white'
-                                                    }`}
-                                            >
-                                                {getCategoryLabel(categoryId)}{index === 0 ? ' · Principal' : ''}
-                                            </button>
-                                        ))}
-                                    </div>
-
-                                    <p className="text-xs text-white/45">
-                                        Podés asignar varias. La categoría principal se usa para destacados, enlaces y acentos visuales.
-                                    </p>
-                                </div>
-                            </div>
-
-                            {/* Descripción */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">
-                                    Descripción
-                                </label>
-                                <textarea
-                                    value={form.descripcion || ''}
-                                    onChange={(e) => setForm({ ...form, descripcion: e.target.value })}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-cyan transition-colors min-h-[100px]"
-                                    placeholder="Descripción del proyecto"
-                                />
-                            </div>
-
-                            {/* Galería */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">
-                                    Galería del proyecto
-                                </label>
-                                <div className="space-y-3">
-                                    <p className="text-xs text-white/55">
-                                        {existingGallery.length + pendingImages.length}/{MAX_GALLERY_IMAGES} imágenes
-                                    </p>
-                                    {existingGallery.length > 0 ? (
-                                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                                            {existingGallery.map((imageUrl, index) => (
-                                                <div key={`${imageUrl}-${index}`} className="relative rounded-lg overflow-hidden border border-white/10 bg-black/30">
-                                                    <div className="relative aspect-[4/3]">
-                                                        <Image
-                                                            src={imageUrl}
-                                                            alt={`Imagen ${index + 1}`}
-                                                            fill
-                                                            className="object-cover"
-                                                        />
-                                                    </div>
-                                                    <div className="p-2 flex items-center justify-between gap-2">
-                                                        {index === 0 ? (
-                                                            <span className="text-[10px] uppercase tracking-[0.16em] text-quepia-cyan">Portada</span>
-                                                        ) : (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => setExistingImageAsCover(index)}
-                                                                className="text-[10px] uppercase tracking-[0.16em] text-white/70 hover:text-white"
-                                                            >
-                                                                Usar portada
-                                                            </button>
-                                                        )}
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => removeExistingGalleryImage(index)}
-                                                            className="text-[10px] uppercase tracking-[0.16em] text-red-300 hover:text-red-200"
-                                                        >
-                                                            Quitar
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    ) : (
-                                        <div className="rounded-lg border border-dashed border-white/15 bg-black/20 px-4 py-5 text-sm text-white/45">
-                                            Este proyecto todavía no tiene imágenes cargadas.
-                                        </div>
-                                    )}
-
-                                    {pendingImages.length > 0 && (
-                                        <div className="space-y-2 rounded-lg border border-white/10 bg-black/20 p-3">
-                                            <p className="text-xs uppercase tracking-[0.16em] text-white/55">Pendientes de subir</p>
-                                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                                                {pendingImages.map((item) => (
-                                                    <div key={item.id} className="relative rounded-lg overflow-hidden border border-white/10 bg-black/30">
-                                                        <div className="relative aspect-[4/3]">
-                                                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                                                            <img
-                                                                src={item.previewUrl}
-                                                                alt={item.file.name}
-                                                                className="absolute inset-0 h-full w-full object-cover"
-                                                                loading="lazy"
-                                                            />
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => removePendingImage(item.id)}
-                                                            className="absolute top-1 right-1 rounded-full bg-black/70 p-1 text-red-200 hover:text-red-100"
-                                                            aria-label="Quitar imagen pendiente"
-                                                        >
-                                                            <X size={12} />
-                                                        </button>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    <label className="flex items-center justify-center gap-2 p-4 border-2 border-dashed border-white/20 rounded-lg cursor-pointer hover:border-quepia-cyan/50 transition-colors">
-                                        <ImagePlus size={18} className="text-gray-400" />
-                                        <span className="text-gray-400">
-                                            Agregar imágenes
-                                        </span>
+                        <fieldset>
+                            <legend className="mb-1 text-[12px] text-sys-dim">Categorías</legend>
+                            <div className="grid grid-cols-2 gap-x-4 sm:grid-cols-3">
+                                {CATEGORIES.map((cat) => (
+                                    <label key={cat.id} className="flex min-h-8 cursor-pointer items-center gap-2 text-[13px] text-sys-soft hover:text-sys-strong [@media(pointer:coarse)]:min-h-10">
                                         <input
-                                            type="file"
-                                            accept="image/*"
-                                            multiple
-                                            onChange={handleImageChange}
-                                            className="hidden"
+                                            type="checkbox"
+                                            checked={selectedFormCategories.includes(cat.id)}
+                                            onChange={() => toggleCategorySelection(cat.id)}
+                                            className={CHECKBOX}
                                         />
+                                        {cat.label}
                                     </label>
-                                    <p className="text-xs text-white/45">
-                                        La primera imagen queda como portada en tarjetas y home.
-                                    </p>
-                                </div>
+                                ))}
                             </div>
+                        </fieldset>
 
-                            {/* Orden */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">
-                                    Orden
+                        {selectedFormCategories.length > 1 && (
+                            <Field label="Categoría principal" hint="Se usa para destacados, enlaces y acentos visuales.">
+                                <select
+                                    value={selectedFormCategories[0]}
+                                    onChange={(e) => setPrimaryCategory(e.target.value as WorkCategory)}
+                                    className={cn(INPUT, 'sm:w-64')}
+                                >
+                                    {CATEGORIES.filter((cat) => selectedFormCategories.includes(cat.id)).map((cat) => (
+                                        <option key={cat.id} value={cat.id}>{cat.label}</option>
+                                    ))}
+                                </select>
+                            </Field>
+                        )}
+
+                        <section aria-label="Fotos">
+                            <div className="mb-1.5 flex items-baseline justify-between text-[12px] text-sys-dim">
+                                <span>Fotos</span>
+                                <span className="tabular-nums">{imageCount} de {MAX_GALLERY_IMAGES}</span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                                {existingGallery.map((imageUrl, index) => (
+                                    <div key={`${imageUrl}-${index}`}>
+                                        <div className="relative aspect-[4/3] overflow-hidden rounded-md bg-sys-column">
+                                            <Image src={imageUrl} alt={`Foto ${index + 1}`} fill sizes="200px" className="object-cover" />
+                                        </div>
+                                        <div className="mt-1 flex items-center justify-between gap-1 text-[12px]">
+                                            {index === 0 ? <span className="font-medium text-sys-strong">Portada</span> : (
+                                                <button type="button" onClick={() => setExistingImageAsCover(index)} className="text-sys-soft hover:text-sys-strong hover:underline [@media(pointer:coarse)]:min-h-10">
+                                                    Usar de portada
+                                                </button>
+                                            )}
+                                            <IconButton label={`Quitar foto ${index + 1}`} onClick={() => removeExistingGalleryImage(index)} className="h-6 w-6">
+                                                <X className="h-3.5 w-3.5" />
+                                            </IconButton>
+                                        </div>
+                                    </div>
+                                ))}
+                                {pendingImages.map((item) => (
+                                    <div key={item.id}>
+                                        <div className="relative aspect-[4/3] overflow-hidden rounded-md bg-sys-column">
+                                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                                            <img src={item.previewUrl} alt={item.file.name} className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
+                                        </div>
+                                        <div className="mt-1 flex items-center justify-between gap-1 text-[12px] text-sys-dim">
+                                            Se sube al guardar
+                                            <IconButton label={`Quitar ${item.file.name}`} onClick={() => removePendingImage(item.id)} className="h-6 w-6">
+                                                <X className="h-3.5 w-3.5" />
+                                            </IconButton>
+                                        </div>
+                                    </div>
+                                ))}
+                                <label className="flex aspect-[4/3] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-md border border-dashed border-sys-line text-[13px] text-sys-soft transition-colors focus-within:border-sys-accent hover:border-sys-dim hover:text-sys-strong">
+                                    <ImagePlus className="h-4 w-4" aria-hidden />
+                                    Agregar fotos
+                                    <input type="file" accept="image/*" multiple onChange={handleImageChange} className="sr-only" />
                                 </label>
+                            </div>
+                            <p className="mt-2 text-[12px] text-sys-dim">La primera foto es la portada.</p>
+                        </section>
+
+                        <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
+                            <Field label="Orden en la lista" className="w-28">
                                 <input
                                     type="number"
                                     value={form.orden}
                                     onChange={(e) => setForm({ ...form, orden: parseInt(e.target.value, 10) || 0 })}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-quepia-cyan transition-colors"
-                                    placeholder="0"
+                                    className={cn(INPUT, 'tabular-nums')}
                                 />
-                            </div>
-
-                            {/* Destacado */}
-                            <div className="flex items-center gap-3">
+                            </Field>
+                            <label className="flex min-h-8 cursor-pointer items-center gap-2 text-[13px] text-sys-soft [@media(pointer:coarse)]:min-h-10">
                                 <input
                                     type="checkbox"
-                                    id="destacado"
                                     checked={form.destacado}
                                     onChange={(e) => setForm({ ...form, destacado: e.target.checked })}
-                                    className="w-5 h-5 rounded border-white/20 bg-black text-quepia-cyan focus:ring-quepia-cyan"
+                                    className={CHECKBOX}
                                 />
-                                <label htmlFor="destacado" className="text-gray-300">
-                                    Mostrar en página principal
-                                </label>
-                            </div>
-
-                            {/* Actions */}
-                            <div className="flex gap-3 pt-4">
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    onClick={() => { setModalOpen(false); resetForm(); }}
-                                    className="flex-1"
-                                >
-                                    Cancelar
-                                </Button>
-                                <Button type="submit" disabled={saving} className="flex-1">
-                                    {saving ? (
-                                        <>
-                                            <Loader2 size={18} className="animate-spin mr-2" />
-                                            {uploadProgress.total > 0
-                                                ? `Subiendo ${uploadProgress.done}/${uploadProgress.total}...`
-                                                : 'Guardando...'}
-                                        </>
-                                    ) : (
-                                        'Guardar'
-                                    )}
-                                </Button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
+                                Mostrar en la página principal
+                            </label>
+                        </div>
+                    </form>
+                </Modal>
             )}
-
-        </div>
+        </Page>
     );
 }

@@ -27,10 +27,10 @@ interface ToastContextValue {
 const ToastContext = createContext<ToastContextValue | null>(null)
 
 const VARIANT_STYLES: Record<ToastVariant, { icon: ComponentType<{ className?: string }>; className: string }> = {
-    success: { icon: CheckCircle2, className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" },
-    error: { icon: XCircle, className: "border-red-500/30 bg-red-500/10 text-red-200" },
-    warning: { icon: AlertTriangle, className: "border-amber-500/30 bg-amber-500/10 text-amber-200" },
-    info: { icon: Info, className: "border-cyan-500/30 bg-cyan-500/10 text-cyan-200" },
+    success: { icon: CheckCircle2, className: "text-sys-ok" },
+    error: { icon: XCircle, className: "text-sys-danger" },
+    warning: { icon: AlertTriangle, className: "text-sys-warn" },
+    info: { icon: Info, className: "text-sys-dim" },
 }
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
@@ -77,18 +77,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                         return (
                             <div
                                 key={item.id}
-                                className={cn(
-                                    "pointer-events-auto rounded-xl border px-3 py-2.5 shadow-xl backdrop-blur",
-                                    VARIANT_STYLES[variant].className
-                                )}
+                                className="pointer-events-auto rounded-lg border border-sys-line bg-sys-panel px-3 py-2.5 shadow-xl"
                                 role={variant === "error" ? "alert" : "status"}
                             >
                                 <div className="flex items-start gap-2.5">
-                                    <Icon className="mt-0.5 h-4.5 w-4.5 shrink-0" />
+                                    <Icon className={cn("mt-0.5 h-4 w-4 shrink-0", VARIANT_STYLES[variant].className)} />
                                     <div className="min-w-0 flex-1">
-                                        <p className="text-sm font-semibold leading-tight">{item.title}</p>
+                                        <p className="text-[13px] font-medium leading-5 text-sys-strong">{item.title}</p>
                                         {item.description && (
-                                            <p className="mt-1 text-xs text-white/75">{item.description}</p>
+                                            <p className="mt-0.5 text-[12px] text-sys-soft">{item.description}</p>
                                         )}
                                     </div>
                                     {item.action && (
@@ -97,14 +94,14 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                                                 item.action?.onClick()
                                                 removeToast(item.id)
                                             }}
-                                            className="shrink-0 rounded px-2 py-1 text-xs font-semibold text-white transition-colors hover:bg-white/10"
+                                            className="shrink-0 rounded px-2 py-1 text-xs font-semibold text-sys-strong transition-colors hover:bg-sys-line/60"
                                         >
                                             {item.action.label}
                                         </button>
                                     )}
                                     <button
                                         onClick={() => removeToast(item.id)}
-                                        className="rounded p-1 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+                                        className="rounded p-1 text-sys-soft transition-colors hover:bg-sys-line/60 hover:text-sys-strong"
                                         aria-label="Cerrar"
                                     >
                                         <X className="h-3.5 w-3.5" />

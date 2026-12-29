@@ -1,38 +1,8 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
-import {
-  AlertCircle,
-  ArrowRight,
-  BookOpen,
-  Bot,
-  Check,
-  CheckCircle2,
-  Clock3,
-  ExternalLink,
-  FileCheck2,
-  FileSearch,
-  Globe2,
-  Lightbulb,
-  Link2,
-  ListChecks,
-  Loader2,
-  MapPin,
-  Megaphone,
-  MessageSquareQuote,
-  PackageSearch,
-  PanelsTopLeft,
-  Plus,
-  Radar,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-  Target,
-  Trash2,
-  TrendingUp,
-  X,
-} from "lucide-react"
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { ChevronRight, MoreHorizontal, Plus, X } from "lucide-react"
+import { Button, EmptyState, Field, IconButton, INPUT, Loading, Modal, ROW, Section, Status, SURFACE, TabBar, type Tone } from "@/components/sistema/ui"
 import { useConfirm } from "@/components/ui/confirm-provider"
 import { useToast } from "@/components/ui/toast-provider"
 import { useProjectIntelligence } from "@/lib/sistema/hooks/useProjectIntelligence"
@@ -44,7 +14,6 @@ import {
   type CompetitorAnalysisCompetitor,
   type CompetitorCategory,
   type CompetitorResearchContext,
-  type OpportunityLevel,
   type ProjectCompetitor,
   type ResearchMarketScope,
   type StrategyDocumentType,
@@ -52,6 +21,7 @@ import {
   type StrategyOpportunity,
   STRATEGY_DOCUMENT_LABELS,
 } from "@/types/sistema"
+import { BoardPopover, PanelItem } from "@/components/sistema/quepia/board-popover"
 import { ProjectWorkspaceHeader, type ProjectWorkspaceSection } from "@/components/sistema/quepia/project-workspace-header"
 
 type IntelligenceTab = "overview" | "comparison" | "sources"
@@ -95,23 +65,18 @@ function marketScopeLabel(scope: ResearchMarketScope) {
   return MARKET_SCOPE_OPTIONS.find((option) => option.value === scope)?.label || scope
 }
 
-const STRATEGY_DOCUMENTS: Array<{
-  type: StrategyDocumentType
-  description: string
-  icon: typeof Radar
-}> = [
-  { type: "product_information", description: "Oferta, audiencias y valor", icon: PackageSearch },
-  { type: "marketing_strategy", description: "Posición, canales y objetivos", icon: Megaphone },
-  { type: "competitor_analysis", description: "Mercado, brechas y oportunidades", icon: Radar },
-  { type: "brand_voice", description: "Personalidad, tono y lenguaje", icon: MessageSquareQuote },
-  { type: "content_strategy", description: "Pilares, formatos y distribución", icon: PanelsTopLeft },
+const STRATEGY_DOCUMENTS: Array<{ type: StrategyDocumentType; description: string }> = [
+  { type: "competitor_analysis", description: "Mercado, brechas y oportunidades" },
+  { type: "product_information", description: "Oferta, audiencias y valor" },
+  { type: "marketing_strategy", description: "Posición, canales y objetivos" },
+  { type: "brand_voice", description: "Personalidad, tono y lenguaje" },
+  { type: "content_strategy", description: "Pilares, formatos y distribución" },
 ]
 
-const LEVEL_STYLES: Record<OpportunityLevel, string> = {
-  high: "border-emerald-400/20 bg-emerald-400/[0.08] text-emerald-300",
-  medium: "border-amber-400/20 bg-amber-400/[0.08] text-amber-300",
-  low: "border-white/10 bg-white/[0.04] text-white/55",
-}
+const SOURCE_LABELS: Record<string, string> = { competitor_site: "Sitio del competidor", client_site: "Sitio del cliente" }
+
+/** Ancho y aire para leer textos largos sin cansarse. */
+const PROSE = "max-w-[72ch] text-sm leading-[1.7] text-sys-soft"
 
 function formatDate(value: string | null | undefined) {
   if (!value) return "Sin generar"
@@ -119,7 +84,7 @@ function formatDate(value: string | null | undefined) {
     day: "2-digit",
     month: "short",
     year: "numeric",
-  }).format(new Date(value))
+  }).format(new Date(value)).replace(/ de /g, " ")
 }
 
 function getDomain(url: string) {
@@ -130,413 +95,213 @@ function getDomain(url: string) {
   }
 }
 
-function LevelBadge({ label, level }: { label: string; level: OpportunityLevel }) {
-  return (
-    <span className={cn("inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold", LEVEL_STYLES[level])}>
-      {label}: {OPPORTUNITY_LEVEL_LABELS[level]}
-    </span>
-  )
-}
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
-function ConfidenceBadge({ value }: { value: number }) {
-  const percentage = Math.round(value)
-  return (
-    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-white/40" title="Confianza según la evidencia encontrada">
-      <ShieldCheck className="h-3 w-3" />
-      {percentage}% confianza
-    </span>
-  )
-}
-
-function EmptyAnalysis({ hasCompetitors, onAdd, onGenerate, generating }: {
+function EmptyAnalysis({ hasCompetitors, onAdd, onGenerate, generating, disabled }: {
   hasCompetitors: boolean
   onAdd: () => void
   onGenerate: () => void
   generating: boolean
+  disabled: boolean
 }) {
   return (
-    <section className="flex min-h-[430px] items-center justify-center rounded-2xl border border-dashed border-white/10 bg-white/[0.015] px-5 text-center">
-      <div className="max-w-lg">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[rgba(42,231,228,0.18)] bg-[rgba(42,231,228,0.07)]">
-          <Radar className="h-6 w-6 text-[#41efec]" />
+    <EmptyState
+      className="py-14"
+      title="Este documento todavía no se generó"
+      description={hasCompetitors
+        ? "Ya hay competidores cargados. La investigación arma los cinco documentos con fuentes, para que alguien del equipo los revise."
+        : "La IA busca qué marcas compiten por el mismo público y arma los cinco documentos con fuentes. Si ya conocés competidores, indicarlos orienta la búsqueda."}
+      action={(
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button variant="primary" onClick={onGenerate} loading={generating} disabled={disabled}>
+            {generating ? "Investigando" : hasCompetitors ? "Generar estrategia" : "Descubrir y generar"}
+          </Button>
+          {!hasCompetitors ? <Button onClick={onAdd} disabled={disabled}>Indicar un competidor</Button> : null}
         </div>
-        <p className="mt-5 text-lg font-semibold text-white">Tu mapa competitivo empieza acá</p>
-        <p className="mt-2 text-sm leading-6 text-white/45">
-          {hasCompetitors
-            ? "Ya hay competidores cargados. Generá un análisis respaldado por fuentes para detectar brechas, riesgos y próximas acciones."
-            : "La IA puede descubrir las marcas que compiten por la misma audiencia o podés indicar competidores conocidos para orientar la búsqueda."}
-        </p>
-        <div className="mt-6 flex flex-wrap justify-center gap-2">
-          <button
-            type="button"
-            onClick={onGenerate}
-            disabled={generating}
-            className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#41efec] px-4 text-xs font-semibold text-black transition-colors hover:bg-[#6ff4f1] disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-            {generating ? "Investigando…" : hasCompetitors ? "Generar estrategia" : "Descubrir y generar"}
-          </button>
-          {!hasCompetitors ? (
-            <button type="button" onClick={onAdd} className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 px-4 text-xs font-medium text-white/60 hover:bg-white/[0.05] hover:text-white">
-              <Plus className="h-4 w-4" /> Indicar competidor
-            </button>
-          ) : null}
-        </div>
-      </div>
-    </section>
+      )}
+    />
   )
 }
 
-function CompetitorManager({
-  competitors,
-  onAdd,
-  onRemove,
-}: {
+/** Los que el equipo confirmó: se usan en las próximas investigaciones. */
+function CompetitorManager({ competitors, onAdd, onRemove, disabled }: {
   competitors: ProjectCompetitor[]
   onAdd: () => void
   onRemove: (competitor: ProjectCompetitor) => void
+  disabled: boolean
 }) {
   return (
-    <aside className="rounded-2xl border border-white/[0.07] bg-white/[0.018] p-4 lg:sticky lg:top-0 lg:self-start">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-sm font-semibold text-white">Competidores</p>
-          <p className="mt-0.5 text-[11px] text-white/35">Confirmados por tu equipo para futuras investigaciones</p>
-        </div>
-        <button
-          type="button"
-          onClick={onAdd}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 text-white/60 transition-colors hover:border-white/20 hover:bg-white/[0.05] hover:text-white"
-          aria-label="Agregar competidor"
-        >
-          <Plus className="h-4 w-4" />
-        </button>
-      </div>
-
-      <div className="mt-4 space-y-2">
-        {competitors.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-white/10 px-3 py-5 text-center text-xs text-white/35">
-            Todavía no agregaste competidores.
-          </div>
-        ) : competitors.map((competitor) => (
-          <div key={competitor.id} className="group rounded-xl border border-white/[0.06] bg-black/20 p-3">
-            <div className="flex items-start gap-2.5">
-              <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.05] text-white/45">
-                <Globe2 className="h-4 w-4" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold text-white/85">{competitor.name}</p>
-                <p className="mt-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[#41efec]/65">
+    <Section
+      title="Competidores confirmados"
+      count={competitors.length}
+      actions={<Button onClick={onAdd} disabled={disabled}><Plus className="h-3.5 w-3.5" aria-hidden /> Agregar</Button>}
+    >
+      {competitors.length === 0 ? (
+        <p className="text-[13px] text-sys-dim">Todavía no hay ninguno. Los que confirmes se incluyen en las próximas investigaciones.</p>
+      ) : (
+        <ul className={cn(SURFACE, "divide-y divide-sys-line/60")}>
+          {competitors.map((competitor) => (
+            <li key={competitor.id} className={cn(ROW, "pr-1.5")}>
+              <span className="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-3">
+                <span className="block truncate font-medium text-sys-strong">{competitor.name}</span>
+                <span className="block truncate text-[12px] text-sys-dim">
                   {COMPETITOR_CATEGORY_LABELS[competitor.category]}
-                </p>
-                {competitor.website_url ? (
-                  <a
-                    href={competitor.website_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-1.5 inline-flex max-w-full items-center gap-1 text-[11px] text-white/35 hover:text-white/65"
-                  >
-                    <span className="truncate">{getDomain(competitor.website_url)}</span>
-                    <ExternalLink className="h-3 w-3 shrink-0" />
-                  </a>
-                ) : null}
-              </div>
-              <button
-                type="button"
-                onClick={() => onRemove(competitor)}
-                className="rounded-md p-1.5 text-white/20 opacity-100 transition-colors hover:bg-red-400/10 hover:text-red-300 lg:opacity-0 lg:group-hover:opacity-100"
-                aria-label={`Quitar ${competitor.name}`}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
-    </aside>
+                  {competitor.website_url ? <>{" · "}<a href={competitor.website_url} target="_blank" rel="noopener noreferrer" className="hover:text-sys-strong hover:underline">{getDomain(competitor.website_url)}</a></> : null}
+                </span>
+              </span>
+              <IconButton label={`Quitar ${competitor.name}`} onClick={() => onRemove(competitor)}><X className="h-4 w-4" /></IconButton>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
   )
 }
 
-function OpportunityCard({
-  opportunity,
-  onCreateTask,
-  onDismiss,
-  onOpenProduction,
-}: {
+function OpportunityRow({ opportunity, onCreateTask, onDismiss, onOpenProduction }: {
   opportunity: StrategyOpportunity
   onCreateTask: (opportunity: StrategyOpportunity) => void
   onDismiss: (opportunity: StrategyOpportunity) => void
   onOpenProduction: () => void
 }) {
-  const isDismissed = opportunity.status === "dismissed"
   const hasTask = Boolean(opportunity.linked_task_id)
-
   return (
-    <article className={cn(
-      "rounded-2xl border p-4 transition-colors",
-      isDismissed ? "border-white/[0.04] bg-white/[0.01] opacity-55" : "border-white/[0.07] bg-white/[0.025] hover:border-white/[0.11]",
-    )}>
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <LevelBadge label="Impacto" level={opportunity.impact} />
-            <LevelBadge label="Esfuerzo" level={opportunity.effort} />
-          </div>
-          <h3 className="mt-3 text-sm font-semibold leading-5 text-white/90">{opportunity.title}</h3>
-          <p className="mt-1.5 text-xs leading-5 text-white/45">{opportunity.description}</p>
-        </div>
-        <ConfidenceBadge value={opportunity.confidence} />
+    <li className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+      <div className="min-w-0">
+        <h4 className="text-[13px] font-medium leading-5 text-sys-strong">{opportunity.title}</h4>
+        <p className="mt-1 max-w-[72ch] text-[13px] leading-5 text-sys-soft">{opportunity.description}</p>
+        <p className="mt-1.5 text-[12px] text-sys-dim">
+          <span className={cn(opportunity.impact === "high" && "font-medium text-sys-strong")}>Impacto {OPPORTUNITY_LEVEL_LABELS[opportunity.impact].toLowerCase()}</span>
+          {` · Esfuerzo ${OPPORTUNITY_LEVEL_LABELS[opportunity.effort].toLowerCase()}`}
+          <span title="Confianza según la evidencia encontrada">{` · ${Math.round(opportunity.confidence)}% de confianza`}</span>
+          {opportunity.evidence.length > 0 ? ` · ${plural(opportunity.evidence.length, "fuente", "fuentes")}` : ""}
+        </p>
       </div>
-
-      {!isDismissed ? (
-        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-white/[0.05] pt-3">
-          <button
-            type="button"
-            onClick={hasTask ? onOpenProduction : () => onCreateTask(opportunity)}
-            className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[11px] font-semibold transition-colors",
-              hasTask
-                ? "border border-emerald-400/20 bg-emerald-400/[0.07] text-emerald-300 hover:bg-emerald-400/[0.12]"
-                : "bg-white text-black hover:bg-white/85",
-            )}
-          >
-            {hasTask ? <CheckCircle2 className="h-3.5 w-3.5" /> : <ListChecks className="h-3.5 w-3.5" />}
-            {hasTask ? "Ver tarea en Producción" : "Convertir en tarea"}
-          </button>
-          {!hasTask ? (
-            <button
-              type="button"
-              onClick={() => onDismiss(opportunity)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] text-white/35 transition-colors hover:bg-white/[0.04] hover:text-white/65"
-            >
-              <X className="h-3.5 w-3.5" />
-              Descartar
-            </button>
-          ) : null}
-          {opportunity.evidence.length > 0 ? (
-            <span className="ml-auto inline-flex items-center gap-1 text-[10px] text-white/30">
-              <Link2 className="h-3 w-3" />
-              {opportunity.evidence.length} fuente{opportunity.evidence.length === 1 ? "" : "s"}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-    </article>
+      <div className="flex shrink-0 items-center gap-1">
+        {hasTask ? (
+          <Button variant="ghost" onClick={onOpenProduction}>Ver en el tablero</Button>
+        ) : (
+          <>
+            <Button onClick={() => onCreateTask(opportunity)}>Convertir en tarea</Button>
+            <IconButton label={`Descartar ${opportunity.title}`} onClick={() => onDismiss(opportunity)}><X className="h-4 w-4" /></IconButton>
+          </>
+        )}
+      </div>
+    </li>
   )
 }
 
-function CompetitorDeepDive({
-  competitor,
-  onConfirm,
-}: {
+const FIT: Record<string, { label: string; tone: Tone }> = {
+  verified: { label: "Ubicación verificada", tone: "dim" },
+  probable: { label: "Ubicación probable", tone: "warn" },
+  unverified: { label: "Ubicación sin verificar", tone: "warn" },
+}
+
+function CompetitorDeepDive({ competitor, onConfirm }: {
   competitor: CompetitorAnalysisCompetitor
   onConfirm: (competitor: CompetitorAnalysisCompetitor) => void
 }) {
   const isDiscovered = competitor.competitorId.startsWith("discovered:")
-  const fitLabel = competitor.geographicFit === "verified"
-    ? "Ubicación verificada"
-    : competitor.geographicFit === "probable"
-      ? "Ubicación probable"
-      : competitor.geographicFit === "unverified"
-        ? "Ubicación sin verificar"
-        : null
+  const fit = competitor.geographicFit ? FIT[competitor.geographicFit] : null
+  const facts = [
+    ["Por qué compite", competitor.inclusionReason],
+    ["Posicionamiento", competitor.positioning],
+    ["Oferta", competitor.offer],
+    ["Público", competitor.targetAudience],
+    ["Precio", competitor.pricing],
+    ["Canales", competitor.channels.join(", ")],
+  ].filter(([, value]) => value)
   return (
-    <details className="group rounded-2xl border border-white/[0.07] bg-white/[0.02] open:bg-white/[0.03]">
-      <summary className="flex cursor-pointer list-none items-center gap-3 p-4 [&::-webkit-details-marker]:hidden">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.05] text-xs font-bold text-white/55">
-          {competitor.name.slice(0, 2).toUpperCase()}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="truncate text-sm font-semibold text-white/90">{competitor.name}</p>
-            <span className="rounded-full border border-white/10 px-2 py-0.5 text-[9px] uppercase tracking-wider text-white/35">
-              {COMPETITOR_CATEGORY_LABELS[competitor.category]}
-            </span>
-            {fitLabel ? (
-              <span className={cn(
-                "rounded-full border px-2 py-0.5 text-[9px] font-medium",
-                competitor.geographicFit === "verified"
-                  ? "border-emerald-400/20 bg-emerald-400/[0.06] text-emerald-300"
-                  : "border-amber-400/20 bg-amber-400/[0.06] text-amber-300",
-              )}>
-                {fitLabel}
-              </span>
-            ) : null}
-          </div>
-          <p className="mt-1 line-clamp-1 text-xs text-white/35">{competitor.positioning}</p>
-        </div>
-        <span className="text-[10px] text-white/30 group-open:hidden">Ver detalle</span>
-        <span className="hidden text-[10px] text-white/30 group-open:inline">Ocultar</span>
+    <details className="group">
+      <summary className="flex cursor-pointer list-none items-start gap-2 px-3 py-3 transition-colors hover:bg-sys-hover [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-sys-dim transition-transform group-open:rotate-90" aria-hidden />
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-[13px] font-medium text-sys-strong">{competitor.name}</span>
+            <span className="text-[12px] text-sys-dim">{[COMPETITOR_CATEGORY_LABELS[competitor.category], competitor.location].filter(Boolean).join(" · ")}</span>
+            {fit ? <Status tone={fit.tone} className="font-normal">{fit.label}</Status> : null}
+          </span>
+          <span className="mt-0.5 line-clamp-1 text-[13px] text-sys-dim group-open:hidden">{competitor.positioning}</span>
+        </span>
       </summary>
 
-      <div className="grid gap-5 border-t border-white/[0.06] p-4 md:grid-cols-2">
-        {(competitor.location || competitor.inclusionReason) ? (
-          <div className="rounded-xl border border-[#41efec]/10 bg-[#41efec]/[0.025] p-3 md:col-span-2">
-            {competitor.location ? (
-              <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#41efec]/70">
-                <MapPin className="h-3.5 w-3.5" /> {competitor.location}
-              </p>
-            ) : null}
-            {competitor.inclusionReason ? <p className="mt-1.5 text-xs leading-5 text-white/50">Por qué compite: {competitor.inclusionReason}</p> : null}
-          </div>
-        ) : null}
-        <div className="space-y-4">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/30">Posicionamiento</p>
-            <p className="mt-1.5 text-xs leading-5 text-white/60">{competitor.positioning}</p>
-          </div>
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/30">Oferta y audiencia</p>
-            <p className="mt-1.5 text-xs leading-5 text-white/60">{competitor.offer}</p>
-            <p className="mt-1 text-xs leading-5 text-white/40">Audiencia: {competitor.targetAudience}</p>
-            <p className="mt-1 text-xs leading-5 text-white/40">Precio: {competitor.pricing}</p>
-          </div>
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/30">Canales observados</p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {competitor.channels.map((channel) => (
-                <span key={channel} className="rounded-md bg-white/[0.05] px-2 py-1 text-[10px] text-white/50">{channel}</span>
-              ))}
+      <div className="space-y-5 px-3 pb-5 pt-1 sm:pl-9 sm:pr-5">
+        <dl className="grid gap-x-4 gap-y-2.5 text-[13px] leading-5 sm:grid-cols-[120px_minmax(0,72ch)]">
+          {facts.map(([label, value]) => (
+            <div key={label} className="sm:contents">
+              <dt className="text-sys-dim">{label}</dt>
+              <dd className="text-sys-soft">{value}</dd>
             </div>
-          </div>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-1 xl:grid-cols-2">
-          <InsightList title="Fortalezas" items={competitor.strengths} tone="positive" />
-          <InsightList title="Debilidades" items={competitor.weaknesses} tone="risk" />
+          ))}
+        </dl>
+        <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
+          <InsightList title="Fortalezas" items={competitor.strengths} />
+          <InsightList title="Debilidades" items={competitor.weaknesses} />
           <InsightList title="Diferenciales" items={competitor.differentiators} />
           <InsightList title="Patrones de contenido" items={competitor.contentPatterns} />
         </div>
-
-        <div className="flex flex-wrap items-center gap-3 border-t border-white/[0.05] pt-3 md:col-span-2">
-          <ConfidenceBadge value={competitor.confidence} />
-          {competitor.website ? (
-            <a href={competitor.website} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[10px] text-[#41efec]/70 hover:text-[#41efec]">
-              {getDomain(competitor.website)} <ExternalLink className="h-3 w-3" />
-            </a>
-          ) : null}
-          <span className="ml-auto text-[10px] text-white/25">{competitor.evidenceUrls.length} fuentes vinculadas</span>
-          {isDiscovered ? (
-            <button
-              type="button"
-              onClick={() => onConfirm(competitor)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#41efec]/20 bg-[#41efec]/[0.06] px-3 text-[10px] font-semibold text-[#41efec] hover:bg-[#41efec]/[0.1]"
-            >
-              <Check className="h-3.5 w-3.5" /> Confirmar competidor
-            </button>
-          ) : null}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px] text-sys-dim">
+          {isDiscovered ? <Button onClick={() => onConfirm(competitor)}>Confirmar competidor</Button> : null}
+          {competitor.website ? <a href={competitor.website} target="_blank" rel="noopener noreferrer" className="text-sys-accent hover:underline">{getDomain(competitor.website)}</a> : null}
+          <span title="Confianza según la evidencia encontrada">{Math.round(competitor.confidence)}% de confianza</span>
+          <span>{plural(competitor.evidenceUrls.length, "fuente vinculada", "fuentes vinculadas")}</span>
         </div>
       </div>
     </details>
   )
 }
 
-function InsightList({ title, items, tone = "neutral" }: {
-  title: string
-  items: string[]
-  tone?: "neutral" | "positive" | "risk"
-}) {
-  const iconClass = tone === "positive" ? "text-emerald-300" : tone === "risk" ? "text-amber-300" : "text-[#41efec]/70"
+function InsightList({ title, items }: { title: string; items: string[] }) {
+  if (items.length === 0) return null
   return (
     <div>
-      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/30">{title}</p>
-      <ul className="mt-2 space-y-1.5">
-        {items.map((item) => (
-          <li key={item} className="flex gap-2 text-[11px] leading-4 text-white/50">
-            <Check className={cn("mt-0.5 h-3 w-3 shrink-0", iconClass)} />
-            <span>{item}</span>
-          </li>
-        ))}
-      </ul>
+      <h4 className="text-[13px] font-medium text-sys-strong">{title}</h4>
+      <PointList items={items} className="mt-1.5" />
     </div>
   )
 }
 
-function NarrativeDocumentView({
-  content,
-  documentType,
-  projectName,
-}: {
-  content: StrategyNarrativeContent
-  documentType: StrategyDocumentType
-  projectName: string
-}) {
+function PointList({ items, ordered = false, className }: { items: string[]; ordered?: boolean; className?: string }) {
+  const List = ordered ? "ol" : "ul"
   return (
-    <main className="space-y-5">
-      <section className="overflow-hidden rounded-2xl border border-white/[0.07] bg-[radial-gradient(circle_at_top_right,rgba(42,231,228,0.08),transparent_45%),rgba(255,255,255,0.018)] p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#41efec]/70">
-            <Sparkles className="h-3.5 w-3.5" />
-            {STRATEGY_DOCUMENT_LABELS[documentType]}
-          </div>
-          <ConfidenceBadge value={content.confidence} />
-        </div>
-        <p className="mt-3 text-base leading-7 text-white/78">{content.executiveSummary}</p>
-      </section>
+    <List className={cn("max-w-[72ch] space-y-1.5 pl-5 text-[13px] leading-6 text-sys-soft marker:text-sys-dim", ordered ? "list-decimal marker:tabular-nums" : "list-disc", className)}>
+      {items.map((item) => <li key={item} className="pl-1">{item}</li>)}
+    </List>
+  )
+}
 
-      <div className="grid gap-3 xl:grid-cols-2">
-        {content.sections.map((section, index) => (
-          <section key={`${section.title}-${index}`} className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-5">
-            <div className="flex items-start gap-3">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#41efec]/[0.08] text-[10px] font-bold text-[#41efec]">
-                {String(index + 1).padStart(2, "0")}
-              </span>
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-white/90">{section.title}</h3>
-                <p className="mt-1.5 text-xs leading-5 text-white/45">{section.summary}</p>
-              </div>
-            </div>
-            <ul className="mt-4 space-y-2 border-t border-white/[0.05] pt-4">
-              {section.points.map((point) => (
-                <li key={point} className="flex gap-2 text-xs leading-5 text-white/55">
-                  <Check className="mt-1 h-3 w-3 shrink-0 text-[#41efec]/70" />
-                  <span>{point}</span>
-                </li>
+function Limitations({ items }: { items: string[] }) {
+  if (items.length === 0) return null
+  return <Section title="Límites y datos pendientes"><PointList items={items} /></Section>
+}
+
+function NarrativeDocumentView({ content }: { content: StrategyNarrativeContent }) {
+  return (
+    <>
+      <Section first>
+        <p className={cn(PROSE, "text-[15px] leading-[1.7] text-sys-strong")}>{content.executiveSummary}</p>
+        <p className="mt-2 text-[12px] text-sys-dim" title="Confianza según la evidencia encontrada">{Math.round(content.confidence)}% de confianza</p>
+      </Section>
+      {content.nextActions.length > 0 ? <Section title="Próximas acciones"><PointList ordered items={content.nextActions} /></Section> : null}
+      {content.sections.map((section, index) => (
+        <Section key={`${section.title}-${index}`} title={section.title}>
+          <p className={PROSE}>{section.summary}</p>
+          <PointList items={section.points} className="mt-3" />
+          {section.evidenceUrls.length > 0 ? (
+            <p className="mt-3 max-w-[72ch] text-[12px] leading-5 text-sys-dim">
+              Fuentes:{" "}
+              {section.evidenceUrls.map((url, position) => (
+                <span key={url}>
+                  <a href={url} target="_blank" rel="noopener noreferrer" className="break-words hover:text-sys-strong hover:underline">{getDomain(url)}</a>
+                  {position < section.evidenceUrls.length - 1 ? ", " : ""}
+                </span>
               ))}
-            </ul>
-            {section.evidenceUrls.length > 0 ? (
-              <div className="mt-4 flex flex-wrap gap-1.5">
-                {section.evidenceUrls.map((url) => (
-                  <a
-                    key={url}
-                    href={url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex max-w-full items-center gap-1 rounded-md border border-white/[0.06] px-2 py-1 text-[9px] text-white/30 hover:border-[#41efec]/20 hover:text-[#41efec]/75"
-                  >
-                    <span className="truncate">{getDomain(url)}</span>
-                    <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-                  </a>
-                ))}
-              </div>
-            ) : null}
-          </section>
-        ))}
-      </div>
-
-      <section className="rounded-2xl border border-white/[0.07] bg-white/[0.018] p-5">
-        <div className="flex items-center gap-2 text-sm font-semibold text-white">
-          <ArrowRight className="h-4 w-4 text-[#41efec]" /> Próximas acciones para {projectName}
-        </div>
-        <ol className="mt-4 grid gap-3 md:grid-cols-2">
-          {content.nextActions.map((action, index) => (
-            <li key={action} className="flex gap-3 rounded-xl border border-white/[0.05] bg-black/15 p-3 text-xs leading-5 text-white/55">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#41efec]/10 text-[10px] font-bold text-[#41efec]">{index + 1}</span>
-              {action}
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      {content.limitations.length > 0 ? (
-        <section className="rounded-xl border border-amber-400/10 bg-amber-400/[0.035] p-4">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-amber-200/55">Límites y datos pendientes</p>
-          <ul className="mt-2 space-y-1.5">
-            {content.limitations.map((limitation) => <li key={limitation} className="text-[11px] leading-5 text-white/40">• {limitation}</li>)}
-          </ul>
-        </section>
-      ) : null}
-    </main>
+            </p>
+          ) : null}
+        </Section>
+      ))}
+      <Limitations items={content.limitations} />
+    </>
   )
 }
 
@@ -546,10 +311,12 @@ function ResearchContextDialog({
   projectName,
   initialContext,
   generating,
+  error,
   onSubmit,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  error: string | null
   projectName: string
   initialContext: CompetitorResearchContext
   generating: boolean
@@ -584,122 +351,59 @@ function ResearchContextDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(nextOpen) => !generating && onOpenChange(nextOpen)}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto border-white/[0.08] bg-[#111318] sm:max-w-xl">
-        <form onSubmit={handleSubmit}>
-          <DialogHeader>
-            <DialogTitle>Definir el mercado antes de investigar</DialogTitle>
-            <p className="text-xs leading-5 text-white/40">
-              Estos datos desambiguan a {projectName} y evitan mezclar empresas homónimas, ciudades o países.
-            </p>
-          </DialogHeader>
-
-          <div className="space-y-4">
-            <label className="block">
-              <span className="text-xs font-medium text-white/65">¿Qué ofrece el cliente? *</span>
-              <textarea
-                value={businessDescription}
-                onChange={(event) => setBusinessDescription(event.target.value)}
-                placeholder="Ej. Camping familiar con parcelas, espacios verdes y acceso al río"
-                rows={3}
-                maxLength={2000}
-                autoFocus
-                className="mt-1.5 w-full resize-none rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white outline-none transition-colors placeholder:text-white/20 focus:border-[#41efec]/45"
-              />
-            </label>
-
-            <label className="block">
-              <span className="text-xs font-medium text-white/65">¿Dónde compite? *</span>
-              <input
-                value={marketLocation}
-                onChange={(event) => setMarketLocation(event.target.value)}
-                placeholder="Ej. Villa Carlos Paz, Córdoba, Argentina"
-                maxLength={500}
-                className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-black/30 px-3 text-sm text-white outline-none transition-colors placeholder:text-white/20 focus:border-[#41efec]/45"
-              />
-              <span className="mt-1 block text-[10px] text-white/25">Incluí ciudad, provincia/estado y país.</span>
-            </label>
-
-            <fieldset>
-              <legend className="text-xs font-medium text-white/65">Alcance competitivo *</legend>
-              <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
-                {MARKET_SCOPE_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setMarketScope(option.value)}
-                    className={cn(
-                      "rounded-xl border p-3 text-left transition-colors",
-                      marketScope === option.value
-                        ? "border-[#41efec]/40 bg-[#41efec]/[0.07]"
-                        : "border-white/[0.08] bg-black/20 hover:border-white/[0.14]",
-                    )}
-                  >
-                    <span className={cn("block text-xs font-semibold", marketScope === option.value ? "text-[#41efec]" : "text-white/65")}>{option.label}</span>
-                    <span className="mt-1 block text-[10px] leading-4 text-white/30">{option.description}</span>
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-
-            <label className="block">
-              <span className="text-xs font-medium text-white/65">Público principal</span>
-              <input
-                value={targetAudience}
-                onChange={(event) => setTargetAudience(event.target.value)}
-                placeholder="Ej. Familias y grupos que visitan las sierras de Córdoba"
-                maxLength={1500}
-                className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-black/30 px-3 text-sm text-white outline-none transition-colors placeholder:text-white/20 focus:border-[#41efec]/45"
-              />
-            </label>
-
-            <label className="block">
-              <span className="text-xs font-medium text-white/65">Qué excluir o priorizar</span>
-              <textarea
-                value={exclusions}
-                onChange={(event) => setExclusions(event.target.value)}
-                placeholder="Ej. No incluir campings de España; priorizar opciones a menos de 50 km"
-                rows={2}
-                maxLength={1500}
-                className="mt-1.5 w-full resize-none rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white outline-none transition-colors placeholder:text-white/20 focus:border-[#41efec]/45"
-              />
-            </label>
+    <Modal
+      open={open}
+      onClose={() => { if (!generating) onOpenChange(false) }}
+      title="Definir el mercado antes de investigar"
+      description={`Evita mezclar a ${projectName} con empresas del mismo nombre o de otras ciudades.`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={generating}>Cancelar</Button>
+          <Button variant="primary" type="submit" form="research-context" loading={generating} disabled={!businessDescription.trim() || !marketLocation.trim()}>
+            {generating ? "Investigando" : "Investigar"}
+          </Button>
+        </>
+      }
+    >
+      <form id="research-context" onSubmit={handleSubmit} className="space-y-4">
+        <Field label="Qué ofrece el cliente (obligatorio)">
+          <textarea value={businessDescription} onChange={(event) => setBusinessDescription(event.target.value)} placeholder="Ej.: camping familiar con parcelas, espacios verdes y acceso al río" rows={3} maxLength={2000} data-autofocus className={cn(INPUT, "block resize-y leading-5")} />
+        </Field>
+        <Field label="Dónde compite (obligatorio)" hint="Ciudad, provincia o estado, y país.">
+          <input value={marketLocation} onChange={(event) => setMarketLocation(event.target.value)} placeholder="Ej.: Villa Carlos Paz, Córdoba, Argentina" maxLength={500} className={INPUT} />
+        </Field>
+        <fieldset>
+          <legend className="mb-1.5 text-[12px] text-sys-dim">Alcance</legend>
+          <div className="grid gap-x-4 sm:grid-cols-2">
+            {MARKET_SCOPE_OPTIONS.map((option) => (
+              <label key={option.value} className="flex cursor-pointer items-start gap-2 py-1.5 text-[13px] text-sys-soft [@media(pointer:coarse)]:min-h-10">
+                <input type="radio" name="market-scope" checked={marketScope === option.value} onChange={() => setMarketScope(option.value)} className="mt-0.5 h-4 w-4 shrink-0 accent-sys-accent" />
+                <span><span className="text-sys-strong">{option.label}</span><span className="block text-[12px] text-sys-dim">{option.description}</span></span>
+              </label>
+            ))}
           </div>
-
-          <div className="mt-5 rounded-xl border border-[#41efec]/10 bg-[#41efec]/[0.035] p-3 text-[11px] leading-5 text-white/40">
-            La IA solo conservará competidores cuya ubicación pueda verificar con fuentes. Los descubiertos no quedarán confirmados automáticamente.
-          </div>
-
-          <DialogFooter>
-            <button
-              type="button"
-              onClick={() => onOpenChange(false)}
-              disabled={generating}
-              className="h-9 rounded-lg px-3 text-xs text-white/50 transition-colors hover:bg-white/[0.05] hover:text-white/80 disabled:opacity-40"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={!businessDescription.trim() || !marketLocation.trim() || generating}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-[#41efec] px-4 text-xs font-semibold text-black transition-colors hover:bg-[#6ff4f1] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {generating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Radar className="h-3.5 w-3.5" />}
-              {generating ? "Investigando…" : "Investigar con este contexto"}
-            </button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        </fieldset>
+        <Field label="Público principal">
+          <input value={targetAudience} onChange={(event) => setTargetAudience(event.target.value)} placeholder="Ej.: familias y grupos que visitan las sierras de Córdoba" maxLength={1500} className={INPUT} />
+        </Field>
+        <Field label="Qué excluir o priorizar">
+          <textarea value={exclusions} onChange={(event) => setExclusions(event.target.value)} placeholder="Ej.: no incluir campings de España; priorizar opciones a menos de 50 km" rows={2} maxLength={1500} className={cn(INPUT, "block resize-y leading-5")} />
+        </Field>
+        <p className="text-[12px] leading-5 text-sys-dim">La IA solo conserva competidores cuya ubicación pueda verificar con fuentes. Los que descubra quedan sin confirmar hasta que alguien los revise.</p>
+        {error && !generating ? <p role="alert" className="text-[13px] text-sys-danger">{error}</p> : null}
+      </form>
+    </Modal>
   )
 }
 
 function AddCompetitorDialog({
   open,
   onOpenChange,
+  error,
   onSubmit,
 }: {
   open: boolean
+  error: string | null
   onOpenChange: (open: boolean) => void
   onSubmit: (input: { name: string; website: string; category: CompetitorCategory; notes: string }) => Promise<boolean>
 }) {
@@ -724,82 +428,33 @@ function AddCompetitorDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border-white/[0.08] bg-[#111318] sm:max-w-md">
-        <form onSubmit={handleSubmit}>
-          <DialogHeader>
-            <DialogTitle>Agregar competidor</DialogTitle>
-            <p className="text-xs leading-5 text-white/40">La web ayuda a que la investigación identifique la marca correcta.</p>
-          </DialogHeader>
-
-          <div className="space-y-4">
-            <label className="block">
-              <span className="text-xs font-medium text-white/65">Nombre *</span>
-              <input
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="Ej. Estudio Norte"
-                autoFocus
-                className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-black/30 px-3 text-sm text-white outline-none transition-colors placeholder:text-white/20 focus:border-[#41efec]/45"
-              />
-            </label>
-
-            <label className="block">
-              <span className="text-xs font-medium text-white/65">Sitio web</span>
-              <input
-                value={website}
-                onChange={(event) => setWebsite(event.target.value)}
-                placeholder="competidor.com"
-                inputMode="url"
-                className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-black/30 px-3 text-sm text-white outline-none transition-colors placeholder:text-white/20 focus:border-[#41efec]/45"
-              />
-            </label>
-
-            <label className="block">
-              <span className="text-xs font-medium text-white/65">Tipo de competidor</span>
-              <select
-                value={category}
-                onChange={(event) => setCategory(event.target.value as CompetitorCategory)}
-                className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-[#0b0d11] px-3 text-sm text-white outline-none focus:border-[#41efec]/45"
-              >
-                {CATEGORY_OPTIONS.map((option) => (
-                  <option key={option} value={option}>{COMPETITOR_CATEGORY_LABELS[option]}</option>
-                ))}
-              </select>
-            </label>
-
-            <label className="block">
-              <span className="text-xs font-medium text-white/65">Contexto opcional</span>
-              <textarea
-                value={notes}
-                onChange={(event) => setNotes(event.target.value)}
-                placeholder="Qué querés observar o por qué compite con el cliente…"
-                rows={3}
-                className="mt-1.5 w-full resize-none rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white outline-none transition-colors placeholder:text-white/20 focus:border-[#41efec]/45"
-              />
-            </label>
-          </div>
-
-          <DialogFooter>
-            <button
-              type="button"
-              onClick={() => onOpenChange(false)}
-              className="h-9 rounded-lg px-3 text-xs text-white/50 transition-colors hover:bg-white/[0.05] hover:text-white/80"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={!name.trim() || saving}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-[#41efec] px-4 text-xs font-semibold text-black transition-colors hover:bg-[#6ff4f1] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-              Agregar
-            </button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <Modal
+      open={open}
+      onClose={() => onOpenChange(false)}
+      title="Agregar competidor"
+      description="El sitio web ayuda a que la investigación identifique la marca correcta."
+      size="sm"
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancelar</Button>
+          <Button variant="primary" type="submit" form="add-competitor" loading={saving} disabled={!name.trim()}>Agregar</Button>
+        </>
+      }
+    >
+      <form id="add-competitor" onSubmit={handleSubmit} className="space-y-4">
+        <Field label="Nombre"><input value={name} onChange={(event) => setName(event.target.value)} placeholder="Ej.: Estudio Norte" data-autofocus className={INPUT} /></Field>
+        <Field label="Sitio web"><input value={website} onChange={(event) => setWebsite(event.target.value)} placeholder="competidor.com" inputMode="url" className={INPUT} /></Field>
+        <Field label="Tipo">
+          <select value={category} onChange={(event) => setCategory(event.target.value as CompetitorCategory)} className={INPUT}>
+            {CATEGORY_OPTIONS.map((option) => <option key={option} value={option}>{COMPETITOR_CATEGORY_LABELS[option]}</option>)}
+          </select>
+        </Field>
+        <Field label="Contexto (opcional)">
+          <textarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Qué querés observar o por qué compite con el cliente" rows={3} className={cn(INPUT, "block resize-y leading-5")} />
+        </Field>
+        {error && !saving ? <p role="alert" className="text-[13px] text-sys-danger">{error}</p> : null}
+      </form>
+    </Modal>
   )
 }
 
@@ -915,7 +570,7 @@ export function ProjectIntelligenceView({
     const taskId = await createTaskFromOpportunity(opportunity)
     if (!taskId) return
     onTaskCreated?.()
-    toast({ title: "Oportunidad convertida en tarea", description: "La vas a encontrar en la primera columna de Producción.", variant: "success" })
+    toast({ title: "Oportunidad convertida en tarea", description: "La vas a encontrar en la primera columna del tablero.", variant: "success" })
   }
 
   const handleDismiss = async (opportunity: StrategyOpportunity) => {
@@ -953,466 +608,246 @@ export function ProjectIntelligenceView({
       { id: "sources", label: "Fuentes", count: sources.length },
     ]
 
+  const scrollRef = useRef<HTMLDivElement>(null)
   const handleDocumentChange = (documentType: StrategyDocumentType) => {
     setActiveDocumentType(documentType)
     setActiveTab("overview")
+    scrollRef.current?.scrollTo({ top: 0 })
   }
 
+  const documentState = (type: StrategyDocumentType): { label: string; tone: Tone } => {
+    const latest = documents.find((candidate) => candidate.document_type === type)
+    const inUse = activeDocuments.find((candidate) => candidate.document_type === type)
+    if (!latest) return { label: "Sin generar", tone: "dim" }
+    if (latest.id === inUse?.id) return { label: `En uso por la IA, v${latest.version}`, tone: "dim" }
+    if (inUse) return { label: `Revisar v${latest.version}, la IA usa v${inUse.version}`, tone: "warn" }
+    return { label: `Sin revisar, v${latest.version}`, tone: "warn" }
+  }
+  const openAddDialog = () => setAddDialogOpen(true)
+  const competitorManager = <CompetitorManager competitors={competitors} onAdd={openAddDialog} onRemove={handleRemoveCompetitor} disabled={setupRequired} />
+  const emptyAnalysis = <EmptyAnalysis hasCompetitors={competitors.length > 0} onAdd={openAddDialog} onGenerate={handleGenerate} generating={generating} disabled={setupRequired} />
+  const needsReview = selectedDocument?.status === "draft"
+
   return (
-    <div className="flex flex-1 flex-col overflow-hidden bg-[#0a0a0a]">
-      <ProjectWorkspaceHeader
-        projectName={projectName}
-        activeSection={activeWorkspaceSection}
-        onSectionChange={onWorkspaceSectionChange}
-        actions={(
-          <>
-            <button
-              type="button"
-              onClick={() => setAddDialogOpen(true)}
-              disabled={setupRequired}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-white/10 px-3 text-xs font-medium text-white/70 transition-colors hover:bg-white/[0.05] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Competidor
-            </button>
-            <button
-              type="button"
-              onClick={handleGenerate}
-              disabled={generating || setupRequired}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#41efec] px-3 text-xs font-semibold text-black transition-colors hover:bg-[#6ff4f1] disabled:cursor-not-allowed disabled:opacity-45"
-              title={competitors.length === 0 ? "Descubrir competidores y generar los documentos" : "Investigar y generar una nueva versión"}
-            >
-              {generating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : documents.length > 0 ? <RefreshCw className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
-              {generating ? "Investigando…" : documents.length > 0 ? "Actualizar estrategia" : "Generar estrategia"}
-            </button>
-          </>
-        )}
-      />
+    <div className="flex flex-1 flex-col overflow-hidden">
+      <ProjectWorkspaceHeader projectName={projectName} activeSection={activeWorkspaceSection} onSectionChange={onWorkspaceSectionChange} />
 
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[1500px] px-4 py-5 sm:px-6 sm:py-6">
-          <div className="mb-5 flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-            <div>
-              <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#41efec]/65">
-                <Bot className="h-3.5 w-3.5" />
-                Inteligencia competitiva
-              </div>
-              <h2 className="mt-2 text-2xl font-semibold tracking-tight text-white">Decisiones con evidencia, no intuición</h2>
-              <p className="mt-1.5 max-w-2xl text-sm leading-6 text-white/40">
-                Investigá el mercado de {projectName}, detectá espacios de oportunidad y transformá hallazgos en trabajo concreto.
-              </p>
-            </div>
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 sm:py-6 lg:grid lg:grid-cols-[208px_minmax(0,1fr)] lg:gap-12">
+          <nav aria-label="Documentos estratégicos" className="-mx-4 mb-5 flex gap-1 overflow-x-auto px-4 [scrollbar-width:none] sm:-mx-6 sm:px-6 lg:sticky lg:top-6 lg:mx-0 lg:mb-0 lg:flex-col lg:self-start lg:overflow-visible lg:p-0">
+            {STRATEGY_DOCUMENTS.map((item) => {
+              const state = documentState(item.type)
+              const active = activeDocumentType === item.type
+              return (
+                <button
+                  key={item.type}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  title={item.description}
+                  onClick={() => handleDocumentChange(item.type)}
+                  className={cn("shrink-0 rounded-md px-2.5 py-2 text-left transition-colors", active ? "bg-sys-column" : "hover:bg-sys-column/60")}
+                >
+                  <span className={cn("block text-[13px]", active ? "font-medium text-sys-strong" : "text-sys-soft")}>{STRATEGY_DOCUMENT_LABELS[item.type]}</span>
+                  {!loading ? <Status tone={state.tone} className="font-normal lg:whitespace-normal">{state.label}</Status> : null}
+                </button>
+              )
+            })}
+          </nav>
 
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-              <Metric label="Competidores" value={competitorContent?.competitors.length ?? competitors.length} icon={Target} />
-              <Metric label="Oportunidades" value={openOpportunities.length} icon={Lightbulb} accent />
-              <Metric label="Fuentes" value={sources.length} icon={BookOpen} />
-              <Metric label="Brief" value={briefLoading ? "…" : brief ? `${briefCoverage}/8` : "Sin brief"} icon={FileCheck2} accent={Boolean(brief)} />
-              <Metric label="Versión" value={selectedDocument ? `v${selectedDocument.version}` : "—"} icon={FileSearch} />
-            </div>
-          </div>
-
-          <div className={cn(
-            "mb-4 flex items-start gap-3 rounded-xl border px-4 py-3",
-            researchContext
-              ? "border-[#41efec]/15 bg-[#41efec]/[0.035]"
-              : "border-amber-400/20 bg-amber-400/[0.05]",
-          )}>
-            <MapPin className={cn("mt-0.5 h-4 w-4 shrink-0", researchContext ? "text-[#41efec]" : "text-amber-300")} />
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-white/70">
-                {researchContext ? `Mercado ${marketScopeLabel(researchContext.marketScope).toLowerCase()}: ${researchContext.marketLocation}` : "Falta definir el mercado de investigación"}
-              </p>
-              <p className="mt-1 text-[11px] leading-5 text-white/35">
-                {researchContext
-                  ? researchContext.businessDescription
-                  : documents.length > 0
-                    ? "La versión actual se generó sin ubicación ni alcance y puede haber mezclado empresas homónimas. Definí el contexto y volvé a investigar."
-                    : "Antes de buscar competidores, indicá qué ofrece el cliente, su ubicación y hasta dónde compite."}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setResearchDialogOpen(true)}
-              disabled={generating}
-              className="shrink-0 rounded-lg border border-white/10 px-3 py-1.5 text-[10px] font-semibold text-white/55 transition-colors hover:bg-white/[0.05] hover:text-white disabled:opacity-40"
-            >
-              {researchContext ? "Editar contexto" : "Completar contexto"}
-            </button>
-          </div>
-
-          <div className={cn(
-            "mb-4 flex items-start gap-3 rounded-xl border px-4 py-3",
-            brief
-              ? "border-[#41efec]/15 bg-[#41efec]/[0.035]"
-              : "border-amber-400/15 bg-amber-400/[0.035]",
-          )}>
-            {brief ? <FileCheck2 className="mt-0.5 h-4 w-4 shrink-0 text-[#41efec]" /> : <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />}
-            <div>
-              <p className="text-xs font-semibold text-white/70">
-                {briefLoading ? "Comprobando brief de marca…" : brief ? "Brief de marca conectado" : "Este proyecto no tiene brief de marca"}
-              </p>
-              <p className="mt-1 text-[11px] leading-5 text-white/35">
-                {brief
-                  ? `La IA usa este brief como fuente de verdad (${briefCoverage} de 8 áreas estratégicas cubiertas) y lo cruza con la investigación pública.`
-                  : "La IA puede investigar el mercado, pero marcará como limitación todo lo que dependa de objetivos, público, tono o reglas de marca no definidos."}
-              </p>
-            </div>
-          </div>
-
-          {error ? (
-            <div className={cn(
-              "mb-4 flex items-start gap-3 rounded-xl border px-4 py-3 text-xs",
-              setupRequired ? "border-amber-400/20 bg-amber-400/[0.07] text-amber-200" : "border-red-400/20 bg-red-400/[0.07] text-red-200",
-            )} role="alert">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <div>
-                <p className="font-semibold">{setupRequired ? "Configuración pendiente" : "No se pudo completar la acción"}</p>
-                <p className="mt-1 opacity-75">{error}</p>
-              </div>
-            </div>
-          ) : null}
-
-          {latestRun?.status === "failed" && latestRun.error ? (
-            <div className="mb-4 flex items-start gap-3 rounded-xl border border-amber-400/20 bg-amber-400/[0.05] px-4 py-3 text-xs text-amber-100/80">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <div>
-                <p className="font-semibold">El último intento no terminó</p>
-                <p className="mt-1 opacity-70">{latestRun.error}</p>
-              </div>
-            </div>
-          ) : null}
-
-          {loading ? (
-            <div className="flex min-h-[430px] items-center justify-center rounded-2xl border border-white/[0.06] bg-white/[0.01]">
-              <div className="text-center">
-                <Loader2 className="mx-auto h-6 w-6 animate-spin text-[#41efec]" />
-                <p className="mt-3 text-xs text-white/35">Cargando inteligencia del proyecto…</p>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="mb-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-5" role="tablist" aria-label="Documentos estratégicos">
-                {STRATEGY_DOCUMENTS.map((item) => {
-                  const Icon = item.icon
-                  const strategyDocument = documents.find((candidate) => candidate.document_type === item.type)
-                  const activeStrategyDocument = activeDocuments.find((candidate) => candidate.document_type === item.type)
-                  const isActive = activeDocumentType === item.type
-                  const isActiveInAI = strategyDocument?.id === activeStrategyDocument?.id
-                  return (
-                    <button
-                      key={item.type}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      aria-controls="strategy-document-panel"
-                      onClick={() => handleDocumentChange(item.type)}
-                      className={cn(
-                        "group flex min-h-[86px] cursor-pointer items-start gap-3 rounded-xl border p-3 text-left outline-none transition-all focus-visible:border-[#41efec]/50 focus-visible:ring-2 focus-visible:ring-[#41efec]/15",
-                        isActive
-                          ? "border-[#41efec]/35 bg-[#41efec]/[0.075] shadow-[inset_0_0_0_1px_rgba(65,239,236,0.04)]"
-                          : "border-white/[0.08] bg-white/[0.022] hover:-translate-y-0.5 hover:border-white/[0.16] hover:bg-white/[0.045]",
-                      )}
-                    >
-                      <span className={cn(
-                        "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
-                        isActive ? "bg-[#41efec]/10 text-[#41efec]" : "bg-white/[0.04] text-white/35 group-hover:text-white/60",
-                      )}>
-                        <Icon className="h-4 w-4" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className={cn("block text-[11px] font-semibold leading-4", isActive ? "text-white" : "text-white/60")}>{STRATEGY_DOCUMENT_LABELS[item.type]}</span>
-                        <span className="mt-1 block text-[9px] leading-3.5 text-white/25">{item.description}</span>
-                        <span className={cn(
-                          "mt-2 inline-flex items-center gap-1 text-[9px] font-semibold",
-                          isActiveInAI ? "text-emerald-300/80" : strategyDocument ? "text-white/45" : "text-white/25",
-                        )}>
-                          {isActiveInAI ? <CheckCircle2 className="h-3 w-3" /> : <Clock3 className="h-3 w-3" />}
-                          {isActiveInAI
-                            ? `Activa en IA · v${strategyDocument?.version}`
-                            : strategyDocument && activeStrategyDocument
-                              ? `Nueva v${strategyDocument.version} · IA usa v${activeStrategyDocument.version}`
-                            : strategyDocument
-                              ? `Disponible para revisar · v${strategyDocument.version}`
-                              : "Pendiente de generar"}
-                        </span>
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-
-              <div className="mb-4 flex flex-col gap-3 rounded-xl border border-white/[0.06] bg-white/[0.015] p-1.5 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-1 overflow-x-auto" role="tablist" aria-label="Vistas del análisis">
-                  {tabs.map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab === tab.id}
-                      onClick={() => setActiveTab(tab.id)}
-                      className={cn(
-                        "inline-flex h-8 shrink-0 items-center gap-2 rounded-lg px-3 text-xs font-medium transition-colors",
-                        activeTab === tab.id ? "bg-white/[0.08] text-white" : "text-white/35 hover:text-white/65",
-                      )}
-                    >
-                      {tab.label}
-                      {typeof tab.count === "number" ? <span className="text-[10px] text-white/25">{tab.count}</span> : null}
-                    </button>
-                  ))}
-                </div>
+          <main className="min-w-0">
+            <header className="mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+              <div className="min-w-0">
+                <h2 className="text-xl font-semibold text-sys-strong">{STRATEGY_DOCUMENT_LABELS[activeDocumentType]}</h2>
                 {selectedDocument ? (
-                  <div className="flex items-center gap-2 px-2 text-[10px] text-white/30">
-                    <span className={cn(
-                      "inline-flex items-center gap-1 rounded-full border px-2 py-1 font-semibold",
-                      selectedDocumentIsActiveInAI
-                        ? "border-emerald-400/20 bg-emerald-400/[0.06] text-emerald-300"
-                        : "border-amber-400/20 bg-amber-400/[0.06] text-amber-300",
-                    )} title={selectedDocumentIsActiveInAI ? "Este documento se usa como contexto en las herramientas de IA del cliente" : undefined}>
-                      {selectedDocumentIsActiveInAI ? <CheckCircle2 className="h-3 w-3" /> : <Clock3 className="h-3 w-3" />}
+                  <p className="mt-1 text-[13px] text-sys-dim">
+                    Versión {selectedDocument.version} · {formatDate(selectedDocument.generated_at || selectedDocument.updated_at)}{" · "}
+                    <span className={cn(!selectedDocumentIsActiveInAI && selectedDocument.status === "draft" && "text-sys-warn")} title={selectedDocumentIsActiveInAI ? "Las herramientas de IA del cliente usan este documento como contexto" : undefined}>
                       {selectedDocument.status === "published"
-                        ? "Publicado · activo en IA"
+                        ? "Publicado, en uso por la IA"
                         : selectedDocument.status === "reviewed"
-                          ? "Activo en IA"
-                          : selectedDocument.status === "archived"
-                            ? "Archivado"
-                            : "Borrador IA"}
+                          ? "En uso por la IA"
+                          : selectedDocument.status === "archived" ? "Archivado" : "Borrador de la IA, sin revisar"}
                     </span>
-                    <span>Actualizado {formatDate(selectedDocument.generated_at || selectedDocument.updated_at)}</span>
                     {!selectedDocumentIsActiveInAI && selectedActiveDocument ? (
-                      <span title="La versión aprobada anterior sigue orientando las herramientas de IA">
-                        IA usa v{selectedActiveDocument.version}
-                      </span>
+                      <span title="La versión aprobada anterior sigue orientando las herramientas de IA">. La IA usa la v{selectedActiveDocument.version}</span>
                     ) : null}
-                    {selectedDocument.status === "draft" ? (
-                      <button type="button" onClick={handleReview} className="rounded-md px-2 py-1 text-white/50 hover:bg-white/[0.05] hover:text-white/80">
-                        Revisar y activar
-                      </button>
-                    ) : null}
-                  </div>
+                  </p>
+                ) : <p className="mt-1 text-[13px] text-sys-dim">{STRATEGY_DOCUMENTS.find((item) => item.type === activeDocumentType)?.description}</p>}
+              </div>
+              <div className="flex items-center gap-2">
+                {needsReview ? <Button variant="primary" onClick={() => void handleReview()}>Revisar y activar</Button> : null}
+                {documents.length > 0 ? (
+                  <Button onClick={handleGenerate} loading={generating} disabled={setupRequired} title="Investigar de nuevo y generar otra versión de los cinco documentos">
+                    {generating ? "Investigando" : "Actualizar"}
+                  </Button>
                 ) : null}
+                <BoardPopover label="Más opciones de Inteligencia" align="right" triggerClassName="w-8 justify-center px-0 text-sys-dim [@media(pointer:coarse)]:w-10" trigger={<MoreHorizontal className="h-4 w-4" aria-hidden />}>
+                  {(close) => (
+                    <>
+                      <PanelItem disabled={setupRequired} onClick={() => { close(); openAddDialog() }}>Agregar competidor</PanelItem>
+                      <PanelItem disabled={generating} onClick={() => { close(); setResearchDialogOpen(true) }}>{researchContext ? "Editar mercado" : "Definir mercado"}</PanelItem>
+                    </>
+                  )}
+                </BoardPopover>
               </div>
+            </header>
 
-              <div id="strategy-document-panel" role="tabpanel" aria-label={STRATEGY_DOCUMENT_LABELS[activeDocumentType]}>
-              {selectedDocument && !selectedDocumentContext ? (
-                <section className="flex min-h-[430px] items-center justify-center rounded-2xl border border-amber-400/15 bg-amber-400/[0.025] px-5 text-center">
-                  <div className="max-w-xl">
-                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-400/20 bg-amber-400/[0.07]">
-                      <MapPin className="h-5 w-5 text-amber-300" />
-                    </div>
-                    <h3 className="mt-4 text-base font-semibold text-white">Esta versión no tiene un mercado verificable</h3>
-                    <p className="mt-2 text-sm leading-6 text-white/45">
-                      Fue generada antes de pedir ubicación y alcance competitivo, por lo que puede mezclar ciudades, países o empresas con el mismo nombre. Se conserva en el historial, pero no conviene usarla para tomar decisiones.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleGenerate}
-                      disabled={generating}
-                      className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-[#41efec] px-4 text-xs font-semibold text-black hover:bg-[#6ff4f1] disabled:opacity-50"
-                    >
-                      {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Radar className="h-4 w-4" />}
-                      Generar una versión confiable
-                    </button>
-                  </div>
-                </section>
-              ) : !selectedDocument ? (
-                <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
-                  <CompetitorManager competitors={competitors} onAdd={() => setAddDialogOpen(true)} onRemove={handleRemoveCompetitor} />
-                  <EmptyAnalysis hasCompetitors={competitors.length > 0} onAdd={() => setAddDialogOpen(true)} onGenerate={handleGenerate} generating={generating} />
+            {error ? (
+              <div role="alert" className={cn("mb-4 rounded-lg border px-3 py-2 text-[13px]", setupRequired ? "border-sys-warn/30 text-sys-warn" : "border-sys-danger/30 text-sys-danger")}>
+                <span className="font-medium">{setupRequired ? "Configuración pendiente" : "No se pudo completar la acción"}.</span> {error}
+              </div>
+            ) : null}
+            {latestRun?.status === "failed" && latestRun.error ? (
+              <div className="mb-4 rounded-lg border border-sys-warn/30 px-3 py-2 text-[13px] text-sys-warn">
+                <span className="font-medium">El último intento no terminó.</span> {latestRun.error}
+              </div>
+            ) : null}
+
+            {loading ? <Loading label="Cargando inteligencia del proyecto" className="py-20" /> : (
+              <>
+                {/* Con qué se investigó: una línea si está completo, un aviso si falta algo. */}
+                <div className="mb-5 max-w-[80ch] space-y-1 text-[13px] leading-5 text-sys-dim">
+                  <p>
+                    {researchContext ? (
+                      <span title={researchContext.businessDescription}>Mercado {marketScopeLabel(researchContext.marketScope).toLowerCase()}: <span className="text-sys-soft">{researchContext.marketLocation}</span>.</span>
+                    ) : (
+                      <><span className="font-medium text-sys-warn">Falta definir el mercado.</span>{" "}
+                        {documents.length > 0
+                          ? "La última investigación se hizo sin ubicación ni alcance y puede haber mezclado empresas con el mismo nombre."
+                          : "Antes de buscar competidores, indicá qué ofrece el cliente, dónde está y hasta dónde compite."}</>
+                    )}{" "}
+                    <button type="button" onClick={() => setResearchDialogOpen(true)} disabled={generating} className="text-sys-accent hover:underline disabled:opacity-40">{researchContext ? "Editar" : "Definir"}</button>
+                  </p>
+                  <p>
+                    {briefLoading ? "Comprobando el brief…" : brief
+                      ? <span title="La IA toma el brief como fuente de verdad y lo cruza con la investigación pública">Brief: <span className="tabular-nums text-sys-soft">{briefCoverage} de 8</span> áreas estratégicas completas.</span>
+                      : <><span className="font-medium text-sys-warn">Este proyecto no tiene brief.</span> La IA puede investigar el mercado, pero va a marcar como límite lo que dependa de objetivos, público, tono o reglas de marca.</>}
+                  </p>
                 </div>
-              ) : activeDocumentType !== "competitor_analysis" && narrativeContent && activeTab === "overview" ? (
-                <NarrativeDocumentView content={narrativeContent} documentType={activeDocumentType} projectName={projectName} />
-              ) : !competitorContent ? (
-                <EmptyAnalysis hasCompetitors={competitors.length > 0} onAdd={() => setAddDialogOpen(true)} onGenerate={handleGenerate} generating={generating} />
-              ) : activeTab === "overview" ? (
-                <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
-                  <CompetitorManager competitors={competitors} onAdd={() => setAddDialogOpen(true)} onRemove={handleRemoveCompetitor} />
-                  <main className="min-w-0 space-y-5">
-                    <section className="overflow-hidden rounded-2xl border border-white/[0.07] bg-[radial-gradient(circle_at_top_right,rgba(42,231,228,0.08),transparent_45%),rgba(255,255,255,0.018)] p-5 sm:p-6">
-                      <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#41efec]/70">
-                        <TrendingUp className="h-3.5 w-3.5" />
-                        Resumen ejecutivo
-                      </div>
-                      <p className="mt-3 text-base leading-7 text-white/78">{competitorContent.executiveSummary}</p>
-                      <div className="mt-5 rounded-xl border border-white/[0.06] bg-black/20 p-4">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/30">Posición en el mercado</p>
-                        <p className="mt-2 text-xs leading-5 text-white/55">{competitorContent.marketPosition}</p>
-                      </div>
-                    </section>
 
-                    <section>
-                      <div className="mb-3 flex items-end justify-between gap-4">
-                        <div>
-                          <p className="text-sm font-semibold text-white">Oportunidades priorizadas</p>
-                          <p className="mt-1 text-xs text-white/35">Pasá los hallazgos accionables al tablero de producción.</p>
+                {selectedDocument ? <TabBar label="Vistas del documento" items={tabs} value={activeTab} onChange={setActiveTab} className="mb-6" /> : null}
+
+                <div id="strategy-document-panel">
+                  {selectedDocument && !selectedDocumentContext ? (
+                    <EmptyState
+                      className="py-14"
+                      title="Esta versión no tiene un mercado verificable"
+                      description="Se generó antes de pedir ubicación y alcance, por lo que puede mezclar ciudades, países o empresas con el mismo nombre. Se conserva en el historial, pero no conviene decidir con ella."
+                      action={<Button onClick={handleGenerate} loading={generating}>Generar una versión confiable</Button>}
+                    />
+                  ) : !selectedDocument ? (
+                    <>{emptyAnalysis}{competitorManager}</>
+                  ) : activeDocumentType !== "competitor_analysis" && narrativeContent && activeTab === "overview" ? (
+                    <NarrativeDocumentView content={narrativeContent} />
+                  ) : !competitorContent ? emptyAnalysis : activeTab === "overview" ? (
+                    <>
+                      <Section first>
+                        <p className={cn(PROSE, "text-[15px] leading-[1.7] text-sys-strong")}>{competitorContent.executiveSummary}</p>
+                        <p className={cn(PROSE, "mt-3")}>{competitorContent.marketPosition}</p>
+                      </Section>
+
+                      <Section title="Oportunidades" count={openOpportunities.length > 0 ? `${openOpportunities.length} por evaluar` : undefined}>
+                        {visibleOpportunities.length === 0 ? <p className="text-[13px] text-sys-dim">No quedan oportunidades por evaluar.</p> : (
+                          <ul className={cn(SURFACE, "divide-y divide-sys-line/60")}>
+                            {visibleOpportunities.map((opportunity) => (
+                              <OpportunityRow
+                                key={opportunity.id}
+                                opportunity={opportunity}
+                                onCreateTask={handleCreateTask}
+                                onDismiss={handleDismiss}
+                                onOpenProduction={() => onWorkspaceSectionChange("production")}
+                              />
+                            ))}
+                          </ul>
+                        )}
+                      </Section>
+
+                      {competitorContent.recommendedActions.length > 0 ? <Section title="Próximos movimientos"><PointList ordered items={competitorContent.recommendedActions} /></Section> : null}
+
+                      <Section>
+                        <div className="grid gap-x-10 gap-y-6 md:grid-cols-2">
+                          <InsightList title={`Fortalezas de ${projectName}`} items={competitorContent.clientStrengths} />
+                          <InsightList title="Riesgos a vigilar" items={competitorContent.clientRisks} />
                         </div>
-                        <span className="text-[10px] text-white/30">{openOpportunities.length} por evaluar</span>
-                      </div>
-                      <div className="grid gap-3 xl:grid-cols-2">
-                        {visibleOpportunities.map((opportunity) => (
-                          <OpportunityCard
-                            key={opportunity.id}
-                            opportunity={opportunity}
-                            onCreateTask={handleCreateTask}
-                            onDismiss={handleDismiss}
-                            onOpenProduction={() => onWorkspaceSectionChange("production")}
-                          />
-                        ))}
-                      </div>
-                    </section>
+                      </Section>
 
-                    <section className="grid gap-3 md:grid-cols-2">
-                      <div className="rounded-2xl border border-emerald-400/10 bg-emerald-400/[0.025] p-4">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300/80">
-                          <CheckCircle2 className="h-4 w-4" /> Fortalezas de {projectName}
-                        </div>
-                        <div className="mt-3"><InsightList title="Ventajas defendibles" items={competitorContent.clientStrengths} tone="positive" /></div>
-                      </div>
-                      <div className="rounded-2xl border border-amber-400/10 bg-amber-400/[0.025] p-4">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-amber-300/80">
-                          <AlertCircle className="h-4 w-4" /> Riesgos a vigilar
-                        </div>
-                        <div className="mt-3"><InsightList title="Brechas competitivas" items={competitorContent.clientRisks} tone="risk" /></div>
-                      </div>
-                    </section>
-
-                    <section>
-                      <div className="mb-3">
-                        <p className="text-sm font-semibold text-white">Deep dives de competidores</p>
-                        <p className="mt-1 text-xs text-white/35">Oferta, comunicación y patrones observados en cada marca.</p>
-                      </div>
-                      <div className="space-y-2">
-                        {competitorContent.competitors.map((competitor) => (
-                          <CompetitorDeepDive
-                            key={competitor.competitorId || competitor.name}
-                            competitor={competitor}
-                            onConfirm={(candidate) => void handleConfirmCompetitor(candidate)}
-                          />
-                        ))}
-                      </div>
-                    </section>
-
-                    <section className="rounded-2xl border border-white/[0.07] bg-white/[0.018] p-5">
-                      <div className="flex items-center gap-2 text-sm font-semibold text-white"><ArrowRight className="h-4 w-4 text-[#41efec]" /> Próximos movimientos</div>
-                      <ol className="mt-4 grid gap-3 md:grid-cols-2">
-                        {competitorContent.recommendedActions.map((action, index) => (
-                          <li key={action} className="flex gap-3 rounded-xl border border-white/[0.05] bg-black/15 p-3 text-xs leading-5 text-white/55">
-                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#41efec]/10 text-[10px] font-bold text-[#41efec]">{index + 1}</span>
-                            {action}
-                          </li>
-                        ))}
-                      </ol>
-                    </section>
-                  </main>
-                </div>
-              ) : activeTab === "comparison" ? (
-                <section className="overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.015]">
-                  <div className="border-b border-white/[0.06] p-5">
-                    <p className="text-sm font-semibold text-white">Matriz competitiva</p>
-                    <p className="mt-1 text-xs text-white/35">Comparación sintética de los atributos que influyen en la elección.</p>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="min-w-[860px] w-full border-collapse text-left">
-                      <thead>
-                        <tr className="border-b border-white/[0.06] bg-black/20">
-                          <th className="sticky left-0 z-10 w-48 bg-[#0d0e11] px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/30">Dimensión</th>
-                          <th className="min-w-52 border-l border-white/[0.05] px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#41efec]/75">{projectName}</th>
+                      <Section title="Competidores analizados" count={competitorContent.competitors.length}>
+                        <div className={cn(SURFACE, "divide-y divide-sys-line/60 overflow-hidden")}>
                           {competitorContent.competitors.map((competitor) => (
-                            <th key={competitor.competitorId || competitor.name} className="min-w-52 border-l border-white/[0.05] px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/45">{competitor.name}</th>
+                            <CompetitorDeepDive
+                              key={competitor.competitorId || competitor.name}
+                              competitor={competitor}
+                              onConfirm={(candidate) => void handleConfirmCompetitor(candidate)}
+                            />
                           ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {competitorContent.comparisonDimensions.map((dimension) => (
-                          <tr key={dimension.label} className="border-b border-white/[0.05] last:border-0">
-                            <th className="sticky left-0 z-10 bg-[#0b0c0f] px-4 py-4 align-top text-xs font-semibold text-white/65">{dimension.label}</th>
-                            <td className="border-l border-white/[0.05] bg-[#41efec]/[0.015] px-4 py-4 align-top text-xs leading-5 text-white/60">{dimension.clientValue}</td>
-                            {competitorContent.competitors.map((competitor) => {
-                              const value = dimension.competitorValues.find((item) => item.competitorId === competitor.competitorId)?.value
-                              return <td key={competitor.competitorId || competitor.name} className="border-l border-white/[0.05] px-4 py-4 align-top text-xs leading-5 text-white/45">{value || "Sin evidencia suficiente"}</td>
-                            })}
+                        </div>
+                      </Section>
+                      {competitorManager}
+                    </>
+                  ) : activeTab === "comparison" ? (
+                    <div className={cn(SURFACE, "overflow-x-auto")} tabIndex={0} role="region" aria-label="Comparativa con los competidores">
+                      <table className="w-full min-w-[760px] border-collapse text-left text-[13px] leading-5">
+                        <thead>
+                          <tr className="border-b border-sys-line text-[12px]">
+                            <th scope="col" className="sticky left-0 z-10 w-28 bg-sys-column px-3 py-2.5 font-normal text-sys-dim sm:w-40">Dimensión</th>
+                            <th scope="col" className="min-w-48 px-3 py-2.5 font-semibold text-sys-strong">{projectName}</th>
+                            {competitorContent.competitors.map((competitor) => (
+                              <th scope="col" key={competitor.competitorId || competitor.name} className="min-w-48 px-3 py-2.5 font-medium text-sys-soft">{competitor.name}</th>
+                            ))}
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-              ) : (
-                <section className="rounded-2xl border border-white/[0.07] bg-white/[0.015] p-5">
-                  <div className="flex flex-col gap-2 border-b border-white/[0.06] pb-4 sm:flex-row sm:items-end sm:justify-between">
-                    <div>
-                      <p className="text-sm font-semibold text-white">Fuentes de la investigación</p>
-                      <p className="mt-1 text-xs text-white/35">Abrí la evidencia original para validar cada conclusión.</p>
+                        </thead>
+                        <tbody className="divide-y divide-sys-line/60">
+                          {competitorContent.comparisonDimensions.map((dimension) => (
+                            <tr key={dimension.label}>
+                              <th scope="row" className="sticky left-0 z-10 bg-sys-column px-3 py-3 align-top font-medium text-sys-soft">{dimension.label}</th>
+                              <td className="px-3 py-3 align-top text-sys-strong">{dimension.clientValue}</td>
+                              {competitorContent.competitors.map((competitor) => {
+                                const value = dimension.competitorValues.find((item) => item.competitorId === competitor.competitorId)?.value
+                                return <td key={competitor.competitorId || competitor.name} className={cn("px-3 py-3 align-top", value ? "text-sys-soft" : "text-sys-dim")}>{value || "Sin evidencia suficiente"}</td>
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
-                    <p className="text-[10px] text-white/25">Consultadas {formatDate(latestRun?.completed_at)}</p>
-                  </div>
-                  <div className="divide-y divide-white/[0.05]">
-                    {sources.map((source) => (
-                      <a key={source.id} href={source.url} target="_blank" rel="noopener noreferrer" className="group flex items-center gap-3 py-3.5">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.04] text-white/30 group-hover:text-[#41efec]">
-                          <Globe2 className="h-4 w-4" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-medium text-white/65 group-hover:text-white">{source.title || getDomain(source.url)}</p>
-                          <p className="mt-1 truncate text-[10px] text-white/25">{source.url}</p>
-                        </div>
-                        <span className="hidden rounded-full border border-white/[0.07] px-2 py-1 text-[9px] uppercase tracking-wider text-white/30 sm:inline-flex">
-                          {source.source_type === "competitor_site" ? "Sitio competidor" : source.source_type === "client_site" ? "Sitio cliente" : "Web"}
-                        </span>
-                        <ExternalLink className="h-3.5 w-3.5 text-white/20 group-hover:text-white/55" />
-                      </a>
-                    ))}
-                  </div>
-                  {sources.length === 0 ? (
-                    <div className="py-12 text-center text-xs text-white/30">No quedaron fuentes registradas para esta versión.</div>
-                  ) : null}
-                  {selectedLimitations.length > 0 ? (
-                    <div className="mt-4 rounded-xl border border-amber-400/10 bg-amber-400/[0.035] p-4">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-amber-200/55">Límites del análisis</p>
-                      <ul className="mt-2 space-y-1.5">
-                        {selectedLimitations.map((limitation) => <li key={limitation} className="text-[11px] leading-5 text-white/40">• {limitation}</li>)}
-                      </ul>
-                    </div>
-                  ) : null}
-                </section>
-              )}
-              </div>
-            </>
-          )}
+                  ) : (
+                    <>
+                      <p className="mb-3 text-[13px] text-sys-dim">Consultadas el {formatDate(latestRun?.completed_at)}. Abrí la original para validar cada conclusión.</p>
+                      {sources.length === 0 ? <EmptyState title="No quedaron fuentes registradas para esta versión" /> : (
+                        <ul className={cn(SURFACE, "divide-y divide-sys-line/60")}>
+                          {sources.map((source) => (
+                            <li key={source.id}>
+                              <a href={source.url} target="_blank" rel="noopener noreferrer" className={ROW}>
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-sys-strong">{source.title || getDomain(source.url)}</span>
+                                  <span className="block truncate text-[12px] text-sys-dim">{source.url}</span>
+                                </span>
+                                <span className="hidden shrink-0 text-[12px] text-sys-dim sm:inline">{SOURCE_LABELS[source.source_type] || "Web"}</span>
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <div className="mt-6"><Limitations items={selectedLimitations} /></div>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </main>
         </div>
       </div>
 
       <ResearchContextDialog
         open={researchDialogOpen}
         onOpenChange={setResearchDialogOpen}
+        error={error}
         projectName={projectName}
         initialContext={initialResearchContext}
         generating={generating}
         onSubmit={handleResearchGenerate}
       />
-      <AddCompetitorDialog open={addDialogOpen} onOpenChange={setAddDialogOpen} onSubmit={addCompetitor} />
-    </div>
-  )
-}
-
-function Metric({
-  label,
-  value,
-  icon: Icon,
-  accent = false,
-}: {
-  label: string
-  value: string | number
-  icon: typeof Target
-  accent?: boolean
-}) {
-  return (
-    <div className="min-w-[118px] rounded-xl border border-white/[0.06] bg-white/[0.018] px-3 py-2.5">
-      <div className="flex items-center gap-1.5 text-[10px] text-white/30">
-        <Icon className={cn("h-3 w-3", accent && "text-[#41efec]")} />
-        {label}
-      </div>
-      <p className={cn("mt-1 text-base font-semibold text-white/75", accent && "text-[#41efec]")}>{value}</p>
+      <AddCompetitorDialog open={addDialogOpen} onOpenChange={setAddDialogOpen} error={error} onSubmit={addCompetitor} />
     </div>
   )
 }

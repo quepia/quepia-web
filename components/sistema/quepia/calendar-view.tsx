@@ -1,21 +1,24 @@
 "use client"
 
-import { useState, useMemo, useEffect, useRef } from "react"
-import { ChevronLeft, ChevronRight, Calendar, Plus, X, Sparkles, Loader2, Trash2 } from "lucide-react"
+import { useCallback, useState, useMemo, useEffect, useRef } from "react"
+import { ChevronLeft, ChevronRight, ListFilter, Loader2, MoreHorizontal, Plus, Sparkles, X } from "lucide-react"
 import { createClient } from "@/lib/sistema/supabase/client"
 import { cn } from "@/lib/sistema/utils"
+import { cardTitle } from "@/lib/sistema/board-view"
 import { buildEventTimestamp, formatDateKey, getEventDateKey, getEventTime, getLocalDateKey, getTaskDeadlineDateKey } from "@/lib/sistema/task-deadlines"
 import { describeWriteError } from "@/lib/sistema/task-writes"
-import { useDialog } from "@/lib/sistema/hooks/useDialog"
 import type { TaskWithProject } from "@/lib/sistema/hooks/useAllTasks"
-import type { CalendarEvent } from "@/types/sistema"
-import { PRIORITY_COLORS, EVENT_TYPE_COLORS, EVENT_TYPE_LABELS } from "@/types/sistema"
+import type { CalendarEvent, CalendarEventType } from "@/types/sistema"
+import { EVENT_TYPE_LABELS, PRIORITY_LABELS } from "@/types/sistema"
 import AICalendarModal, { type ImportedEvent } from "./ai-calendar-modal"
 import { EventDetailModal } from "./event-detail-modal"
 import { useToast } from "@/components/ui/toast-provider"
 import { trackExperienceMetric } from "@/lib/sistema/experience-metrics"
 
 import { ManualEventModal } from "./manual-event-modal"
+import { BoardPopover, PanelDivider, PanelItem, PanelTitle } from "./board-popover"
+import { LoadError } from "./load-error"
+import { Button, EmptyState, Field, IconButton, INPUT, Modal } from "@/components/sistema/ui"
 
 interface ProjectOption {
   id: string
@@ -28,6 +31,74 @@ interface ProjectWithLogo {
   nombre: string
   color: string
   logo_url?: string | null
+}
+
+type CalendarItemEvent = CalendarEvent & { project?: ProjectWithLogo }
+type DayItems = { tasks: TaskWithProject[]; events: CalendarItemEvent[] }
+type ItemKind = "tarea" | "efemeride" | CalendarEventType
+
+const KIND_LABELS: Record<ItemKind, string> = { tarea: "Tareas", ...EVENT_TYPE_LABELS, efemeride: "Efemérides" }
+const eventKind = (event: CalendarItemEvent): ItemKind => event.source === "efemeride" ? "efemeride" : event.tipo
+const capitalize = (text: string) => text.charAt(0).toLocaleUpperCase("es-AR") + text.slice(1)
+const longDay = (dateKey: string) => capitalize(formatDateKey(dateKey, { weekday: "long", day: "numeric", month: "long" }))
+
+/** El color es el del cliente. Tarea: círculo vacío. Evento: punto lleno. */
+function Dot({ color, hollow, className }: { color?: string; hollow?: boolean; className?: string }) {
+  return (
+    <span
+      aria-hidden
+      className={cn("h-2 w-2 shrink-0 rounded-full", hollow && "border-[1.5px]", className)}
+      style={hollow ? { borderColor: color || "rgb(var(--sys-dim))" } : { backgroundColor: color || "rgb(var(--sys-dim))" }}
+    />
+  )
+}
+
+const ITEM_ROW = "flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left transition-colors enabled:hover:bg-sys-line/60 [@media(pointer:coarse)]:min-h-11"
+
+/** Tareas y eventos de un día, para el panel lateral y la agenda del celular. */
+function DayList({ items, todayKey, dateKey, onTask, onEvent }: {
+  items: DayItems
+  todayKey: string
+  dateKey: string
+  onTask: (task: TaskWithProject) => void
+  onEvent: (event: CalendarItemEvent) => void
+}) {
+  return (
+    <ul>
+      {items.tasks.map((task) => (
+        <li key={task.id}>
+          <button type="button" onClick={() => onTask(task)} title={task.titulo} className={ITEM_ROW}>
+            <Dot hollow color={task.project?.color} className="mt-[5px]" />
+            <span className="min-w-0 flex-1">
+              <span className="line-clamp-2 text-[13px] leading-[1.4] text-sys-strong">{cardTitle(task)}</span>
+              <span className="block truncate text-[12px] text-sys-dim">
+                {dateKey < todayKey && <span className="font-medium text-sys-danger">Atrasada · </span>}
+                {(task.priority === "P1" || task.priority === "P2") && (
+                  <span className={cn("font-medium", task.priority === "P1" ? "text-sys-danger" : "text-sys-warn")}>{PRIORITY_LABELS[task.priority]} · </span>
+                )}
+                Tarea{task.project && ` · ${task.project.nombre}`}
+              </span>
+            </span>
+          </button>
+        </li>
+      ))}
+      {items.events.map((event) => (
+        <li key={event.id}>
+          <button type="button" disabled={event.source === "efemeride"} onClick={() => onEvent(event)} title={event.titulo} className={ITEM_ROW}>
+            <Dot color={event.project?.color || event.color} className="mt-[5px]" />
+            <span className="min-w-0 flex-1">
+              <span className="line-clamp-2 text-[13px] leading-[1.4] text-sys-strong">{event.titulo}</span>
+              <span className="block truncate text-[12px] tabular-nums text-sys-dim">
+                {event.source === "efemeride"
+                  ? "Efeméride compartida"
+                  : [getEventTime(event), EVENT_TYPE_LABELS[event.tipo], event.project?.nombre].filter(Boolean).join(" · ")}
+              </span>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 interface CalendarViewProps {
@@ -55,7 +126,12 @@ export function CalendarView({ tasks, events, loading, error, tasksLoading = fal
   const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false)
   const [bulkDeleting, setBulkDeleting] = useState(false)
   const [bulkDeleteProjectFilter, setBulkDeleteProjectFilter] = useState<string>("")
-  const headerActionButtonClass = "flex min-h-10 items-center gap-1.5 rounded-lg px-3 py-2 text-xs transition-colors"
+  const [projectFilter, setProjectFilter] = useState<string | null>(null)
+  const [kindFilter, setKindFilter] = useState<ItemKind | null>(null)
+  const [showPastDays, setShowPastDays] = useState(false)
+  const gridRef = useRef<HTMLDivElement>(null)
+  /** Cuántos renglones entran en cada día según el alto disponible. */
+  const [rowsPerDay, setRowsPerDay] = useState(3)
   const selectedEventId = selectedEvent?.id ?? null
 
   // Sync selectedEvent with events prop when it changes (e.g. after adding a comment or refresh)
@@ -80,6 +156,7 @@ export function CalendarView({ tasks, events, loading, error, tasksLoading = fal
 
   const changeMonth = (date: Date) => {
     setSelectedDate(null)
+    setShowPastDays(false)
     onCurrentDateChange(date)
   }
   const prevMonth = () => changeMonth(new Date(year, month - 1, 1, 12))
@@ -88,7 +165,6 @@ export function CalendarView({ tasks, events, loading, error, tasksLoading = fal
     onCurrentDateChange(new Date(`${todayStr}T12:00:00`))
     setSelectedDate(todayStr)
   }
-  const bulkDeleteRef = useDialog<HTMLDivElement>(showBulkDeleteModal, () => setShowBulkDeleteModal(false))
 
   // En el celular el detalle del día queda debajo de la grilla.
   useEffect(() => {
@@ -97,26 +173,54 @@ export function CalendarView({ tasks, events, loading, error, tasksLoading = fal
     }
   }, [selectedDate])
 
+  const matchesFilters = useCallback(
+    (projectId: string | null | undefined, kind: ItemKind) => (!projectFilter || projectId === projectFilter) && (!kindFilter || kind === kindFilter),
+    [projectFilter, kindFilter]
+  )
+
   // Build map of date -> items
   const dateItems = useMemo(() => {
     const map = new Map<string, { tasks: TaskWithProject[]; events: (CalendarEvent & { project?: ProjectWithLogo })[] }>()
 
     for (const task of tasks) {
       const d = getTaskDeadlineDateKey(task)
-      if (!task.completed && d) {
+      if (!task.completed && d && matchesFilters(task.project_id, "tarea")) {
         if (!map.has(d)) map.set(d, { tasks: [], events: [] })
         map.get(d)!.tasks.push(task)
       }
     }
 
     for (const event of events) {
+      if (!matchesFilters(event.project_id, eventKind(event))) continue
       const d = getEventDateKey(event)
       if (!map.has(d)) map.set(d, { tasks: [], events: [] })
       map.get(d)!.events.push(event)
     }
 
     return map
-  }, [tasks, events])
+  }, [tasks, events, matchesFilters])
+
+  // Lo que hay este mes por cliente y por tipo, sin filtrar.
+  const filterOptions = useMemo(() => {
+    const byProject = new Map<string, { nombre: string; color: string; count: number }>()
+    const byKind = new Map<ItemKind, number>()
+    const add = (project: ProjectOption | null | undefined, kind: ItemKind) => {
+      byKind.set(kind, (byKind.get(kind) || 0) + 1)
+      if (!project) return
+      const current = byProject.get(project.id)
+      byProject.set(project.id, { nombre: project.nombre, color: project.color, count: (current?.count || 0) + 1 })
+    }
+    for (const task of tasks) {
+      if (!task.completed && getTaskDeadlineDateKey(task)?.startsWith(monthPrefix)) add(task.project, "tarea")
+    }
+    for (const event of events) {
+      if (getEventDateKey(event).startsWith(monthPrefix)) add(event.project, eventKind(event))
+    }
+    return {
+      projects: Array.from(byProject).sort((a, b) => a[1].nombre.localeCompare(b[1].nombre, "es")),
+      kinds: (Object.keys(KIND_LABELS) as ItemKind[]).filter((kind) => byKind.has(kind)).map((kind) => [kind, byKind.get(kind) || 0] as const),
+    }
+  }, [tasks, events, monthPrefix])
 
   const selectedItems = selectedDate ? dateItems.get(selectedDate) : null
   // Lo mismo que dibuja la grilla: los eventos propios cuyo día cae en este mes.
@@ -141,311 +245,237 @@ export function CalendarView({ tasks, events, loading, error, tasksLoading = fal
     return navigableEvents.filter((event) => bulkDeleteProjectFilter === "all" || event.project_id === bulkDeleteProjectFilter)
   }, [bulkDeleteProjectFilter, navigableEvents])
 
-  const weekDays = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"]
+  // Domingo a sábado, con huecos hasta completar la última semana.
+  const cells: (string | null)[] = Array.from({ length: firstDayOfWeek }, () => null)
+  for (let d = 1; d <= daysInMonth; d++) cells.push(`${monthPrefix}${String(d).padStart(2, "0")}`)
+  while (cells.length % 7 !== 0) cells.push(null)
+  const weeks = cells.length / 7
 
-  // Generate calendar cells
-  const cells: { day: number | null; dateStr: string | null }[] = []
-  for (let i = 0; i < firstDayOfWeek; i++) cells.push({ day: null, dateStr: null })
-  for (let d = 1; d <= daysInMonth; d++) {
-    const dateStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`
-    cells.push({ day: d, dateStr })
-  }
+  useEffect(() => {
+    const grid = gridRef.current
+    if (!grid) return
+    const observer = new ResizeObserver(([entry]) => {
+      setRowsPerDay(Math.max(1, Math.floor((entry.contentRect.height / weeks - 36) / 22)))
+    })
+    observer.observe(grid)
+    return () => observer.disconnect()
+  }, [weeks])
+
+  const monthDays = cells.filter((day): day is string => Boolean(day && dateItems.has(day)))
+  const inCurrentMonth = todayStr.startsWith(monthPrefix)
+  const pastDays = inCurrentMonth ? monthDays.filter((day) => day < todayStr) : []
+  const agendaDays = selectedDate
+    ? []
+    : showPastDays ? monthDays : monthDays.slice(pastDays.length)
+
+  const filterLabel = [
+    projectFilter && (projects.find((project) => project.id === projectFilter)?.nombre
+      || filterOptions.projects.find(([id]) => id === projectFilter)?.[1].nombre || "Cliente"),
+    kindFilter && KIND_LABELS[kindFilter],
+  ].filter(Boolean).join(", ")
+  const clearFilters = () => { setProjectFilter(null); setKindFilter(null) }
+  const openBulkDelete = () => { setBulkDeleteProjectFilter(""); setShowBulkDeleteModal(true) }
 
   return (
-    <div className="flex flex-1 flex-col overflow-y-auto lg:flex-row">
-      {/* Calendar Grid */}
-      <div className="flex-1 p-3 sm:p-6">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4 sm:mb-6">
-          <div className="flex items-center gap-3">
-            <Calendar className="h-5 w-5 text-quepia-cyan" />
-            <h2 className="text-lg font-semibold text-white capitalize">{monthName}</h2>
-            {(tasksLoading || loading) && <Loader2 className="h-3.5 w-3.5 animate-spin text-white/30" aria-label="Cargando" />}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              onClick={() => setShowManualModal(true)}
-              className={cn(headerActionButtonClass, "bg-quepia-cyan font-medium text-black hover:bg-quepia-cyan/90")}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Crear
-            </button>
-            <button
-              onClick={() => setShowAIModal(true)}
-              className={cn(headerActionButtonClass, "bg-white/[0.05] text-white/70 hover:bg-white/[0.08] hover:text-white")}
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              Planificar con IA
-            </button>
-            <button
-              onClick={() => { setBulkDeleteProjectFilter(""); setShowBulkDeleteModal(true) }}
-              disabled={loading || Boolean(error) || monthEvents.length === 0}
-              className={cn(headerActionButtonClass, "text-white/50 hover:bg-red-500/10 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40")}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Limpiar mes
-            </button>
-            <button onClick={goToToday} className={cn(headerActionButtonClass, "bg-white/[0.05] text-white/60 hover:bg-white/[0.08] hover:text-white")}>
-              Hoy
-            </button>
-            <button onClick={prevMonth} aria-label="Mes anterior" className="flex h-10 w-10 items-center justify-center rounded-lg transition-colors hover:bg-white/[0.06]">
-              <ChevronLeft className="h-4 w-4 text-white/40" />
-            </button>
-            <button onClick={nextMonth} aria-label="Mes siguiente" className="flex h-10 w-10 items-center justify-center rounded-lg transition-colors hover:bg-white/[0.06]">
-              <ChevronRight className="h-4 w-4 text-white/40" />
-            </button>
-          </div>
-        </div>
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Barra: mes, filtros y acciones */}
+      <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-2 sm:px-5">
+        <IconButton label="Mes anterior" onClick={prevMonth} className="-ml-1.5"><ChevronLeft className="h-4 w-4" /></IconButton>
+        <IconButton label="Mes siguiente" onClick={nextMonth}><ChevronRight className="h-4 w-4" /></IconButton>
+        <h1 className="ml-1 whitespace-nowrap text-[15px] font-semibold text-sys-strong" aria-live="polite">
+          <span className="sm:hidden">{capitalize(currentDate.toLocaleDateString("es-AR", { month: "short" }).replace(".", ""))} {year}</span>
+          <span className="max-sm:hidden">{capitalize(monthName)}</span>
+        </h1>
+        {(tasksLoading || loading) && <Loader2 className="ml-1 h-3.5 w-3.5 animate-spin text-sys-dim" aria-label="Cargando" />}
+        <Button variant="ghost" onClick={goToToday} className="ml-1 px-2.5">Hoy</Button>
 
-        {error && (
-          <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-red-500/20 px-3 py-2 text-sm text-red-300">
-            No se pudieron cargar los eventos de este mes.
-            <button onClick={onRefresh} className="shrink-0 rounded px-2 py-1 text-xs font-semibold hover:bg-white/[0.06]">Reintentar</button>
-          </div>
-        )}
-
-        {/* Week headers */}
-        <div className="grid grid-cols-7 gap-1 mb-2">
-          {weekDays.map(d => (
-            <div key={d} className="text-center text-[9px] sm:text-[10px] font-semibold text-white/25 uppercase py-0.5 sm:py-1">
-              {d}
-            </div>
-          ))}
-        </div>
-
-        {/* Days grid */}
-        <div className="grid grid-cols-7 gap-1">
-          {cells.map((cell, i) => {
-            if (!cell.day || !cell.dateStr) {
-              return <div key={`empty-${i}`} className="aspect-square" />
-            }
-
-            const items = dateItems.get(cell.dateStr)
-            const isToday = cell.dateStr === todayStr
-            const isSelected = cell.dateStr === selectedDate
-            const hasItems = items && (items.tasks.length > 0 || items.events.length > 0)
-
-            return (
-              <button
-                key={cell.dateStr}
-                onClick={() => setSelectedDate(isSelected ? null : cell.dateStr)}
-                aria-pressed={isSelected}
-                aria-label={`${formatDateKey(cell.dateStr, { weekday: "long", day: "numeric", month: "long" })}${hasItems ? `, ${items.tasks.length} tareas y ${items.events.length} eventos` : ""}`}
-                className={cn(
-                  "aspect-square rounded-lg flex flex-col items-start justify-start p-1 sm:p-1.5 transition-all relative group/cell overflow-hidden",
-                  isSelected
-                    ? "bg-quepia-cyan/10 border border-quepia-cyan/30"
-                    : isToday
-                      ? "bg-white/[0.06] border border-white/[0.1]"
-                      : "hover:bg-white/[0.04] border border-transparent"
-                )}
-              >
-                <span className={cn(
-                  "text-[10px] sm:text-xs font-medium mb-0.5 sm:mb-1",
-                  isToday ? "text-quepia-cyan" : isSelected ? "text-white" : "text-white/60"
-                )}>
-                  {cell.day}
-                </span>
-
-                {hasItems && (
+        <div className="ml-auto flex items-center gap-1 sm:ml-0">
+          <BoardPopover
+            label="Filtrar por cliente o tipo"
+            triggerClassName={filterLabel ? "text-sys-accent hover:text-sys-accent" : undefined}
+            trigger={<><ListFilter className="h-3.5 w-3.5" /><span className="max-w-48 truncate max-sm:hidden">{filterLabel || "Filtrar"}</span></>}
+          >
+            {(close) => (
+              <>
+                {filterOptions.kinds.length > 0 && <PanelTitle>Tipo</PanelTitle>}
+                {filterOptions.kinds.map(([kind, count]) => (
+                  <PanelItem key={kind} checked={kindFilter === kind} count={count} onClick={() => setKindFilter(kindFilter === kind ? null : kind)}>
+                    {KIND_LABELS[kind]}
+                  </PanelItem>
+                ))}
+                {filterOptions.projects.length > 0 && <PanelTitle>Cliente</PanelTitle>}
+                {filterOptions.projects.map(([id, project]) => (
+                  <PanelItem key={id} checked={projectFilter === id} count={project.count} onClick={() => setProjectFilter(projectFilter === id ? null : id)}>
+                    <Dot color={project.color} />
+                    <span className="truncate">{project.nombre}</span>
+                  </PanelItem>
+                ))}
+                {filterOptions.kinds.length === 0 && <p className="px-2 py-2 text-[13px] text-sys-dim">No hay nada este mes.</p>}
+                {filterLabel && (
                   <>
-                    {/* Mobile: dots only */}
-                    <div className="mt-auto flex flex-wrap gap-1 sm:hidden">
-                      {[
-                        ...items.tasks.map(t => ({ id: t.id, color: PRIORITY_COLORS[t.priority] })),
-                        ...items.events.map(e => ({ id: e.id, color: e.color }))
-                      ].slice(0, 4).map((item) => (
-                        <span
-                          key={item.id}
-                          className="inline-block w-1.5 h-1.5 rounded-full"
-                          style={{ backgroundColor: item.color }}
-                        />
-                      ))}
-                      {(items.tasks.length + items.events.length) > 4 && (
-                        <span className="text-[9px] text-white/40 font-medium leading-none">+</span>
-                      )}
-                    </div>
-
-                    {/* Desktop: detailed items */}
-                    <div className="hidden sm:flex w-full flex-1 flex-col gap-1 overflow-hidden">
-                      {[
-                        ...items.tasks.map(t => ({
-                          id: t.id,
-                          color: PRIORITY_COLORS[t.priority],
-                          label: t.project?.nombre || t.titulo,
-                          title: t.titulo,
-                          projectC: t.project?.color,
-                          logo: t.project?.logo_url,
-                          isTask: true
-                        })),
-                        ...items.events.map(e => ({
-                          id: e.id,
-                          color: e.color,
-                          label: e.project?.nombre || e.titulo,
-                          title: e.titulo,
-                          projectC: e.project?.color,
-                          logo: e.project?.logo_url,
-                          isTask: false
-                        }))
-                      ].slice(0, 3).map((item) => (
-                        <div key={item.id} className="flex items-center gap-1.5 w-full bg-white/[0.03] border border-white/5 px-1.5 py-1 rounded hover:bg-white/10 transition-colors">
-                          {item.logo ? (
-                            <img src={item.logo} alt="" className="w-3.5 h-3.5 rounded-full object-cover shrink-0 bg-white/5" />
-                          ) : (
-                            <div className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: item.projectC || item.color }} />
-                          )}
-                          <span className="text-[9px] text-white/80 truncate font-medium leading-none">
-                            {item.title}
-                          </span>
-                        </div>
-                      ))}
-                      {(items.tasks.length + items.events.length) > 3 && (
-                        <div className="px-1 pt-0.5">
-                          <span className="text-[9px] text-white/40 font-medium">
-                            +{(items.tasks.length + items.events.length) - 3} más
-                          </span>
-                        </div>
-                      )}
-                    </div>
+                    <PanelDivider />
+                    <PanelItem onClick={() => { clearFilters(); close() }}>Quitar filtros</PanelItem>
                   </>
                 )}
-              </button>
-            )
-          })}
+              </>
+            )}
+          </BoardPopover>
         </div>
 
-        {/* Legend */}
-        <div className="mt-6 flex flex-wrap gap-2 sm:gap-4 text-[9px] sm:text-[10px] text-white/30">
-          <div className="flex items-center gap-1.5">
-            <div className="w-2 h-2 rounded-full bg-red-500" />
-            <span>Urgente</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <div className="w-2 h-2 rounded-full bg-orange-500" />
-            <span>Alta</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <div className="w-2 h-2 rounded-full bg-yellow-500" />
-            <span>Media</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <div className="h-2 w-2 rounded-full bg-[#a78bfa]" />
-            <span>Efeméride compartida</span>
-          </div>
-          {Object.entries(EVENT_TYPE_LABELS).map(([key, label]) => (
-            <div key={key} className="flex items-center gap-1.5">
-              <div className="w-2 h-2 rounded-full" style={{ backgroundColor: EVENT_TYPE_COLORS[key as keyof typeof EVENT_TYPE_COLORS] }} />
-              <span>{label}</span>
-            </div>
-          ))}
+        <div className="flex items-center gap-1 sm:ml-auto">
+          <Button variant="ghost" onClick={() => setShowAIModal(true)} className="px-2.5 max-lg:hidden">
+            <Sparkles className="h-3.5 w-3.5" />
+            Planificar con IA
+          </Button>
+          <BoardPopover
+            label="Más opciones del calendario"
+            align="right"
+            triggerClassName="w-8 justify-center px-0 text-sys-dim [@media(pointer:coarse)]:w-10"
+            trigger={<MoreHorizontal className="h-4 w-4" />}
+          >
+            {(close) => (
+              <>
+                <PanelItem className="lg:hidden" onClick={() => { close(); setShowAIModal(true) }}>Planificar con IA</PanelItem>
+                <PanelItem danger disabled={loading || Boolean(error) || monthEvents.length === 0} onClick={() => { close(); openBulkDelete() }}>
+                  Limpiar mes
+                </PanelItem>
+              </>
+            )}
+          </BoardPopover>
+          <Button variant="primary" aria-label="Crear evento" onClick={() => setShowManualModal(true)}>
+            <Plus className="h-3.5 w-3.5" />
+            <span className="max-sm:hidden">Crear evento</span>
+          </Button>
         </div>
       </div>
 
-      {/* Side panel for selected date */}
-      {selectedDate && (
-        <div ref={dayPanelRef} className="w-full overflow-y-auto border-t border-white/[0.06] bg-white/[0.01] p-4 lg:w-80 lg:border-l lg:border-t-0">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-semibold text-white">
-              {formatDateKey(selectedDate, { weekday: "long", day: "numeric", month: "long" })}
-            </h3>
-            <button onClick={() => setSelectedDate(null)} aria-label="Cerrar el día" className="rounded-lg p-2 transition-all duration-200 hover:bg-white/[0.06]">
-              <X className="h-3.5 w-3.5 text-white/30" />
-            </button>
-          </div>
-
-          {!selectedItems || (selectedItems.tasks.length === 0 && selectedItems.events.length === 0) ? (
-            <div className="flex flex-col items-center justify-center py-8">
-              <p className="text-sm text-white/30 mb-3">Sin actividad para este día</p>
-              <button
-                onClick={() => setShowManualModal(true)}
-                className="flex min-h-10 items-center gap-1.5 rounded-xl bg-white/[0.05] px-3 py-2 text-xs text-white/60 transition-all duration-200 hover:bg-white/[0.08] hover:text-white"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Crear evento
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <button
-                onClick={() => setShowManualModal(true)}
-                className="flex min-h-10 w-full items-center gap-1.5 rounded-lg px-2.5 text-xs text-white/50 transition-colors hover:bg-white/[0.04] hover:text-white"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Crear evento este día
-              </button>
-              {selectedItems.tasks.length > 0 && (
-                <div>
-                  <h4 className="text-[10px] font-semibold text-white/25 uppercase tracking-wider mb-2">
-                    Tareas ({selectedItems.tasks.length})
-                  </h4>
-                  <div className="space-y-1">
-                    {selectedItems.tasks.map(task => (
-                      <button
-                        key={task.id}
-                        onClick={() => onTaskClick(task)}
-                        className="flex min-h-10 w-full items-center gap-2 rounded-xl p-2.5 text-left transition-all duration-200 hover:bg-white/[0.04]"
-                      >
-                        <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: PRIORITY_COLORS[task.priority] }} />
-                        <span className="text-xs text-white/70 truncate flex-1">{task.titulo}</span>
-                        {task.project && (
-                          <div className="flex items-center gap-1.5 px-1.5 py-0.5 rounded shrink-0 bg-white/5 border border-white/5">
-                            {task.project.logo_url ? (
-                              <img src={task.project.logo_url} alt="" className="w-3 h-3 rounded-full object-cover" />
-                            ) : (
-                              <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: task.project.color }} />
-                            )}
-                            <span className="text-[9px] text-white/60">
-                              {task.project.nombre}
-                            </span>
-                          </div>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {selectedItems.events.length > 0 && (
-                <div>
-                  <h4 className="text-[10px] font-semibold text-white/25 uppercase tracking-wider mb-2">
-                    Eventos ({selectedItems.events.length})
-                  </h4>
-                  <div className="space-y-1">
-                    {selectedItems.events.map(event => (
-                      <button
-                        key={event.id}
-                        disabled={event.source === "efemeride"}
-                        onClick={() => setSelectedEvent(event)}
-                        className="flex min-h-10 w-full items-center gap-2 rounded-lg p-2.5 text-left transition-colors enabled:hover:bg-white/[0.06]"
-                      >
-                        <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: event.color }} />
-                        <div className="flex-1 min-w-0">
-                          <span className="text-xs text-white/70 truncate block">{event.titulo}</span>
-                          <span className="text-[9px] text-white/30">
-                            {event.source === "efemeride" ? "Efeméride compartida" : [getEventTime(event), EVENT_TYPE_LABELS[event.tipo]].filter(Boolean).join(" · ")}
-                          </span>
-                        </div>
-                        {event.project && (
-                          <div className="flex items-center gap-1.5 px-1.5 py-0.5 rounded shrink-0 bg-white/5 border border-white/5">
-                            {event.project.logo_url ? (
-                              <img src={event.project.logo_url} alt="" className="w-3 h-3 rounded-full object-cover" />
-                            ) : (
-                              <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: event.project.color }} />
-                            )}
-                            <span className="text-[9px] text-white/60">
-                              {event.project.nombre}
-                            </span>
-                          </div>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+      {error && (
+        <div className="shrink-0 px-3 sm:px-5">
+          <LoadError message="No se pudieron cargar los eventos de este mes." onRetry={() => onRefresh?.()} />
         </div>
       )}
+
+      <div className="min-h-0 flex-1 overflow-y-auto lg:flex lg:overflow-hidden">
+        <div className="lg:flex lg:min-h-0 lg:min-w-0 lg:flex-1 lg:flex-col lg:overflow-y-auto">
+          <div aria-hidden className="grid shrink-0 grid-cols-7 px-3 text-[12px] text-sys-dim sm:px-5 lg:border-b lg:border-sys-line lg:px-0">
+            {["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"].map((day) => (
+              <div key={day} className="py-1.5 max-lg:text-center lg:px-3">{day}</div>
+            ))}
+          </div>
+
+          <div
+            ref={gridRef}
+            className="grid grid-cols-7 px-3 pb-2 [grid-auto-rows:44px] sm:px-5 lg:min-h-[480px] lg:flex-1 lg:p-0 lg:[grid-auto-rows:minmax(0,1fr)]"
+          >
+            {cells.map((day, index) => {
+              const cellBorder = cn("lg:border-sys-line", index % 7 !== 6 && "lg:border-r", index < cells.length - 7 && "lg:border-b")
+              if (!day) return <div key={`empty-${index}`} className={cellBorder} />
+
+              const items = dateItems.get(day)
+              const total = items ? items.tasks.length + items.events.length : 0
+              const isToday = day === todayStr
+              const isSelected = day === selectedDate
+              const entries = items ? [
+                ...items.tasks.map((task) => ({ id: task.id, hollow: true, color: task.project?.color, time: null as string | null, title: cardTitle(task), quiet: false })),
+                ...items.events.map((event) => ({ id: event.id, hollow: false, color: event.project?.color || event.color, time: getEventTime(event), title: event.titulo, quiet: event.source === "efemeride" })),
+              ] : []
+              const shown = total > rowsPerDay ? Math.max(0, rowsPerDay - 1) : total
+
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  onClick={() => setSelectedDate(isSelected ? null : day)}
+                  aria-pressed={isSelected}
+                  aria-current={isToday ? "date" : undefined}
+                  aria-label={`${formatDateKey(day, { weekday: "long", day: "numeric", month: "long" })}${items ? `, ${items.tasks.length} tareas y ${items.events.length} eventos` : ""}`}
+                  className={cn(
+                    "flex min-w-0 flex-col overflow-hidden text-left transition-colors focus-visible:!outline-offset-[-2px] max-lg:items-center max-lg:rounded-md max-lg:pt-1.5 lg:px-1.5 lg:pb-1 lg:pt-1",
+                    cellBorder,
+                    isSelected ? "bg-sys-card" : "hover:bg-sys-column",
+                  )}
+                >
+                  <span className={cn(
+                    "text-[13px] leading-5 tabular-nums lg:px-1.5 lg:text-[12px] lg:leading-6",
+                    isToday ? "font-semibold text-sys-accent" : day < todayStr ? "text-sys-dim" : "text-sys-soft",
+                  )}>
+                    {Number(day.slice(8))}
+                    {isToday && <span className="max-lg:hidden"> · Hoy</span>}
+                  </span>
+
+                  {/* Celular: solo puntos. El detalle está en la agenda de abajo. */}
+                  <span className="mt-1 flex h-1.5 gap-1 lg:hidden">
+                    {entries.slice(0, 3).map((entry) => <Dot key={entry.id} hollow={entry.hollow} color={entry.color} className="h-1.5 w-1.5" />)}
+                    {total > 3 && <span className="text-[11px] leading-[6px] text-sys-dim">+</span>}
+                  </span>
+
+                  <span className="hidden w-full lg:block">
+                    {entries.slice(0, shown).map((entry) => (
+                      <span key={entry.id} title={entry.title} className="flex h-[22px] items-center gap-1.5 px-1.5 text-[12px]">
+                        <Dot hollow={entry.hollow} color={entry.color} />
+                        {entry.time && <span className="shrink-0 tabular-nums text-sys-dim">{entry.time}</span>}
+                        <span className={cn("truncate", entry.quiet || (day < todayStr && !entry.hollow) ? "text-sys-dim" : "text-sys-strong")}>{entry.title}</span>
+                      </span>
+                    ))}
+                    {total > shown && (
+                      <span className="flex h-[22px] items-center px-1.5 text-[12px] text-sys-dim">{shown === 0 ? `${total} en total` : `${total - shown} más`}</span>
+                    )}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          <p className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-sys-line px-5 py-2 text-[12px] text-sys-dim max-lg:hidden">
+            <span className="flex items-center gap-1.5"><Dot hollow />Tarea</span>
+            <span className="flex items-center gap-1.5"><Dot />Evento</span>
+            <span>El color es el del cliente.</span>
+          </p>
+        </div>
+
+        {/* Día elegido: panel lateral en pantalla grande, debajo de la grilla en el celular. */}
+        {selectedDate && (
+          <div ref={dayPanelRef} className="border-t border-sys-line px-3 py-3 sm:px-5 lg:w-80 lg:shrink-0 lg:overflow-y-auto lg:border-l lg:border-t-0 lg:px-3">
+            <div className="mb-1 flex items-center justify-between gap-2 pl-2">
+              <h2 className="text-[13px] font-semibold text-sys-strong">{longDay(selectedDate)}</h2>
+              <IconButton label="Cerrar el día" onClick={() => setSelectedDate(null)}><X className="h-4 w-4" /></IconButton>
+            </div>
+            {selectedItems
+              ? <DayList items={selectedItems} dateKey={selectedDate} todayKey={todayStr} onTask={onTaskClick} onEvent={setSelectedEvent} />
+              : <p className="px-2 py-2 text-[13px] text-sys-dim">{filterLabel ? "Nada coincide con el filtro este día." : "No hay nada para este día."}</p>}
+            <Button variant="ghost" onClick={() => setShowManualModal(true)} className="mt-1 w-full justify-start px-2 text-sys-dim">
+              <Plus className="h-3.5 w-3.5" />
+              Crear evento este día
+            </Button>
+          </div>
+        )}
+
+        {/* Agenda del celular */}
+        {!selectedDate && (
+          <div className="border-t border-sys-line px-3 pb-6 pt-2 sm:px-5 lg:hidden">
+            {!showPastDays && pastDays.length > 0 && (
+              <Button variant="ghost" onClick={() => setShowPastDays(true)} className="w-full justify-start px-2 text-sys-dim">
+                {pastDays.length === 1 ? "Ver 1 día anterior" : `Ver ${pastDays.length} días anteriores`}
+              </Button>
+            )}
+            {agendaDays.map((day) => (
+              <section key={day} className="pt-3">
+                <h2 className={cn("px-2 pb-0.5 text-[12px] font-medium", day === todayStr ? "text-sys-accent" : "text-sys-dim")}>
+                  {day === todayStr && "Hoy · "}{longDay(day)}
+                </h2>
+                <DayList items={dateItems.get(day)!} dateKey={day} todayKey={todayStr} onTask={onTaskClick} onEvent={setSelectedEvent} />
+              </section>
+            ))}
+            {agendaDays.length === 0 && !loading && !tasksLoading && !error && (
+              <EmptyState
+                title={filterLabel ? "Nada coincide con el filtro" : pastDays.length > 0 ? "No queda nada este mes" : "No hay nada este mes"}
+                description={filterLabel ? undefined : "Tocá un día para crear un evento."}
+                action={filterLabel ? <Button onClick={clearFilters}>Quitar filtros</Button> : undefined}
+              />
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Event Details Modal */}
       <EventDetailModal
@@ -457,7 +487,7 @@ export function CalendarView({ tasks, events, loading, error, tasksLoading = fal
         }}
         userId={userId}
         userName={userName}
-        navigationEvents={navigableEvents}
+        navigationEvents={navigableEvents.filter((event) => matchesFilters(event.project_id, eventKind(event)))}
         onNavigate={(event) => {
           setSelectedEvent(event)
           setSelectedDate(getEventDateKey(event))
@@ -484,79 +514,51 @@ export function CalendarView({ tasks, events, loading, error, tasksLoading = fal
       />
 
       {/* Bulk delete confirmation modal */}
-      {showBulkDeleteModal && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setShowBulkDeleteModal(false)} />
-          <div ref={bulkDeleteRef} role="alertdialog" aria-modal="true" aria-label="Limpiar mes" className="relative z-50 max-h-[90svh] w-full overflow-y-auto rounded-t-xl border border-white/10 bg-[#141414] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:max-w-md sm:rounded-xl sm:p-5">
-            <h3 className="text-white font-semibold mb-1">Limpiar mes</h3>
-            <p className="text-xs text-white/40 mb-4">
-              Elegí de quién borrar los eventos de {monthName}. Las tareas y las efemérides no se tocan.
-            </p>
+      <Modal
+        open={showBulkDeleteModal}
+        onClose={() => setShowBulkDeleteModal(false)}
+        size="sm"
+        title="Limpiar mes"
+        description={`Elegí de quién borrar los eventos de ${monthName}. Las tareas y las efemérides no se tocan.`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setShowBulkDeleteModal(false)}>Cancelar</Button>
+            <Button variant="danger" loading={bulkDeleting} disabled={eventsToDelete.length === 0} onClick={() => handleBulkDelete()}>
+              {eventsToDelete.length === 0 ? "Eliminar" : eventsToDelete.length === 1 ? "Eliminar 1 evento" : `Eliminar ${eventsToDelete.length} eventos`}
+            </Button>
+          </>
+        }
+      >
+        <Field label="Cliente">
+          <select data-autofocus value={bulkDeleteProjectFilter} onChange={(e) => setBulkDeleteProjectFilter(e.target.value)} className={INPUT}>
+            <option value="">Elegir…</option>
+            {projects
+              .map(p => ({ ...p, count: monthEvents.filter((event) => event.project_id === p.id).length }))
+              .filter(p => p.count > 0)
+              .map(p => (
+                <option key={p.id} value={p.id}>{p.nombre} ({p.count})</option>
+              ))}
+            <option value="all">Todos los clientes ({monthEvents.length})</option>
+          </select>
+        </Field>
 
-            {/* Project filter */}
-            <div className="mb-4">
-                <label htmlFor="bulk-delete-project" className="mb-1.5 block text-xs text-white/50">
-                  Cliente
-                </label>
-                <select
-                  id="bulk-delete-project"
-                  value={bulkDeleteProjectFilter}
-                  onChange={(e) => setBulkDeleteProjectFilter(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-white/[0.05] px-3 py-2 text-sm text-white/80 outline-none transition-all duration-200 focus:border-quepia-cyan/30"
-                >
-                  <option value="">Elegir…</option>
-                  {projects
-                    .map(p => ({ ...p, count: monthEvents.filter((event) => event.project_id === p.id).length }))
-                    .filter(p => p.count > 0)
-                    .map(p => (
-                      <option key={p.id} value={p.id}>{p.nombre} ({p.count})</option>
-                    ))}
-                  <option value="all">Todos los clientes ({monthEvents.length})</option>
-                </select>
-            </div>
-
-            {eventsToDelete.length > 0 && (
-              <>
-                <ul className="mb-3 max-h-64 divide-y divide-white/[0.05] overflow-y-auto rounded-lg border border-white/[0.08]">
-                  {eventsToDelete.map((event) => (
-                    <li key={event.id} className="flex items-center gap-2 px-3 py-2 text-xs">
-                      <span className="w-12 shrink-0 tabular-nums text-white/40">{formatDateKey(getEventDateKey(event))}</span>
-                      <span className="min-w-0 flex-1 truncate text-white/80">{event.titulo}</span>
-                      {bulkDeleteProjectFilter === "all" && (
-                        <span className="max-w-28 shrink-0 truncate text-white/40">{event.project?.nombre}</span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-                <p className="mb-4 text-xs text-red-300">No se puede deshacer. También se borran los comentarios de estos eventos.</p>
-              </>
-            )}
-            <div className="flex gap-2">
-              <button
-                onClick={() => setShowBulkDeleteModal(false)}
-                className="min-h-11 flex-1 rounded-xl py-2 text-sm text-white/50 transition-all duration-200 hover:bg-white/[0.05] hover:text-white"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={() => handleBulkDelete()}
-                disabled={bulkDeleting || eventsToDelete.length === 0}
-                className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-red-500/80 py-2 text-sm text-white transition-all duration-200 hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {bulkDeleting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <>
-                    <Trash2 className="h-3.5 w-3.5" />
-                    {eventsToDelete.length === 0 ? "Eliminar" : eventsToDelete.length === 1 ? "Eliminar 1 evento" : `Eliminar ${eventsToDelete.length} eventos`}
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
+        {eventsToDelete.length > 0 && (
+          <>
+            <ul className="mt-4 max-h-64 divide-y divide-sys-line overflow-y-auto border-y border-sys-line">
+              {eventsToDelete.map((event) => (
+                <li key={event.id} className="flex items-center gap-3 py-2 text-[13px]">
+                  <span className="w-12 shrink-0 tabular-nums text-sys-dim">{formatDateKey(getEventDateKey(event))}</span>
+                  <span className="min-w-0 flex-1 truncate text-sys-strong">{event.titulo}</span>
+                  {bulkDeleteProjectFilter === "all" && (
+                    <span className="max-w-28 shrink-0 truncate text-sys-dim">{event.project?.nombre}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-[13px] text-sys-danger">No se puede deshacer. También se borran los comentarios de estos eventos.</p>
+          </>
+        )}
+      </Modal>
     </div>
   )
 

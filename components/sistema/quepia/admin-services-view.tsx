@@ -6,12 +6,27 @@ import { useToast } from "@/components/ui/toast-provider"
 import { useConfirm } from "@/components/ui/confirm-provider"
 import { LoadError } from "./load-error"
 
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Servicio, ServicioInsert, SERVICE_ICONS, CATEGORIES } from '@/types/database';
-import { Plus, Pencil, Trash2, X, Loader2, Briefcase } from 'lucide-react';
-import Button from '@/components/ui/Button';
+import { Plus } from 'lucide-react';
 import * as Icons from 'lucide-react';
+import { cn } from '@/lib/sistema/utils';
+import { Button, EmptyState, Field, INPUT, Loading, Modal, Page, PageHeader, SURFACE } from '../ui';
+import { PanelDivider, PanelItem } from './board-popover';
+import { Count, MAIN, matches, ROW_TITLE, RowMenu, SearchField, TABLE, TD, TH, TR } from './admin-parts';
+
+const ICON_LABELS: Record<(typeof SERVICE_ICONS)[number], string> = {
+    Palette: 'Paleta',
+    Layout: 'Diagramación',
+    Megaphone: 'Megáfono',
+    Layers: 'Capas',
+    PenTool: 'Lapicera',
+    Video: 'Video',
+    Camera: 'Cámara',
+    Package: 'Caja',
+    Image: 'Imagen',
+};
 
 export function AdminServicesView() {
     const [servicios, setServicios] = useState<Servicio[]>([]);
@@ -23,6 +38,7 @@ export function AdminServicesView() {
     const { confirm } = useConfirm();
     const announceSaved = useAnnounceSaved();
     const [loadError, setLoadError] = useState<string | null>(null);
+    const [query, setQuery] = useState('');
 
     // Form state
     const [form, setForm] = useState<ServicioInsert>({
@@ -148,246 +164,185 @@ export function AdminServicesView() {
     const getIcon = (iconName: string) => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const IconComponent = (Icons as any)[iconName];
-        return IconComponent ? <IconComponent size={20} /> : null;
+        return IconComponent ? <IconComponent size={16} aria-hidden /> : null;
     };
 
-    if (loading) {
-        return (
-            <div className="flex items-center justify-center h-64">
-                <Loader2 className="w-8 h-8 animate-spin text-quepia-cyan" />
-            </div>
-        );
-    }
+    const closeModal = () => {
+        if (saving) return;
+        setModalOpen(false);
+        resetForm();
+    };
+
+    const linkLabel = (id: string | null) => (id ? CATEGORIES.find((cat) => cat.id === id)?.label ?? id : 'Sin enlace');
+    const visible = servicios.filter((servicio) => matches(query, servicio.titulo, servicio.descripcion_corta, ...servicio.features));
 
     return (
-        <div className="flex-1 flex flex-col h-full bg-[#0a0a0a] text-white p-4 sm:p-6 overflow-auto">
-            {/* Header */}
-            <div className="flex items-center justify-between mb-8">
-                <div className="flex items-center gap-3">
-                    <div className="p-2 bg-quepia-purple/20 rounded-lg">
-                        <Briefcase className="h-6 w-6 text-quepia-purple" />
-                    </div>
-                    <div>
-                        <h1 className="text-2xl font-bold">Servicios</h1>
-                        <p className="text-white/40 text-sm">Gestiona los servicios que ofrece Quepia</p>
-                    </div>
-                </div>
-                <Button onClick={openNewModal} className="flex items-center gap-2">
-                    <Plus size={20} />
-                    Nuevo Servicio
-                </Button>
-            </div>
+        <Page className="pb-24">
+            <PageHeader
+                title="Servicios"
+                description="Lo que la web ofrece a los clientes."
+                actions={<Button variant="primary" onClick={openNewModal}><Plus className="h-4 w-4" /> Nuevo servicio</Button>}
+            />
 
             {loadError && <LoadError message={`No se pudieron cargar los servicios. ${loadError}`} onRetry={() => void fetchServicios()} />}
 
-            {/* Grid */}
-            {servicios.length === 0 ? !loadError && (
-                <div className="admin-card p-12 text-center border border-white/[0.06] rounded-xl">
-                    <p className="text-gray-400 mb-4">No hay servicios todavía</p>
-                    <Button onClick={openNewModal} variant="outline">
-                        Crear primer servicio
-                    </Button>
+            {loading ? <Loading label="Cargando servicios" /> : servicios.length === 0 ? !loadError && (
+                <div className={SURFACE}>
+                    <EmptyState title="Todavía no hay servicios" description="Cargá el primero y va a aparecer en la web." />
                 </div>
             ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {servicios.map((servicio) => (
-                        <div key={servicio.id} className="admin-card p-5 border border-white/[0.06] rounded-xl bg-[#1a1a1a]">
-                            <div className="flex items-start justify-between mb-3">
-                                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-quepia-purple to-quepia-cyan flex items-center justify-center text-white">
-                                    {getIcon(servicio.icono)}
-                                </div>
-                                <div className="flex items-center gap-1">
-                                    <button
-                                        onClick={() => openEditModal(servicio)}
-                                        className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors"
-                                    >
-                                        <Pencil size={16} />
-                                    </button>
-                                    <button
-                                        onClick={() => handleDelete(servicio)}
-                                        className="p-2 rounded-lg text-gray-400 hover:text-red-400 hover:bg-red-400/10 transition-colors"
-                                    >
-                                        <Trash2 size={16} />
-                                    </button>
-                                </div>
-                            </div>
-                            <h3 className="text-lg font-bold text-white mb-1">{servicio.titulo}</h3>
-                            <p className="text-gray-400 text-sm line-clamp-2">{servicio.descripcion_corta}</p>
-                            {servicio.features.length > 0 && (
-                                <div className="mt-3 flex flex-wrap gap-1">
-                                    {servicio.features.slice(0, 3).map((f, i) => (
-                                        <span key={i} className="px-2 py-0.5 text-xs bg-white/5 rounded-full text-gray-400">
-                                            {f}
-                                        </span>
+                <>
+                    <div className="mb-3 flex items-center gap-3">
+                        <SearchField value={query} onChange={setQuery} label="Buscar servicio" />
+                        <Count shown={visible.length} total={servicios.length} unit={servicios.length === 1 ? 'servicio' : 'servicios'} searching={!!query.trim()} />
+                    </div>
+                    <div className={SURFACE}>
+                        {visible.length === 0 ? <EmptyState title="Ningún servicio coincide con la búsqueda" /> : (
+                            <table className={TABLE}>
+                                <thead>
+                                    <tr>
+                                        <th className={TH}>Servicio</th>
+                                        <th className={cn(TH, 'hidden lg:table-cell')}>Características</th>
+                                        <th className={cn(TH, 'hidden sm:table-cell')}>Enlaza a</th>
+                                        <th className={cn(TH, 'hidden text-right sm:table-cell')}>Orden</th>
+                                        <th className={TH}><span className="sr-only">Acciones</span></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {visible.map((servicio) => (
+                                        <tr key={servicio.id} className={TR}>
+                                            <td className={cn(TD, MAIN)}>
+                                                <div className="flex items-center gap-3">
+                                                    <span className="flex w-4 shrink-0 justify-center text-sys-dim">{getIcon(servicio.icono)}</span>
+                                                    <div className="min-w-0">
+                                                        <button type="button" onClick={() => openEditModal(servicio)} title={servicio.titulo} className={ROW_TITLE}>{servicio.titulo}</button>
+                                                        <p className="truncate text-[12px] text-sys-dim" title={servicio.descripcion_corta}>{servicio.descripcion_corta}</p>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td className={cn(TD, 'hidden lg:table-cell')}>
+                                                <p className="w-72 truncate" title={servicio.features.join(', ')}>{servicio.features.join(', ') || '—'}</p>
+                                            </td>
+                                            <td className={cn(TD, 'hidden whitespace-nowrap sm:table-cell', !servicio.categoria_trabajo && 'text-sys-dim')}>{linkLabel(servicio.categoria_trabajo)}</td>
+                                            <td className={cn(TD, 'hidden text-right tabular-nums sm:table-cell')}>{servicio.orden}</td>
+                                            <td className={cn(TD, 'pl-0')}>
+                                                <RowMenu label={`Acciones de ${servicio.titulo}`}>
+                                                    {(close) => (
+                                                        <>
+                                                            <PanelItem onClick={() => { close(); openEditModal(servicio); }}>Editar</PanelItem>
+                                                            <PanelDivider />
+                                                            <PanelItem danger onClick={() => { close(); void handleDelete(servicio); }}>Eliminar</PanelItem>
+                                                        </>
+                                                    )}
+                                                </RowMenu>
+                                            </td>
+                                        </tr>
                                     ))}
-                                    {servicio.features.length > 3 && (
-                                        <span className="px-2 py-0.5 text-xs bg-white/5 rounded-full text-gray-400">
-                                            +{servicio.features.length - 3}
-                                        </span>
-                                    )}
-                                </div>
-                            )}
-                        </div>
-                    ))}
-                </div>
+                                </tbody>
+                            </table>
+                        )}
+                    </div>
+                </>
             )}
 
-            {/* Modal */}
             {modalOpen && (
-                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-                     <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setModalOpen(false)} />
-                    <div className="relative w-full h-[100svh] sm:h-auto sm:max-w-lg bg-[#1a1a1a] border-0 sm:border sm:border-white/10 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 sm:max-h-[90vh] overflow-y-auto shadow-2xl">
-                        <div className="flex items-center justify-between mb-6">
-                            <h2 className="text-xl font-bold text-white">
-                                {editingId ? 'Editar Servicio' : 'Nuevo Servicio'}
-                            </h2>
-                            <button
-                                onClick={() => { setModalOpen(false); resetForm(); }}
-                                className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-white/10"
-                            >
-                                <X size={20} />
-                            </button>
-                        </div>
+                <Modal
+                    title={editingId ? 'Editar servicio' : 'Nuevo servicio'}
+                    onClose={closeModal}
+                    footer={
+                        <>
+                            <Button variant="ghost" onClick={closeModal} disabled={saving}>Cancelar</Button>
+                            <Button variant="primary" type="submit" form="service-form" loading={saving}>{saving ? 'Guardando' : 'Guardar'}</Button>
+                        </>
+                    }
+                >
+                    <form id="service-form" onSubmit={handleSubmit} className="space-y-5">
+                        <Field label="Título">
+                            <input
+                                type="text"
+                                required
+                                data-autofocus
+                                value={form.titulo}
+                                onChange={(e) => setForm({ ...form, titulo: e.target.value })}
+                                className={INPUT}
+                            />
+                        </Field>
 
-                        <form onSubmit={handleSubmit} className="space-y-4">
-                            {/* Título */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">
-                                    Título *
-                                </label>
-                                <input
-                                    type="text"
-                                    required
-                                    value={form.titulo}
-                                    onChange={(e) => setForm({ ...form, titulo: e.target.value })}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-quepia-cyan transition-colors"
-                                    placeholder="Nombre del servicio"
-                                />
+                        <Field label="Descripción corta">
+                            <input
+                                type="text"
+                                required
+                                value={form.descripcion_corta}
+                                onChange={(e) => setForm({ ...form, descripcion_corta: e.target.value })}
+                                className={INPUT}
+                            />
+                        </Field>
+
+                        <Field label="Descripción completa">
+                            <textarea
+                                required
+                                rows={4}
+                                value={form.descripcion}
+                                onChange={(e) => setForm({ ...form, descripcion: e.target.value })}
+                                className={INPUT}
+                            />
+                        </Field>
+
+                        <Field label="Características, una por línea (opcional)">
+                            <textarea
+                                rows={4}
+                                value={featuresText}
+                                onChange={(e) => setFeaturesText(e.target.value)}
+                                className={INPUT}
+                                placeholder={'Diseño de logotipos\nMaterial impreso\nDiseño editorial'}
+                            />
+                        </Field>
+
+                        <fieldset>
+                            <legend className="mb-1.5 text-[12px] text-sys-dim">Ícono</legend>
+                            <div className="flex flex-wrap gap-1">
+                                {SERVICE_ICONS.map((iconName) => (
+                                    <button
+                                        key={iconName}
+                                        type="button"
+                                        title={ICON_LABELS[iconName]}
+                                        aria-label={ICON_LABELS[iconName]}
+                                        aria-pressed={form.icono === iconName}
+                                        onClick={() => setForm({ ...form, icono: iconName })}
+                                        className={cn(
+                                            'flex h-9 w-9 items-center justify-center rounded-md border transition-colors [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10',
+                                            form.icono === iconName ? 'border-sys-accent text-sys-strong' : 'border-transparent text-sys-dim hover:bg-sys-line/60 hover:text-sys-strong',
+                                        )}
+                                    >
+                                        {getIcon(iconName)}
+                                    </button>
+                                ))}
                             </div>
+                        </fieldset>
 
-                            {/* Descripción Corta */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">
-                                    Descripción Corta *
-                                </label>
-                                <input
-                                    type="text"
-                                    required
-                                    value={form.descripcion_corta}
-                                    onChange={(e) => setForm({ ...form, descripcion_corta: e.target.value })}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-quepia-cyan transition-colors"
-                                    placeholder="Breve descripción"
-                                />
-                            </div>
-
-                            {/* Icono */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">
-                                    Icono
-                                </label>
-                                <div className="grid grid-cols-5 gap-2">
-                                    {SERVICE_ICONS.map((iconName) => (
-                                        <button
-                                            key={iconName}
-                                            type="button"
-                                            onClick={() => setForm({ ...form, icono: iconName })}
-                                            className={`p-3 rounded-lg flex items-center justify-center transition-all ${form.icono === iconName
-                                                ? 'bg-gradient-to-br from-quepia-purple to-quepia-cyan text-white'
-                                                : 'bg-white/5 text-gray-400 hover:bg-white/10'
-                                                }`}
-                                        >
-                                            {getIcon(iconName)}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {/* Categoría de Trabajo */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">
-                                    Categoría de Trabajo (para enlace)
-                                </label>
+                        <div className="grid grid-cols-[1fr_7rem] gap-4">
+                            <Field label="Enlaza a los trabajos de">
                                 <select
                                     value={form.categoria_trabajo || ''}
                                     onChange={(e) => setForm({ ...form, categoria_trabajo: e.target.value || null })}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-quepia-cyan transition-colors"
+                                    className={INPUT}
                                 >
-                                    <option value="" className="bg-[#1a1a1a]">Sin enlace</option>
-                                    {CATEGORIES.map((cat) => (
-                                        <option key={cat.id} value={cat.id} className="bg-[#1a1a1a]">
-                                            {cat.label}
-                                        </option>
-                                    ))}
+                                    <option value="">Sin enlace</option>
+                                    {CATEGORIES.map((cat) => <option key={cat.id} value={cat.id}>{cat.label}</option>)}
                                 </select>
-                            </div>
-
-                            {/* Descripción */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">
-                                    Descripción Completa *
-                                </label>
-                                <textarea
-                                    required
-                                    value={form.descripcion}
-                                    onChange={(e) => setForm({ ...form, descripcion: e.target.value })}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-cyan transition-colors min-h-[100px]"
-                                    placeholder="Descripción detallada del servicio"
-                                />
-                            </div>
-
-                            {/* Features */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">
-                                    Características (una por línea)
-                                </label>
-                                <textarea
-                                    value={featuresText}
-                                    onChange={(e) => setFeaturesText(e.target.value)}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-white/40 outline-none focus:border-quepia-cyan transition-colors min-h-[100px]"
-                                    placeholder="Diseño de logotipos\nMaterial impreso\nDiseño editorial"
-                                />
-                            </div>
-
-                            {/* Orden */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-300 mb-2">
-                                    Orden
-                                </label>
+                            </Field>
+                            <Field label="Orden en la lista">
                                 <input
                                     type="number"
                                     value={form.orden}
                                     onChange={(e) => setForm({ ...form, orden: parseInt(e.target.value) || 0 })}
-                                    className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white outline-none focus:border-quepia-cyan transition-colors"
-                                    placeholder="0"
+                                    className={cn(INPUT, 'tabular-nums')}
                                 />
-                            </div>
-
-                            {/* Actions */}
-                            <div className="flex gap-3 pt-4">
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    onClick={() => { setModalOpen(false); resetForm(); }}
-                                    className="flex-1"
-                                >
-                                    Cancelar
-                                </Button>
-                                <Button type="submit" disabled={saving} className="flex-1">
-                                    {saving ? (
-                                        <>
-                                            <Loader2 size={18} className="animate-spin mr-2" />
-                                            Guardando...
-                                        </>
-                                    ) : (
-                                        'Guardar'
-                                    )}
-                                </Button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
+                            </Field>
+                        </div>
+                    </form>
+                </Modal>
             )}
-
-        </div>
+        </Page>
     );
 }

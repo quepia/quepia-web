@@ -7,20 +7,8 @@ import { describeWriteError } from "@/lib/sistema/task-writes"
 import { useDialog } from "@/lib/sistema/hooks/useDialog"
 import { useToast } from "@/components/ui/toast-provider"
 import { useConfirm } from "@/components/ui/confirm-provider"
-import {
-    X,
-    Calendar as CalendarIcon,
-    AlignLeft,
-    Tag,
-    Trash2,
-    Edit2,
-    CheckSquare,
-    Loader2,
-    ArrowRight,
-    Send,
-    ChevronLeft,
-    ChevronRight
-} from "lucide-react"
+import { ChevronLeft, ChevronRight, Send, X } from "lucide-react"
+import { Button, Field, IconButton, INPUT } from "@/components/sistema/ui"
 import {
     EVENT_TYPE_COLORS,
     EVENT_TYPE_LABELS,
@@ -343,104 +331,69 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, use
         }
     }
 
+    const dayLabel = formData.fecha && formatDateKey(formData.fecha, { weekday: "long", day: "numeric", month: "long", year: "numeric" })
+
     return (
         <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-5">
-            <div className="absolute inset-0 bg-black/75 backdrop-blur-[3px]" onClick={onClose} />
+            <div className="absolute inset-0 bg-black/60" onClick={onClose} />
 
-            <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Evento del calendario" className="relative z-[70] flex h-[100svh] w-full flex-col overflow-hidden border-0 bg-[#0d1014] shadow-[0_28px_90px_rgba(0,0,0,0.58)] sm:h-auto sm:max-h-[92vh] sm:max-w-3xl sm:rounded-2xl sm:border sm:border-[#2a3038]">
-                <div className="flex min-h-14 items-center justify-between gap-3 border-b border-[#252b33] bg-[#101318] px-4 sm:px-6">
-                    <div className="flex min-w-0 items-center gap-2 text-sm text-white/60">
-                        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-violet-400/25 bg-violet-400/[0.09]">
-                            <CalendarIcon className="h-4 w-4 text-violet-300" />
-                        </div>
-                        <span className="shrink-0 font-medium text-violet-300">Planificación</span>
-                        {event.project && (
-                            <>
-                                <span className="text-white/20">/</span>
-                                <span className="truncate font-medium text-white/70">{event.project.nombre}</span>
-                            </>
-                        )}
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1">
-                        {navigationEvents.length > 1 && (
-                            <div className="mr-1 flex items-center gap-0.5 border-r border-white/[0.08] pr-2">
-                                <button
-                                    onClick={() => goToEvent(previousEvent)}
-                                    disabled={!previousEvent || isEditing}
-                                    className="rounded-lg p-1.5 text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-25 disabled:hover:bg-transparent"
-                                    title="Planificación anterior (←)"
-                                    aria-label="Planificación anterior"
-                                >
-                                    <ChevronLeft className="h-4 w-4" />
-                                </button>
-                                {navigationIndex >= 0 && (
-                                    <span className="px-1 font-mono text-[11px] tabular-nums text-white/30">
-                                        {navigationIndex + 1}/{navigationEvents.length}
-                                    </span>
-                                )}
-                                <button
-                                    onClick={() => goToEvent(nextEvent)}
-                                    disabled={!nextEvent || isEditing}
-                                    className="rounded-lg p-1.5 text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-25 disabled:hover:bg-transparent"
-                                    title="Planificación siguiente (→)"
-                                    aria-label="Planificación siguiente"
-                                >
-                                    <ChevronRight className="h-4 w-4" />
-                                </button>
-                            </div>
-                        )}
-                        <button
-                            onClick={onClose}
-                            className="rounded-lg p-2 text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white"
-                            aria-label="Cerrar planificación"
-                        >
-                            <X className="h-4 w-4" />
-                        </button>
-                    </div>
+            <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Evento del calendario" className="relative flex max-h-[100svh] w-full flex-col overflow-hidden rounded-t-lg border border-sys-line bg-sys-panel sm:max-h-[90vh] sm:max-w-2xl sm:rounded-lg sm:shadow-2xl">
+                <div className="flex shrink-0 items-center gap-1 border-b border-sys-line py-2 pl-5 pr-3">
+                    <p className="min-w-0 flex-1 truncate text-[13px] text-sys-dim">{event.project?.nombre || "Sin cliente"}</p>
+                    {navigationEvents.length > 1 && (
+                        <>
+                            <IconButton label="Evento anterior" title="Evento anterior (←)" onClick={() => goToEvent(previousEvent)} disabled={!previousEvent || isEditing}>
+                                <ChevronLeft className="h-4 w-4" />
+                            </IconButton>
+                            {navigationIndex >= 0 && (
+                                <span className="text-[12px] tabular-nums text-sys-dim">{navigationIndex + 1} de {navigationEvents.length}</span>
+                            )}
+                            <IconButton label="Evento siguiente" title="Evento siguiente (→)" onClick={() => goToEvent(nextEvent)} disabled={!nextEvent || isEditing}>
+                                <ChevronRight className="h-4 w-4" />
+                            </IconButton>
+                        </>
+                    )}
+                    <IconButton label="Cerrar evento" onClick={onClose}><X className="h-4 w-4" /></IconButton>
                 </div>
 
-                <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-7 lg:p-8">
-                    <div className="mb-7">
-                        <div className="mb-3 flex items-center gap-2">
-                            <span className="rounded-md border border-violet-400/20 bg-violet-400/[0.08] px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-violet-300">
-                                Planificación
-                            </span>
-                            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: formData.color }} />
-                        </div>
-                        {isEditing ? (
-                            <input
-                                value={formData.titulo}
-                                onChange={(inputEvent) => setFormData((previous) => ({ ...previous, titulo: inputEvent.target.value }))}
-                                className="w-full border-b border-violet-400/40 bg-transparent pb-2 text-2xl font-semibold text-white outline-none placeholder:text-white/30"
-                                placeholder="Título de la planificación"
-                                autoFocus
-                            />
-                        ) : (
-                            <h2 className="text-2xl font-semibold leading-tight text-white sm:text-3xl">{formData.titulo}</h2>
-                        )}
-                    </div>
-
-                    <div className="mb-7 grid gap-3 sm:grid-cols-3">
-                        <div className="rounded-xl border border-[#252b33] bg-[#101318] p-3.5">
-                            <span className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-white/35">
-                                <CalendarIcon className="h-3.5 w-3.5 text-violet-300/80" /> Fecha
-                            </span>
-                            {isEditing ? (
-                                <div className="space-y-2">
+                <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+                    {isEditing ? (
+                        <div className="space-y-4">
+                            <Field label="Título">
+                                <input
+                                    value={formData.titulo}
+                                    onChange={(inputEvent) => setFormData((previous) => ({ ...previous, titulo: inputEvent.target.value }))}
+                                    className={INPUT}
+                                    autoFocus
+                                />
+                            </Field>
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                <Field label="Fecha">
                                     <input
                                         type="date"
-                                        aria-label="Fecha"
                                         value={formData.fecha}
                                         onChange={(inputEvent) => setFormData((previous) => ({ ...previous, fecha: inputEvent.target.value }))}
-                                        className="w-full rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2 text-sm text-white outline-none focus:border-violet-400/50"
+                                        className={INPUT}
                                     />
-                                    <label className="flex items-center gap-2 text-xs text-white/60">
+                                </Field>
+                                <Field label="Tipo">
+                                    <select
+                                        value={formData.tipo}
+                                        onChange={(selectEvent) => setFormData((previous) => ({ ...previous, tipo: selectEvent.target.value as CalendarEventType }))}
+                                        className={INPUT}
+                                    >
+                                        {Object.entries(EVENT_TYPE_LABELS).map(([key, label]) => (
+                                            <option key={key} value={key}>{label}</option>
+                                        ))}
+                                    </select>
+                                </Field>
+                                <div className="flex min-h-10 items-center gap-4">
+                                    <label className="flex min-h-10 shrink-0 cursor-pointer items-center gap-2 text-[13px] text-sys-strong">
                                         <input
                                             type="checkbox"
                                             checked={!formData.hora}
                                             onChange={(inputEvent) => setFormData((previous) => ({ ...previous, hora: inputEvent.target.checked ? "" : "09:00" }))}
-                                            className="h-4 w-4"
+                                            className="h-4 w-4 accent-[rgb(var(--sys-accent))]"
                                         />
                                         Todo el día
                                     </label>
@@ -454,185 +407,97 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, use
                                                 const hora = inputEvent.target.value
                                                 if (hora) setFormData((previous) => ({ ...previous, hora }))
                                             }}
-                                            className="w-full rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2 text-sm text-white outline-none focus:border-violet-400/50"
+                                            className={INPUT}
                                         />
                                     )}
                                 </div>
-                            ) : (
-                                <p className="text-sm font-medium capitalize text-white/75">
-                                    {formData.fecha && formatDateKey(formData.fecha, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}
-                                    {formData.hora && <span className="normal-case"> · {formData.hora}</span>}
-                                </p>
-                            )}
-                        </div>
-
-                        <div className="rounded-xl border border-[#252b33] bg-[#101318] p-3.5">
-                            <span className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-white/35">
-                                <Tag className="h-3.5 w-3.5 text-violet-300/80" /> Tipo
-                            </span>
-                            {isEditing ? (
-                                <select
-                                    value={formData.tipo}
-                                    onChange={(selectEvent) => setFormData((previous) => ({ ...previous, tipo: selectEvent.target.value as CalendarEventType }))}
-                                    className="w-full rounded-lg border border-white/10 bg-[#151920] px-2.5 py-2 text-sm text-white outline-none focus:border-violet-400/50"
-                                >
-                                    {Object.entries(EVENT_TYPE_LABELS).map(([key, label]) => (
-                                        <option key={key} value={key}>{label}</option>
+                                <div role="group" aria-label="Color del evento" className="flex min-h-10 items-center gap-1">
+                                    <span className="mr-2 text-[12px] text-sys-dim">Color</span>
+                                    {(Object.entries(EVENT_TYPE_COLORS) as [CalendarEventType, string][]).map(([key, color]) => (
+                                        <button
+                                            key={key}
+                                            type="button"
+                                            onClick={() => setFormData((previous) => ({ ...previous, color }))}
+                                            aria-pressed={formData.color === color}
+                                            aria-label={`Color de ${EVENT_TYPE_LABELS[key].toLowerCase()}`}
+                                            className={`flex h-8 w-8 items-center justify-center rounded-full border-2 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10 ${formData.color === color ? "border-sys-strong" : "border-transparent hover:border-sys-line"}`}
+                                        >
+                                            <span className="h-4 w-4 rounded-full" style={{ backgroundColor: color }} />
+                                        </button>
                                     ))}
-                                </select>
-                            ) : (
-                                <p className="flex items-center gap-2 text-sm font-medium text-white/75">
-                                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: EVENT_TYPE_COLORS[formData.tipo] }} />
-                                    {EVENT_TYPE_LABELS[formData.tipo]}
-                                </p>
-                            )}
-                        </div>
-
-                        <div className="rounded-xl border border-[#252b33] bg-[#101318] p-3.5">
-                            <span className="mb-2 text-[10px] font-semibold uppercase tracking-[0.1em] text-white/35">Proyecto</span>
-                            <p className="truncate text-sm font-medium text-white/75">{event.project?.nombre || "Sin proyecto"}</p>
-                        </div>
-                    </div>
-
-                    {isEditing && (
-                        <div className="mb-7 rounded-xl border border-[#252b33] bg-[#101318] p-3.5">
-                            <span className="mb-3 block text-[10px] font-semibold uppercase tracking-[0.1em] text-white/35">Color del evento</span>
-                            <div className="flex flex-wrap gap-2">
-                                {Object.values(EVENT_TYPE_COLORS).map((color) => (
-                                    <button
-                                        key={color}
-                                        onClick={() => setFormData((previous) => ({ ...previous, color }))}
-                                        className={`h-7 w-7 rounded-full transition-transform ${formData.color === color ? "scale-110 ring-2 ring-white/80 ring-offset-2 ring-offset-[#101318]" : "hover:scale-105"}`}
-                                        style={{ backgroundColor: color }}
-                                        aria-label={`Usar color ${color}`}
-                                    />
-                                ))}
+                                </div>
                             </div>
+                            <Field label="Descripción">
+                                <textarea
+                                    value={formData.descripcion}
+                                    onChange={(textareaEvent) => setFormData((previous) => ({ ...previous, descripcion: textareaEvent.target.value }))}
+                                    rows={7}
+                                    className={`${INPUT} resize-none leading-relaxed`}
+                                />
+                            </Field>
                         </div>
+                    ) : (
+                        <>
+                            <h2 className="text-xl font-semibold leading-snug text-sys-strong [overflow-wrap:anywhere]">{formData.titulo}</h2>
+                            <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[13px] text-sys-soft">
+                                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: formData.color }} aria-hidden />
+                                <span>{EVENT_TYPE_LABELS[formData.tipo]}</span>
+                                <span className="text-sys-dim">·</span>
+                                <span className="tabular-nums first-letter:uppercase">{dayLabel}{formData.hora && `, ${formData.hora}`}</span>
+                            </p>
+                            <p className={`mt-5 max-w-[65ch] whitespace-pre-wrap text-[13px] leading-relaxed [overflow-wrap:anywhere] ${formData.descripcion ? "text-sys-soft" : "text-sys-dim"}`}>
+                                {formData.descripcion || "Sin descripción."}
+                            </p>
+                        </>
                     )}
 
-                    <div className="mb-7">
-                        <span className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-white/35">
-                            <AlignLeft className="h-3.5 w-3.5" /> Descripción / Info
-                        </span>
-                        {isEditing ? (
-                            <textarea
-                                value={formData.descripcion}
-                                onChange={(textareaEvent) => setFormData((previous) => ({ ...previous, descripcion: textareaEvent.target.value }))}
-                                className="h-44 w-full resize-none rounded-xl border border-white/10 bg-[#101318] p-4 text-sm leading-6 text-white outline-none focus:border-violet-400/50"
-                                placeholder="Detalles de la planificación..."
-                            />
-                        ) : (
-                            <div className="min-h-28 w-full whitespace-pre-wrap rounded-xl border border-[#252b33] bg-[#101318] p-4 text-sm leading-6 text-white/75">
-                                {formData.descripcion || <span className="italic text-white/30">Sin descripción</span>}
-                            </div>
+                    <section className="mt-6 border-t border-sys-line pt-5">
+                        <h3 className="flex items-baseline gap-2 text-[13px] font-semibold text-sys-strong">
+                            Comentarios
+                            {comments.length > 0 && <span className="font-normal tabular-nums text-sys-dim">{comments.length}</span>}
+                        </h3>
+                        {comments.length > 0 && (
+                            <ul className="mt-3 max-h-60 space-y-4 overflow-y-auto">
+                                {comments.map((comment) => (
+                                    <li key={comment.id} className="text-[13px]">
+                                        <p className="text-[12px] text-sys-dim">
+                                            <span className="font-medium text-sys-soft">{comment.author_name}</span>
+                                            {comment.is_client && " · Cliente"}
+                                            {" · "}{new Date(comment.created_at).toLocaleString("es-AR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
+                                        </p>
+                                        <p className="mt-0.5 whitespace-pre-wrap text-sys-strong [overflow-wrap:anywhere]">{comment.content}</p>
+                                    </li>
+                                ))}
+                            </ul>
                         )}
-                    </div>
-
-                    <div className="rounded-xl border border-[#252b33] bg-[#101318] p-4">
-                        <div className="mb-4 flex items-center gap-2">
-                            <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-white/35">
-                                <ArrowRight className="h-3.5 w-3.5 text-violet-300/80" /> Comentarios
-                            </span>
-                            {comments.length > 0 && (
-                                <span className="rounded-full bg-white/[0.07] px-1.5 py-0.5 text-[10px] text-white/55">{comments.length}</span>
-                            )}
-                        </div>
-
-                        <div className="mb-4 max-h-60 space-y-3 overflow-y-auto pr-2">
-                            {comments.length > 0 ? comments.map((comment) => (
-                                <div key={comment.id} className={`flex flex-col ${comment.is_client ? "items-start" : "items-end"}`}>
-                                    <div className={`max-w-[85%] rounded-xl border px-3 py-2 text-sm ${comment.is_client
-                                        ? "border-white/10 bg-white/[0.04] text-white/80"
-                                        : "border-violet-400/20 bg-violet-400/[0.08] text-white"
-                                        }`}>
-                                        <p>{comment.content}</p>
-                                    </div>
-                                    <span className="mt-1 px-1 text-[10px] text-white/30">
-                                        {comment.author_name} • {new Date(comment.created_at).toLocaleString("es-AR")}
-                                    </span>
-                                </div>
-                            )) : (
-                                <p className="py-2 text-center text-sm text-white/30">No hay comentarios.</p>
-                            )}
-                        </div>
-
-                        <div className="relative">
+                        <div className="mt-3 flex items-center gap-2">
                             <input
                                 type="text"
+                                aria-label="Comentario"
                                 value={newComment}
                                 onChange={(inputEvent) => setNewComment(inputEvent.target.value)}
-                                placeholder="Escribí una respuesta…"
-                                className="w-full rounded-xl border border-white/[0.09] bg-black/10 px-3 py-2.5 pr-12 text-sm text-white outline-none transition-colors placeholder:text-white/35 focus:border-violet-400/50"
+                                placeholder="Escribí un comentario"
+                                className={INPUT}
                                 onKeyDown={(keyboardEvent) => keyboardEvent.key === "Enter" && handleSendComment()}
                             />
-                            <button
-                                onClick={handleSendComment}
-                                disabled={!newComment.trim() || sendingComment}
-                                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-violet-300 transition-colors hover:bg-violet-400/10 disabled:opacity-30"
-                                aria-label="Enviar comentario"
-                            >
-                                {sendingComment ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                            </button>
+                            <Button onClick={handleSendComment} loading={sendingComment} disabled={!newComment.trim()} aria-label="Enviar comentario">
+                                {!sendingComment && <Send className="h-3.5 w-3.5" />}
+                            </Button>
                         </div>
-                    </div>
+                    </section>
                 </div>
 
-                <div className="flex min-h-16 items-center justify-between gap-3 border-t border-[#252b33] bg-[#101318] px-4 py-3 sm:px-6">
+                <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-sys-line px-5 py-3">
+                    <Button variant="ghost" onClick={handleDelete} disabled={loading} className="-ml-3 mr-auto text-sys-danger hover:text-sys-danger">Eliminar</Button>
                     {isEditing ? (
                         <>
-                            <button
-                                onClick={handleDelete}
-                                className="flex items-center gap-2 rounded-lg p-2 text-sm text-red-400 transition-colors hover:bg-red-500/10 hover:text-red-300"
-                                disabled={loading}
-                            >
-                                <Trash2 className="h-4 w-4" /> Eliminar
-                            </button>
-                            <div className="flex gap-2">
-                                <button
-                                    onClick={() => resetForm(event)}
-                                    className="rounded-lg px-4 py-2 text-sm text-white/55 transition-colors hover:bg-white/[0.05] hover:text-white"
-                                    disabled={loading}
-                                >
-                                    Cancelar
-                                </button>
-                                <button
-                                    onClick={handleSave}
-                                    className="flex items-center gap-2 rounded-lg bg-violet-400 px-4 py-2 text-sm font-semibold text-[#101318] transition-colors hover:bg-violet-300 disabled:opacity-50"
-                                    disabled={loading}
-                                >
-                                    {loading && <Loader2 className="h-4 w-4 animate-spin" />} Guardar
-                                </button>
-                            </div>
+                            <Button variant="ghost" onClick={() => resetForm(event)} disabled={loading}>Cancelar</Button>
+                            <Button variant="primary" onClick={handleSave} loading={loading}>Guardar</Button>
                         </>
                     ) : (
                         <>
-                            <div className="flex gap-1">
-                                <button
-                                    onClick={() => setIsEditing(true)}
-                                    className="rounded-lg p-2 text-white/40 transition-colors hover:bg-white/[0.05] hover:text-white"
-                                    title="Editar planificación"
-                                    aria-label="Editar planificación"
-                                >
-                                    <Edit2 className="h-4 w-4" />
-                                </button>
-                                <button
-                                    onClick={handleDelete}
-                                    className="rounded-lg p-2 text-white/40 transition-colors hover:bg-red-500/10 hover:text-red-400"
-                                    title="Eliminar planificación"
-                                    aria-label="Eliminar planificación"
-                                >
-                                    <Trash2 className="h-4 w-4" />
-                                </button>
-                            </div>
-                            <button
-                                onClick={handleConvertToTask}
-                                disabled={converting || !userId}
-                                className="flex items-center gap-2 rounded-lg border border-violet-400/25 bg-violet-400/[0.08] px-3 py-2 text-sm font-medium text-violet-300 transition-colors hover:bg-violet-400/[0.14] hover:text-violet-200 disabled:opacity-50"
-                            >
-                                {converting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckSquare className="h-4 w-4" />}
-                                Convertir a tarea
-                            </button>
+                            <Button onClick={handleConvertToTask} loading={converting} disabled={!userId}>Convertir en tarea</Button>
+                            <Button onClick={() => setIsEditing(true)}>Editar</Button>
                         </>
                     )}
                 </div>
