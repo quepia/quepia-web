@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight, Calendar, Plus, X, Sparkles, Loader2, Trash2
 import { createClient } from "@/lib/sistema/supabase/client"
 import { cn } from "@/lib/sistema/utils"
 import { buildEventTimestamp, formatDateKey, getEventDateKey, getEventTime, getLocalDateKey, getTaskDeadlineDateKey } from "@/lib/sistema/task-deadlines"
-import { getErrorMessage } from "@/lib/sistema/error-message"
+import { describeWriteError } from "@/lib/sistema/task-writes"
 import { useDialog } from "@/lib/sistema/hooks/useDialog"
 import type { TaskWithProject } from "@/lib/sistema/hooks/useAllTasks"
 import type { CalendarEvent } from "@/types/sistema"
@@ -592,7 +592,7 @@ export function CalendarView({ tasks, events, loading, error, tasksLoading = fal
       trackExperienceMetric("errors_shown")
       toast({
         title: "No se pudieron eliminar los eventos",
-        description: getErrorMessage(err),
+        description: describeWriteError(err),
         variant: "error"
       })
     } finally {
@@ -629,7 +629,7 @@ export function CalendarView({ tasks, events, loading, error, tasksLoading = fal
     } catch (err) {
       console.error("Error importing events:", err)
       trackExperienceMetric("errors_shown")
-      toast({ title: "No se pudieron importar los eventos", description: getErrorMessage(err), variant: "error" })
+      toast({ title: "No se pudieron importar los eventos", description: describeWriteError(err), variant: "error" })
       return false
     }
   }

@@ -5,10 +5,10 @@ import Image from "next/image"
 import {
     Plus,
     Search,
-    Inbox,
+    Activity,
+    BarChart3,
     Calendar,
     CalendarDays,
-    LayoutGrid,
     CheckCircle2,
     LayoutDashboard,
     Users,
@@ -47,6 +47,7 @@ import {
     type LucideIcon,
 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
+import { VIEW_LABELS, type SistemaView } from "@/lib/sistema/navigation"
 import { useFavorites } from "@/lib/sistema/hooks"
 import type { ProjectWithChildren } from "@/types/sistema"
 
@@ -69,9 +70,8 @@ const PROJECT_ICON_MAP: Record<string, LucideIcon> = {
 const GROUPS_STORAGE_KEY = "quepia:sistema:sidebar-groups"
 
 interface NavItem {
-    id: string
+    id: SistemaView
     icon: LucideIcon
-    label: string
 }
 
 interface NavGroup {
@@ -84,9 +84,9 @@ interface NavGroup {
 
 /** Accesos que se usan a diario: siempre visibles, sin agrupar. */
 const PRIMARY_ITEMS: NavItem[] = [
-    { id: "dashboard", icon: LayoutDashboard, label: "Dashboard" },
-    { id: "inbox", icon: Inbox, label: "Inbox" },
-    { id: "today", icon: Calendar, label: "Hoy" },
+    { id: "dashboard", icon: LayoutDashboard },
+    { id: "today", icon: Calendar },
+    { id: "inbox", icon: Activity },
 ]
 
 const PLANNING_GROUP: NavGroup = {
@@ -94,12 +94,11 @@ const PLANNING_GROUP: NavGroup = {
     label: "Planificación",
     icon: CalendarDays,
     items: [
-        { id: "upcoming", icon: CalendarDays, label: "Próximo" },
-        { id: "calendar", icon: Calendar, label: "Calendario" },
-        { id: "workload", icon: Users, label: "Carga" },
-        { id: "filters", icon: LayoutGrid, label: "Filtros" },
-        { id: "completed", icon: CheckCircle2, label: "Completado" },
-        { id: "portfolio", icon: Folder, label: "Portafolios" },
+        { id: "upcoming", icon: CalendarDays },
+        { id: "calendar", icon: Calendar },
+        { id: "workload", icon: Users },
+        { id: "completed", icon: CheckCircle2 },
+        { id: "portfolio", icon: BarChart3 },
     ],
 }
 
@@ -109,13 +108,13 @@ const BUSINESS_GROUP: NavGroup = {
     icon: Briefcase,
     isAdmin: true,
     items: [
-        { id: "crm", icon: Briefcase, label: "CRM" },
-        { id: "proposals", icon: FileText, label: "Propuestas" },
-        { id: "accounting", icon: Calculator, label: "Contabilidad" },
-        { id: "social", icon: Share2, label: "Gestión social" },
-        { id: "publications", icon: CalendarDays, label: "Publicaciones" },
-        { id: "monthly-backups", icon: Archive, label: "Backups mensuales" },
-        { id: "efemerides", icon: CalendarHeart, label: "Efemérides" },
+        { id: "crm", icon: Briefcase },
+        { id: "proposals", icon: FileText },
+        { id: "accounting", icon: Calculator },
+        { id: "social", icon: Share2 },
+        { id: "publications", icon: CalendarDays },
+        { id: "monthly-backups", icon: Archive },
+        { id: "efemerides", icon: CalendarHeart },
     ],
 }
 
@@ -125,11 +124,11 @@ const ADMIN_GROUP: NavGroup = {
     icon: Shield,
     isAdmin: true,
     items: [
-        { id: "admin-users", icon: Users, label: "Usuarios" },
-        { id: "admin-projects", icon: Folder, label: "Portfolio" },
-        { id: "admin-services", icon: CheckCircle2, label: "Servicios" },
-        { id: "admin-team", icon: Users, label: "Equipo" },
-        { id: "admin-config", icon: Settings, label: "Configuración" },
+        { id: "admin-users", icon: Users },
+        { id: "admin-projects", icon: Folder },
+        { id: "admin-services", icon: CheckCircle2 },
+        { id: "admin-team", icon: Users },
+        { id: "admin-config", icon: Settings },
     ],
 }
 
@@ -344,8 +343,8 @@ export function AppSidebar({
                 <button
                     key={item.id}
                     onClick={() => onViewChange(item.id)}
-                    title={item.label}
-                    aria-label={item.label}
+                    title={VIEW_LABELS[item.id]}
+                    aria-label={VIEW_LABELS[item.id]}
                     aria-current={isActive ? "page" : undefined}
                     className={cn(
                         "mx-auto flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150",
@@ -382,7 +381,7 @@ export function AppSidebar({
                         isActive ? (isAdmin ? "text-amber-300" : "text-quepia-cyan") : "text-white/35"
                     )}
                 />
-                <span className="truncate text-left">{item.label}</span>
+                <span className="truncate text-left">{VIEW_LABELS[item.id]}</span>
             </button>
         )
     }
@@ -755,20 +754,20 @@ export function AppSidebar({
                 <button
                     onClick={() => onViewChange("docs")}
                     className={cn(iconButtonClass, activeView === "docs" && "bg-white/[0.08] text-quepia-cyan")}
-                    title="Documentación"
-                    aria-label="Documentación"
+                    title="Ayuda"
+                    aria-label="Ayuda"
                 >
                     <Book className="h-4 w-4" />
                 </button>
                 <div className="relative">
                     <button
-                        onClick={onOpenNotifications || (() => onViewChange("inbox"))}
+                        onClick={onOpenNotifications}
                         className={cn(
                             iconButtonClass,
                             unreadNotifications > 0 && "text-quepia-cyan hover:text-quepia-cyan"
                         )}
                         title="Notificaciones"
-                        aria-label="Notificaciones"
+                        aria-label={unreadNotifications > 0 ? `Notificaciones, ${unreadNotifications} sin leer` : "Notificaciones"}
                     >
                         <Bell className="h-4 w-4" />
                     </button>

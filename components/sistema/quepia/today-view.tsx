@@ -1,153 +1,205 @@
 "use client"
 
-import { useMemo } from "react"
-import { CheckCircle2, Circle, Calendar } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
 import { cn } from "@/lib/sistema/utils"
-import { createClient } from "@/lib/sistema/supabase/client"
-import { compareTaskDeadlines, getTaskDeadlineDateKey } from "@/lib/sistema/task-deadlines"
+import { compareTaskDeadlines, compareTaskPriority, diffDateKeys, formatDateKey, getLocalDateKey, getTaskDeadlineDateKey } from "@/lib/sistema/task-deadlines"
+import { isReferenceColumn } from "@/lib/sistema/task-filters"
 import type { TaskWithProject } from "@/lib/sistema/hooks/useAllTasks"
-import { PRIORITY_COLORS } from "@/types/sistema"
+import type { SistemaUser } from "@/types/sistema"
+import { EmptyState, ListViewLayout, TaskList, TaskListRow } from "./task-list-row"
 
 interface TodayViewProps {
   tasks: TaskWithProject[]
-  loading: boolean
+  users: SistemaUser[]
+  userId?: string
   onTaskClick: (task: TaskWithProject) => void
-  onRefresh: () => void
+  onToggleComplete: (task: TaskWithProject) => void
+  onSchedule: (task: TaskWithProject, dateKey: string) => void
+  onAssign: (task: TaskWithProject, user: SistemaUser) => void
 }
 
-export function TodayView({ tasks, loading, onTaskClick, onRefresh }: TodayViewProps) {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const todayStr = today.toISOString().split("T")[0]
+const SCOPE_KEY = "quepia:sistema:today-scope"
+type Scope = "all" | "mine"
 
-  const { overdue, dueToday } = useMemo(() => {
-    const incomplete = tasks.filter(t => !t.completed)
+export function TodayView({ tasks, users, userId, onTaskClick, onToggleComplete, onSchedule, onAssign }: TodayViewProps) {
+  const todayStr = getLocalDateKey()
+  const [scope, setScope] = useState<Scope>("all")
+  const [showReference, setShowReference] = useState(false)
+  const [projectId, setProjectId] = useState("all")
+
+  useEffect(() => {
+    if (window.localStorage.getItem(SCOPE_KEY) === "mine") setScope("mine")
+  }, [])
+
+  const changeScope = (next: Scope) => {
+    setScope(next)
+    window.localStorage.setItem(SCOPE_KEY, next)
+  }
+
+  const { overdue, dueToday, undated } = useMemo(() => {
+    const open = tasks.filter((task) => !task.completed)
+    const mine = scope === "mine" ? open.filter((task) => task.assignee_id === userId) : open
     return {
-      overdue: incomplete.filter(t => {
-        const deadline = getTaskDeadlineDateKey(t)
-        return Boolean(deadline && deadline < todayStr)
-      }).sort(compareTaskDeadlines),
-      dueToday: incomplete.filter(t => getTaskDeadlineDateKey(t) === todayStr)
-        .sort((a, b) => {
-          const pOrder: Record<string, number> = { P1: 0, P2: 1, P3: 2, P4: 3 }
-          return (pOrder[a.priority] || 3) - (pOrder[b.priority] || 3)
-        }),
+      overdue: mine.filter((task) => (getTaskDeadlineDateKey(task) || "9999") < todayStr).sort(compareTaskDeadlines),
+      dueToday: mine.filter((task) => getTaskDeadlineDateKey(task) === todayStr).sort(compareTaskPriority),
+      undated: mine.filter((task) => !getTaskDeadlineDateKey(task)),
     }
-  }, [tasks, todayStr])
+  }, [scope, tasks, todayStr, userId])
 
-  const toggleComplete = async (e: React.MouseEvent, task: TaskWithProject) => {
-    e.stopPropagation()
-    const supabase = createClient()
-    await supabase
-      .from("sistema_tasks")
-      .update({
-        completed: !task.completed,
-        completed_at: !task.completed ? new Date().toISOString() : null,
-      })
-      .eq("id", task.id)
-    onRefresh()
-  }
+  const undatedProjects = useMemo(() => {
+    const counts = new Map<string, { nombre: string; count: number }>()
+    for (const task of undated) {
+      if (!showReference && isReferenceColumn(task.column?.nombre)) continue
+      const current = counts.get(task.project_id) || { nombre: task.project?.nombre || "Sin nombre", count: 0 }
+      counts.set(task.project_id, { ...current, count: current.count + 1 })
+    }
+    return Array.from(counts, ([id, value]) => ({ id, ...value })).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"))
+  }, [showReference, undated])
 
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr + "T12:00:00")
-    return date.toLocaleDateString("es-AR", { weekday: "short", day: "numeric", month: "short" })
-  }
+  // Si el cliente elegido se quedó sin tareas por ordenar, se vuelve a mostrar todo.
+  const activeProjectId = undatedProjects.some((project) => project.id === projectId) ? projectId : "all"
+  const referenceCount = undated.filter((task) => isReferenceColumn(task.column?.nombre)).length
+  const toOrganize = undated
+    .filter((task) => showReference || !isReferenceColumn(task.column?.nombre))
+    .filter((task) => activeProjectId === "all" || task.project_id === activeProjectId)
+    .sort((a, b) => compareTaskPriority(a, b) || b.updated_at.localeCompare(a.updated_at))
 
-  if (loading) {
-    return (
-      <div className="flex-1 flex items-center justify-center">
-        <div className="w-6 h-6 border-2 border-quepia-cyan border-t-transparent rounded-full animate-spin" />
-      </div>
-    )
-  }
-
-  const renderTask = (task: TaskWithProject, showDate = false) => {
-    const deadline = getTaskDeadlineDateKey(task)
-
-    return (
-      <div
-        key={task.id}
-        onClick={() => onTaskClick(task)}
-        className="flex min-h-12 w-full cursor-pointer items-center gap-3 border-b border-white/[0.04] px-4 py-3 text-left transition-all duration-200 hover:bg-white/[0.04] last:border-0"
-      >
-        <button
-          onClick={(e) => toggleComplete(e, task)}
-          className="shrink-0"
-        >
-          {task.completed ? (
-            <CheckCircle2 className="h-4.5 w-4.5 text-green-400" />
-          ) : (
-            <Circle className="h-4.5 w-4.5 text-white/20 hover:text-white/40" />
-          )}
-        </button>
-        <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: PRIORITY_COLORS[task.priority] }} />
-        <span className={cn("text-sm truncate flex-1", task.completed ? "text-white/30 line-through" : "text-white/80")}>
-          {task.titulo}
-        </span>
-        {task.project && (
-          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full shrink-0 bg-white/5 border border-white/5">
-            {task.project.logo_url ? (
-              <img src={task.project.logo_url} alt="" className="w-3 h-3 rounded-full object-cover" />
-            ) : (
-              <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: task.project.color }} />
-            )}
-            <span className="text-[10px] text-white/60">
-              {task.project.nombre}
-            </span>
-          </div>
-        )}
-        {showDate && deadline && (
-          <span className="text-[10px] text-red-400 shrink-0">{formatDate(deadline)}</span>
-        )}
-      </div>
-    )
-  }
-
-  const totalCount = overdue.length + dueToday.length
+  const controlClass = "h-10 rounded-lg border border-white/[0.08] bg-[#111] px-2 text-xs text-white/60 outline-none transition-colors hover:border-white/20 focus-visible:border-quepia-cyan"
 
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="max-w-3xl mx-auto py-6 px-4">
-        <div className="flex items-center gap-3 mb-6">
-          <Calendar className="h-5 w-5 text-quepia-cyan" />
-          <h2 className="text-lg font-semibold text-white">Hoy</h2>
-          <span className="text-sm text-white/30">
-            {today.toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" })}
-          </span>
+    <ListViewLayout
+      title="Hoy"
+      subtitle={formatDateKey(todayStr, { weekday: "long", day: "numeric", month: "long" })}
+      actions={
+        <div role="group" aria-label="De quién" className="flex rounded-lg border border-white/[0.08] p-0.5 text-xs">
+          {([["all", "Todo el equipo"], ["mine", "Mías"]] as const).map(([value, label]) => (
+            <button
+              key={value}
+              onClick={() => changeScope(value)}
+              aria-pressed={scope === value}
+              className={cn("min-h-9 rounded-md px-3 transition-colors", scope === value ? "bg-white/[0.1] text-white" : "text-white/50 hover:text-white")}
+            >
+              {label}
+            </button>
+          ))}
         </div>
+      }
+    >
+      {overdue.length > 0 && (
+        <TaskList
+          title="Vencidas"
+          items={overdue}
+          renderItem={(task) => {
+            const deadline = getTaskDeadlineDateKey(task)!
+            const days = diffDateKeys(deadline, todayStr)
+            return (
+              <TaskListRow
+                key={task.id}
+                task={task}
+                onOpen={onTaskClick}
+                onToggleComplete={onToggleComplete}
+                aside={<span className="text-red-400" title={formatDateKey(deadline, { day: "numeric", month: "long", year: "numeric" })}>{days === 1 ? "Ayer" : `Hace ${days} días`}</span>}
+              />
+            )
+          }}
+        />
+      )}
 
-        {totalCount === 0 ? (
-          <div className="text-center py-16">
-            <CheckCircle2 className="h-12 w-12 text-green-400/30 mx-auto mb-4" />
-            <p className="text-white/40 text-sm">No hay tareas para hoy</p>
-            <p className="text-white/20 text-xs mt-1">Todo al día</p>
-          </div>
-        ) : (
-          <div className="space-y-6">
-            {overdue.length > 0 && (
-              <div>
-                <h3 className="text-xs font-semibold text-red-400 uppercase tracking-wider mb-2 px-4">
-                  Vencidas ({overdue.length})
-                </h3>
-                <div className="bg-red-500/[0.04] border border-red-500/10 rounded-xl overflow-hidden">
-                  {overdue.map(task => renderTask(task, true))}
-                </div>
-              </div>
-            )}
+      {dueToday.length > 0 ? (
+        <TaskList
+          title="Para hoy"
+          items={dueToday}
+          renderItem={(task) => <TaskListRow key={task.id} task={task} onOpen={onTaskClick} onToggleComplete={onToggleComplete} />}
+        />
+      ) : (
+        <EmptyState>
+          {scope === "mine"
+            ? "No tenés tareas con fecha de hoy. En «Todo el equipo» están las que no tienen responsable."
+            : "Ninguna tarea vence hoy."}
+        </EmptyState>
+      )}
 
-            {dueToday.length > 0 && (
-              <div>
-                <h3 className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-2 px-4">
-                  Para hoy ({dueToday.length})
-                </h3>
-                <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl overflow-hidden">
-                  {dueToday.map(task => renderTask(task))}
-                </div>
+      {undated.length > 0 && (
+        <div>
+          <TaskList
+            title="Sin fecha, para ordenar"
+            headerAside={
+              <div className="flex flex-wrap items-center gap-2">
+                {undatedProjects.length > 1 && (
+                  <select aria-label="Cliente" value={activeProjectId} onChange={(event) => setProjectId(event.target.value)} className={controlClass}>
+                    <option value="all">Todos los clientes</option>
+                    {undatedProjects.map((project) => (
+                      <option key={project.id} value={project.id}>{project.nombre} ({project.count})</option>
+                    ))}
+                  </select>
+                )}
+                {referenceCount > 0 && (
+                  <label className="flex min-h-10 cursor-pointer items-center gap-2 text-xs text-white/50">
+                    <input type="checkbox" checked={showReference} onChange={(event) => setShowReference(event.target.checked)} className="h-4 w-4" />
+                    Incluir ideas y referencias ({referenceCount})
+                  </label>
+                )}
               </div>
+            }
+            items={toOrganize}
+            renderItem={(task) => (
+              <TaskListRow
+                key={task.id}
+                task={task}
+                onOpen={onTaskClick}
+                onToggleComplete={onToggleComplete}
+                controls={
+                  <div className="flex w-full shrink-0 items-center gap-1.5 pb-2 pl-11 sm:w-auto sm:p-0">
+                    <select
+                      aria-label={`Responsable de «${task.titulo}»`}
+                      value={task.assignee_id || ""}
+                      onChange={(event) => {
+                        const user = users.find((item) => item.id === event.target.value)
+                        if (user) onAssign(task, user)
+                      }}
+                      className={cn(controlClass, "w-32")}
+                    >
+                      <option value="" disabled>Responsable</option>
+                      {task.assignee_id && !users.some((user) => user.id === task.assignee_id) && (
+                        <option value={task.assignee_id}>{task.assignee?.nombre || "Asignada"}</option>
+                      )}
+                      {users.map((user) => <option key={user.id} value={user.id}>{user.nombre}</option>)}
+                    </select>
+                    <SchedulePicker task={task} onSchedule={onSchedule} className={controlClass} />
+                  </div>
+                }
+              />
             )}
-          </div>
-        )}
-      </div>
-    </div>
+          />
+          {toOrganize.length === 0 && <EmptyState>Todo lo que falta ordenar son ideas y referencias.</EmptyState>}
+        </div>
+      )}
+    </ListViewLayout>
+  )
+}
+
+/** Confirma con «Agendar» o Enter: al escribir una fecha a mano se pasa por valores a medio terminar. */
+function SchedulePicker({ task, onSchedule, className }: { task: TaskWithProject; onSchedule: (task: TaskWithProject, dateKey: string) => void; className: string }) {
+  const [value, setValue] = useState("")
+  const save = () => {
+    if (value && value >= "2020-01-01") onSchedule(task, value)
+  }
+
+  return (
+    <span className="flex items-center gap-1">
+      <input
+        type="date"
+        aria-label={`Fecha de «${task.titulo}»`}
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => event.key === "Enter" && save()}
+        className={cn(className, "w-32")}
+      />
+      {value && (
+        <button onClick={save} className="h-10 rounded-lg bg-quepia-cyan px-2.5 text-xs font-medium text-black hover:bg-quepia-cyan/90">
+          Agendar
+        </button>
+      )}
+    </span>
   )
 }

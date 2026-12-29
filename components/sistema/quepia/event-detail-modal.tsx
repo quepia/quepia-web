@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from "react"
 import { createClient } from "@/lib/sistema/supabase/client"
 import { buildEventTimestamp, formatDateKey, getEventDateKey, getEventTime, toTaskDeadlineTimestamp } from "@/lib/sistema/task-deadlines"
-import { getErrorMessage } from "@/lib/sistema/error-message"
+import { describeWriteError } from "@/lib/sistema/task-writes"
 import { useDialog } from "@/lib/sistema/hooks/useDialog"
 import { useToast } from "@/components/ui/toast-provider"
 import { useConfirm } from "@/components/ui/confirm-provider"
@@ -191,7 +191,7 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, use
             await fetchComments(event.id)
         } catch (err) {
             console.error("Error sending comment:", err)
-            toast({ title: "No se pudo enviar el comentario", description: getErrorMessage(err), variant: "error" })
+            toast({ title: "No se pudo enviar el comentario", description: describeWriteError(err), variant: "error" })
         } finally {
             setSendingComment(false)
         }
@@ -228,7 +228,7 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, use
             onUpdate()
         } catch (err) {
             console.error("Error updating event:", err)
-            toast({ title: "No se pudo guardar el evento", description: getErrorMessage(err), variant: "error" })
+            toast({ title: "No se pudo guardar el evento", description: describeWriteError(err), variant: "error" })
         } finally {
             setLoading(false)
         }
@@ -260,7 +260,7 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, use
             onUpdate()
         } catch (err) {
             console.error("Error deleting event:", err)
-            toast({ title: "No se pudo eliminar el evento", description: getErrorMessage(err), variant: "error" })
+            toast({ title: "No se pudo eliminar el evento", description: describeWriteError(err), variant: "error" })
         } finally {
             setLoading(false)
         }
@@ -337,7 +337,7 @@ export function EventDetailModal({ event, isOpen, onClose, onUpdate, userId, use
             onUpdate()
         } catch (err) {
             console.error("Error converting to task:", err)
-            toast({ title: "No se pudo convertir en tarea", description: getErrorMessage(err), variant: "error" })
+            toast({ title: "No se pudo convertir en tarea", description: describeWriteError(err), variant: "error" })
         } finally {
             setConverting(false)
         }

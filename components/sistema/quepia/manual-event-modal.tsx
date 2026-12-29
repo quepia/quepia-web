@@ -4,7 +4,7 @@ import React, { useState } from "react"
 import { X, Loader2 } from "lucide-react"
 import { useToast } from "@/components/ui/toast-provider"
 import { useDialog } from "@/lib/sistema/hooks/useDialog"
-import { getErrorMessage } from "@/lib/sistema/error-message"
+import { describeWriteError } from "@/lib/sistema/task-writes"
 import { buildEventTimestamp, getLocalDateKey } from "@/lib/sistema/task-deadlines"
 import { createClient } from "@/lib/sistema/supabase/client"
 import { EVENT_TYPE_LABELS, EVENT_TYPE_COLORS, type CalendarEventType } from "@/types/sistema"
@@ -92,7 +92,7 @@ export function ManualEventModal({
       onClose()
     } catch (err) {
       console.error("Error creating event:", err)
-      toast({ title: "No se pudo crear el evento", description: getErrorMessage(err), variant: "error" })
+      toast({ title: "No se pudo crear el evento", description: describeWriteError(err), variant: "error" })
     } finally {
       setLoading(false)
     }

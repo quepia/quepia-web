@@ -5,7 +5,6 @@ import { createPortal } from "react-dom"
 import { AlertTriangle, CheckCircle2, X } from "lucide-react"
 import { useDialog } from "@/lib/sistema/hooks/useDialog"
 import { cn } from "@/lib/sistema/utils"
-import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
 
 type ConfirmTone = "default" | "danger" | "success"
 
@@ -55,8 +54,6 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
         resolverRef.current = null
     }, [])
     const dialogRef = useDialog<HTMLDivElement>(state.open, () => close(false))
-
-    useEscapeLayer(state.open, () => close(false))
 
     const confirm = useCallback((options: ConfirmOptions) => {
         return new Promise<boolean>((resolve) => {
@@ -115,7 +112,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                         </div>
                         <div className="flex items-center justify-end gap-2">
                             <button
-                                data-autofocus
+                                data-autofocus={state.tone === "danger" ? true : undefined}
                                 onClick={() => close(false)}
                                 className="min-h-10 rounded-xl px-3 py-2 text-sm text-white/60 transition-colors hover:bg-white/10 hover:text-white"
                             >
@@ -123,7 +120,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                             </button>
                             <button
                                 onClick={() => close(true)}
-                                autoFocus
+                                data-autofocus={state.tone === "danger" ? undefined : true}
                                 className={cn(
                                     "min-h-10 rounded-xl px-3 py-2 text-sm font-semibold transition-colors",
                                     TONE_STYLES[state.tone || "default"]

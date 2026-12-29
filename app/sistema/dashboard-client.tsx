@@ -7,39 +7,17 @@ import { motion } from "framer-motion"
 import { AppSidebar } from "@/components/sistema/quepia/app-sidebar"
 import { TopHeader } from "@/components/sistema/quepia/top-header"
 import { useAuth, useProjects, useAllTasks, useAllCalendarEvents, useSistemaUsers, useProjectTemplates, useClientBrief, useNotifications } from "@/lib/sistema/hooks"
-import type { Task, ProjectWithChildren, ProjectIcon } from "@/types/sistema"
+import type { Task, ProjectWithChildren, ProjectIcon, SistemaUser } from "@/types/sistema"
 import type { TaskWithProject } from "@/lib/sistema/hooks/useAllTasks"
 import type { SistemaNotification } from "@/lib/sistema/hooks/useNotifications"
 import { Loader2 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
-import { getTaskDeadlineDateKey } from "@/lib/sistema/task-deadlines"
+import { getLocalDateKey, getTaskDeadlineDateKey, shiftDateKey, toTaskDeadlineTimestamp, formatRelativeDateKey } from "@/lib/sistema/task-deadlines"
+import { notifyTaskAssignment } from "@/lib/sistema/actions/notifications"
+import { resolveDashboardRoute, VIEW_LABELS } from "@/lib/sistema/navigation"
+import { flattenWorkProjects } from "@/lib/sistema/project-tree"
+import { useToast } from "@/components/ui/toast-provider"
 import type { ProjectWorkspaceSection } from "@/components/sistema/quepia/project-workspace-header"
-
-const GLOBAL_VIEWS = new Set([
-    "dashboard",
-    "today",
-    "upcoming",
-    "completed",
-    "search",
-    "inbox",
-    "filters",
-    "calendar",
-    "workload",
-    "portfolio",
-    "proposals",
-    "crm",
-    "docs",
-    "admin-users",
-    "admin-projects",
-    "admin-services",
-    "admin-config",
-    "admin-team",
-    "accounting",
-    "efemerides",
-    "social",
-    "publications",
-    "monthly-backups",
-])
 
 const TASK_VIEWS = new Set([
     "dashboard",
@@ -47,7 +25,6 @@ const TASK_VIEWS = new Set([
     "upcoming",
     "completed",
     "search",
-    "filters",
     "inbox",
     "workload",
     "calendar",
@@ -58,40 +35,6 @@ const EVENT_VIEWS = new Set(["dashboard", "calendar"])
 
 const SIDEBAR_COLLAPSED_KEY = "quepia:sistema:sidebar-collapsed"
 
-const ADMIN_VIEWS = new Set([
-    "admin-users",
-    "admin-projects",
-    "admin-services",
-    "admin-config",
-    "admin-team",
-    "accounting",
-    "crm",
-    "proposals",
-    "efemerides",
-    "social",
-    "publications",
-    "monthly-backups",
-])
-
-const VIEW_LABELS: Record<string, string> = {
-    dashboard: "Dashboard",
-    today: "Hoy",
-    upcoming: "Próximo",
-    completed: "Completado",
-    search: "Buscar",
-    inbox: "Inbox",
-    filters: "Filtros",
-    calendar: "Calendario",
-    workload: "Carga de trabajo",
-    portfolio: "Portafolios",
-    proposals: "Propuestas",
-    crm: "CRM",
-    efemerides: "Efemérides",
-    social: "Gestión social",
-    publications: "Publicaciones",
-    "monthly-backups": "Backups mensuales",
-}
-
 const DOCS_SECTION_BY_VIEW: Record<string, string> = {
     dashboard: "tabs-principales",
     search: "tabs-principales",
@@ -100,7 +43,6 @@ const DOCS_SECTION_BY_VIEW: Record<string, string> = {
     upcoming: "tabs-principales",
     calendar: "tabs-principales",
     workload: "tabs-principales",
-    filters: "tabs-principales",
     completed: "tabs-principales",
     portfolio: "tabs-principales",
     crm: "tabs-admin",
@@ -257,23 +199,6 @@ const LogoPicker = dynamic(
     { loading: () => null }
 )
 
-
-function flattenHashProjects(projects: ProjectWithChildren[]): { id: string; nombre: string; color: string }[] {
-    const result: { id: string; nombre: string; color: string }[] = []
-    const walk = (list: ProjectWithChildren[]) => {
-        for (const p of list) {
-            if (p.icon !== "folder") {
-                result.push({ id: p.id, nombre: p.nombre, color: p.color })
-            }
-            if (p.children && p.children.length > 0) {
-                walk(p.children)
-            }
-        }
-    }
-    walk(projects)
-    return result
-}
-
 type ProjectVisitStore = {
     counts: Record<string, number>
     lastVisited?: string
@@ -319,13 +244,6 @@ function getMostVisitedProjectId(counts: Record<string, number>) {
 
 const NEW_PROJECT_COLORS = ["#dc4a3e", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#8b5cf6", "#ec4899"] as const
 
-function formatLocalDateKey(date: Date) {
-    const year = date.getFullYear()
-    const month = String(date.getMonth() + 1).padStart(2, "0")
-    const day = String(date.getDate()).padStart(2, "0")
-    return `${year}-${month}-${day}`
-}
-
 export default function DashboardPage({
     showMcpSetup = false,
 }: {
@@ -333,19 +251,20 @@ export default function DashboardPage({
 }) {
     const router = useRouter()
     const searchParams = useSearchParams()
-    const initialProjectId = searchParams.get("project")
-    const initialView = initialProjectId ? "project" : searchParams.get("view") || "dashboard"
+    const { toast } = useToast()
     const { user, sistemaUser, loading: authLoading, isAuthenticated, tablesExist, signOut, authError, retryAuth } = useAuth()
 
-    const [activeView, setActiveView] = useState(initialView)
-    const [calendarDate, setCalendarDate] = useState(() => new Date())
-    const [activeProjectId, setActiveProjectId] = useState<string | null>(initialProjectId)
-    const [projectWorkspaceSection, setProjectWorkspaceSection] = useState<ProjectWorkspaceSection>(
-        searchParams.get("section") === "intelligence" ? "intelligence" : "production"
-    )
+    const isAdmin = sistemaUser?.role === "admin"
+    const {
+        view: activeView,
+        projectId: activeProjectId,
+        section: projectWorkspaceSection,
+        taskId: selectedTaskId,
+        denied: isViewDenied,
+    } = useMemo(() => resolveDashboardRoute(new URLSearchParams(searchParams.toString()), isAdmin), [isAdmin, searchParams])
+    // Mediodía del día de Córdoba, para que el mes sea el correcto en cualquier zona.
+    const [calendarDate, setCalendarDate] = useState(() => new Date(`${getLocalDateKey()}T12:00:00`))
     const [mostVisitedProjectId, setMostVisitedProjectId] = useState<string | null>(null)
-    const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
-    const [isModalOpen, setIsModalOpen] = useState(false)
     const kanbanRefreshRef = useRef<(() => void) | null>(null)
 
     const [theme, setTheme] = useState<"light" | "dark">("dark")
@@ -376,52 +295,43 @@ export default function DashboardPage({
     const sidebarPrefHydrated = useRef(false)
     const [newProjectIcon, setNewProjectIcon] = useState<ProjectIcon | null>(null)
 
-    const isAdmin = sistemaUser?.role === "admin"
-    const shouldLoadAllTasks = TASK_VIEWS.has(activeView)
+    const isTaskView = TASK_VIEWS.has(activeView)
     const shouldLoadAllEvents = EVENT_VIEWS.has(activeView)
-    const shouldLoadSistemaUsers = activeView === "workload" || (activeView === "admin-users" && isAdmin)
+    const shouldLoadSistemaUsers = activeView === "workload" || activeView === "today" || (activeView === "admin-users" && isAdmin)
     const shouldLoadTemplates = showNewProjectModal
     const briefingProjectId = showBriefingForm ? activeProjectId : null
     const eventWindow = useMemo(() => {
+        // El margen alcanza a los eventos con hora: las 21 de Córdoba del último
+        // día ya son el día siguiente en UTC. La vista descarta lo que sobra.
+        const toWindow = (from: string, to: string) => ({
+            from: `${from}T00:00:00.000Z`,
+            to: `${shiftDateKey(to, 1)}T03:00:00.000Z`,
+        })
+
         if (activeView === "calendar") {
-            const start = new Date(calendarDate.getFullYear(), calendarDate.getMonth(), 1)
-            const end = new Date(calendarDate.getFullYear(), calendarDate.getMonth() + 1, 0)
-            return {
-                from: `${formatLocalDateKey(start)}T00:00:00.000Z`,
-                to: `${formatLocalDateKey(end)}T23:59:59.999Z`,
-            }
+            const month = `${calendarDate.getFullYear()}-${String(calendarDate.getMonth() + 1).padStart(2, "0")}`
+            const lastDay = new Date(calendarDate.getFullYear(), calendarDate.getMonth() + 1, 0).getDate()
+            return toWindow(`${month}-01`, `${month}-${lastDay}`)
         }
         if (activeView !== "dashboard") return null
 
-        const start = new Date()
-        start.setHours(0, 0, 0, 0)
-
-        const end = new Date(start)
-        end.setDate(end.getDate() + 7)
-        end.setHours(23, 59, 59, 999)
-
-        return {
-            from: `${formatLocalDateKey(start)}T00:00:00.000Z`,
-            to: `${formatLocalDateKey(end)}T23:59:59.999Z`,
-        }
+        const today = getLocalDateKey()
+        return toWindow(today, shiftDateKey(today, 7))
     }, [activeView, calendarDate])
 
     const { projects, deleteProject, createProject, updateProject, refresh: refreshProjects, loading: projectsLoading } = useProjects(user?.id)
-    const { tasks: allTasks, loading: allTasksLoading, refresh: refreshAllTasks } = useAllTasks(user?.id, {
-        enabled: shouldLoadAllTasks,
-        from: activeView === "calendar" ? eventWindow?.from : undefined,
-        to: activeView === "calendar" ? eventWindow?.to : undefined,
-    })
+    const { tasks: allTasks, loading: allTasksLoading, error: allTasksError, refresh: refreshAllTasks, updateTask } = useAllTasks(user?.id)
+    const calendarMonth = `${calendarDate.getFullYear()}-${String(calendarDate.getMonth() + 1).padStart(2, "0")}`
     const calendarTaskIds = useMemo(() => allTasks
-        .filter((task) => !task.completed && getTaskDeadlineDateKey(task))
+        .filter((task) => !task.completed && getTaskDeadlineDateKey(task)?.startsWith(calendarMonth))
         .slice()
         .sort((first, second) => {
             const byDate = (getTaskDeadlineDateKey(first) || "").localeCompare(getTaskDeadlineDateKey(second) || "")
             if (byDate !== 0) return byDate
             return first.created_at.localeCompare(second.created_at)
         })
-        .map((task) => task.id), [allTasks])
-    const { events: allEvents, loading: allEventsLoading, refresh: refreshAllEvents } = useAllCalendarEvents(user?.id, {
+        .map((task) => task.id), [allTasks, calendarMonth])
+    const { events: allEvents, loading: allEventsLoading, error: allEventsError, refresh: refreshAllEvents } = useAllCalendarEvents(user?.id, {
         enabled: shouldLoadAllEvents,
         from: eventWindow?.from,
         to: eventWindow?.to,
@@ -432,6 +342,8 @@ export default function DashboardPage({
     const {
         notifications,
         loading: notificationsLoading,
+        error: notificationsError,
+        refresh: refreshNotifications,
         unreadCount: unreadNotificationsCount,
         markAsRead,
         markAllAsRead,
@@ -453,20 +365,19 @@ export default function DashboardPage({
 
     const activeProject = activeProjectId ? projectById.get(activeProjectId) ?? null : null
     const membersProject = membersProjectId ? projectById.get(membersProjectId) ?? null : null
-    const hashProjects = useMemo(() => flattenHashProjects(projects), [projects])
-    const workloadUsers = useMemo(() => sistemaUsers, [sistemaUsers])
-    const isProjectView = useMemo(
-        () => activeProjectId !== null && !GLOBAL_VIEWS.has(activeView),
-        [activeProjectId, activeView]
+    const hashProjects = useMemo(() => flattenWorkProjects(projects), [projects])
+    const teamUsers = useMemo(
+        () => sistemaUsers.filter((person) => person.is_authorized !== false && person.is_active !== false && !person.deleted_at),
+        [sistemaUsers]
     )
+    const isProjectView = activeView === "project"
     const breadcrumb = useMemo(() => {
-        if (isProjectView && activeProject) {
-            return projectWorkspaceSection === "intelligence"
-                ? ["Quepia", activeProject.nombre, "Inteligencia"]
-                : ["Quepia", activeProject.nombre]
+        if (activeView === "project") {
+            const projectName = activeProject?.nombre || "Proyecto"
+            return projectWorkspaceSection === "intelligence" ? [projectName, "Inteligencia"] : [projectName]
         }
-        return ["Quepia", VIEW_LABELS[activeView] || "Dashboard"]
-    }, [isProjectView, activeProject, activeView, projectWorkspaceSection])
+        return [VIEW_LABELS[activeView]]
+    }, [activeProject, activeView, projectWorkspaceSection])
 
     const projectVisitsKey = user?.id ? `quepia:projectVisits:${user.id}` : null
 
@@ -521,108 +432,123 @@ export default function DashboardPage({
         setMostVisitedProjectId(getMostVisitedProjectId(stored.counts))
     }, [activeProjectId, projectVisitsKey])
 
-    useEffect(() => {
-        if (!sistemaUser) return
-        if (ADMIN_VIEWS.has(activeView) && sistemaUser.role !== "admin") {
-            setActiveView("dashboard")
-            setActiveProjectId(null)
-        }
-    }, [activeView, sistemaUser])
-
     const updateDashboardUrl = useCallback((mutate: (params: URLSearchParams) => void) => {
         const url = new URL(window.location.href)
         mutate(url.searchParams)
+        if (url.href === window.location.href) return
         window.history.pushState({}, "", url)
     }, [])
 
-    const handleTaskClick = useCallback((task: Task | TaskWithProject) => {
-        setSelectedTaskId(task.id)
-        setIsModalOpen(true)
-        updateDashboardUrl((params) => {
-            params.set("taskId", task.id)
-            if (activeProjectId) {
-                params.set("project", activeProjectId)
-                params.delete("view")
-                params.delete("docs")
-                return
-            }
-            params.delete("project")
-            params.set("view", activeView)
-            if (activeView !== "docs") {
-                params.delete("docs")
-            }
-        })
-    }, [activeProjectId, activeView, updateDashboardUrl])
-
-    // Sync project/view state with URL if it changes externally or initially
     useEffect(() => {
-        const projectId = searchParams.get("project")
-        const view = searchParams.get("view")
-        if (projectId) {
-            const nextSection = searchParams.get("section") === "intelligence" ? "intelligence" : "production"
-            if (projectId !== activeProjectId) {
-                setActiveProjectId(projectId)
-            }
-            if (activeView !== "project") {
-                setActiveView("project")
-            }
-            setProjectWorkspaceSection((current) => current === nextSection ? current : nextSection)
+        if (!sistemaUser || !isViewDenied) return
+        const url = new URL(window.location.href)
+        url.searchParams.set("view", "dashboard")
+        window.history.replaceState({}, "", url)
+        toast({ title: "Esa sección es solo para administradores", variant: "warning" })
+    }, [isViewDenied, sistemaUser, toast])
+
+    const openTask = useCallback((taskId: string) => {
+        updateDashboardUrl((params) => params.set("taskId", taskId))
+    }, [updateDashboardUrl])
+
+    // Lo que se cambió en un tablero tiene que verse al volver a las listas.
+    const isFirstTaskView = useRef(true)
+    useEffect(() => {
+        if (isFirstTaskView.current) {
+            isFirstTaskView.current = false
             return
         }
-        if (activeProjectId !== null) {
-            setActiveProjectId(null)
-        }
-        const nextView = view || "dashboard"
-        if (nextView !== activeView) {
-            setActiveView(nextView)
-        }
-    }, [activeProjectId, activeView, searchParams])
+        if (isTaskView) void refreshAllTasks()
+    }, [activeView, isTaskView, refreshAllTasks])
 
-    useEffect(() => {
-        const taskId = searchParams.get("taskId")
-        if (taskId) {
-            setSelectedTaskId(taskId)
-            setIsModalOpen(true)
+    const saveTaskCompleted = useCallback(async function save(task: TaskWithProject, completed: boolean, canUndo = true) {
+        const failure = await updateTask(task.id, { completed })
+        if (failure) {
+            toast({
+                title: completed ? "No se pudo completar la tarea" : "No se pudo reabrir la tarea",
+                description: `«${task.titulo}» quedó como estaba. ${failure}`,
+                variant: "error",
+                action: { label: "Reintentar", onClick: () => void save(task, completed, canUndo) },
+            })
             return
         }
+        if (canUndo) {
+            toast({
+                title: completed ? "Tarea completada" : "Tarea reabierta",
+                description: task.titulo,
+                variant: "success",
+                action: { label: "Deshacer", onClick: () => void save(task, !completed, false) },
+            })
+        }
+    }, [toast, updateTask])
 
-        setIsModalOpen(false)
-        setSelectedTaskId(null)
-    }, [searchParams])
+    const handleToggleComplete = useCallback((task: TaskWithProject) => {
+        void saveTaskCompleted(task, !task.completed)
+    }, [saveTaskCompleted])
+
+    const handleScheduleTask = useCallback(async function schedule(task: TaskWithProject, dateKey: string) {
+        const failure = await updateTask(task.id, { deadline: toTaskDeadlineTimestamp(dateKey), due_date: dateKey })
+        if (failure) {
+            toast({
+                title: "No se pudo agendar la tarea",
+                description: `«${task.titulo}» sigue sin fecha. ${failure}`,
+                variant: "error",
+                action: { label: "Reintentar", onClick: () => void schedule(task, dateKey) },
+            })
+            return
+        }
+        toast({ title: `Agendada: ${formatRelativeDateKey(dateKey)}`, description: task.titulo, variant: "success" })
+    }, [toast, updateTask])
+
+    const handleAssignTask = useCallback(async function assign(task: TaskWithProject, person: SistemaUser) {
+        const failure = await updateTask(
+            task.id,
+            { assignee_id: person.id },
+            { assignee: { id: person.id, nombre: person.nombre, avatar_url: person.avatar_url } }
+        )
+        if (failure) {
+            toast({
+                title: "No se pudo asignar la tarea",
+                description: `«${task.titulo}» quedó como estaba. ${failure}`,
+                variant: "error",
+                action: { label: "Reintentar", onClick: () => void assign(task, person) },
+            })
+            return
+        }
+        toast({ title: `Asignada a ${person.nombre}`, description: task.titulo, variant: "success" })
+        if (user?.id && user.id !== person.id) {
+            void notifyTaskAssignment({
+                userId: person.id,
+                actorId: user.id,
+                taskId: task.id,
+                taskTitle: task.titulo,
+                projectId: task.project_id,
+                projectName: task.project?.nombre,
+                source: "app",
+            })
+        }
+    }, [toast, updateTask, user?.id])
+
+    const handleTaskClick = useCallback((task: Task | TaskWithProject) => openTask(task.id), [openTask])
 
     const handleViewChange = useCallback((view: string) => {
-        if (ADMIN_VIEWS.has(view) && sistemaUser && sistemaUser.role !== "admin") {
-            setActiveView("dashboard")
-            setActiveProjectId(null)
-            return
-        }
-        if (view === activeView && activeProjectId === null) {
-            return
-        }
-        setActiveView(view)
-        setActiveProjectId(null)
-        setProjectWorkspaceSection("production")
         updateDashboardUrl((params) => {
             params.set("view", view)
             params.delete("project")
+            params.delete("projectId")
+            params.delete("assetId")
             params.delete("section")
+            params.delete("taskId")
             if (view !== "docs") {
                 params.delete("docs")
             }
         })
-    }, [activeProjectId, activeView, sistemaUser, updateDashboardUrl])
+    }, [updateDashboardUrl])
 
     const handleDeleteProject = async (projectId: string) => {
         await deleteProject(projectId)
         if (activeProjectId === projectId) {
-            setActiveProjectId(null)
-            setActiveView("dashboard")
-            updateDashboardUrl((params) => {
-                params.delete("project")
-                params.set("view", "dashboard")
-                params.delete("docs")
-                params.delete("section")
-            })
+            handleViewChange("dashboard")
         }
     }
 
@@ -662,11 +588,11 @@ export default function DashboardPage({
     }, [resetNewProjectForm])
 
     const handleProjectOpen = useCallback((projectId: string) => {
-        setActiveProjectId(projectId)
-        setActiveView("project")
-        setProjectWorkspaceSection("production")
         updateDashboardUrl((params) => {
             params.set("project", projectId)
+            params.delete("projectId")
+            params.delete("assetId")
+            params.delete("taskId")
             params.delete("view")
             params.delete("docs")
             params.delete("section")
@@ -675,7 +601,6 @@ export default function DashboardPage({
 
     const handleProjectWorkspaceSectionChange = useCallback((section: ProjectWorkspaceSection) => {
         if (!activeProjectId) return
-        setProjectWorkspaceSection(section)
         updateDashboardUrl((params) => {
             params.set("project", activeProjectId)
             params.delete("view")
@@ -728,8 +653,9 @@ export default function DashboardPage({
 
     const openNotificationsPanel = useCallback(() => {
         setShowNotificationsPanel(true)
+        void refreshNotifications()
         closeMobileSidebar()
-    }, [closeMobileSidebar])
+    }, [closeMobileSidebar, refreshNotifications])
 
     const closeNotificationsPanel = useCallback(() => {
         setShowNotificationsPanel(false)
@@ -738,18 +664,6 @@ export default function DashboardPage({
     const openSearchView = useCallback(() => {
         handleViewChange("search")
     }, [handleViewChange])
-
-    const openInboxView = useCallback(() => {
-        handleViewChange("inbox")
-    }, [handleViewChange])
-
-    const openInsightsView = useCallback(() => {
-        if (isProjectView && activeProjectId) {
-            handleProjectWorkspaceSectionChange("intelligence")
-            return
-        }
-        handleViewChange("dashboard")
-    }, [activeProjectId, handleProjectWorkspaceSectionChange, handleViewChange, isProjectView])
 
     const openShareDialog = useCallback(() => {
         if (!activeProjectId) return
@@ -775,29 +689,35 @@ export default function DashboardPage({
 
     const handleOpenDocsForCurrentContext = useCallback(() => {
         const targetSection = isProjectView ? "proyectos" : (DOCS_SECTION_BY_VIEW[activeView] || "inicio")
-        setActiveView("docs")
-        setActiveProjectId(null)
         updateDashboardUrl((params) => {
             params.set("view", "docs")
             params.set("docs", targetSection)
+            params.delete("taskId")
+            params.delete("projectId")
+            params.delete("assetId")
             params.delete("project")
             params.delete("section")
         })
     }, [activeView, isProjectView, updateDashboardUrl])
 
     const handleNotificationClick = useCallback((notification: SistemaNotification) => {
-        if (notification.link) {
-            if (notification.link.startsWith("http://") || notification.link.startsWith("https://")) {
-                window.location.href = notification.link
-            } else {
-                const normalizedPath = notification.link.startsWith("/") ? notification.link : `/${notification.link}`
-                router.push(normalizedPath)
-            }
-        } else {
-            handleViewChange("inbox")
-        }
         setShowNotificationsPanel(false)
-    }, [handleViewChange, router])
+        if (!notification.link) return
+
+        const target = new URL(notification.link, window.location.origin)
+        if (target.origin !== window.location.origin || target.pathname !== "/sistema") {
+            window.location.href = target.href
+            return
+        }
+
+        // Una tarea se abre encima de lo que estabas mirando, sin sacarte de ahí.
+        const taskId = target.searchParams.get("taskId")
+        if (taskId) {
+            openTask(taskId)
+            return
+        }
+        router.push(`${target.pathname}${target.search}`)
+    }, [openTask, router])
 
     const handleCreateProject = async () => {
         if (!newProjectName.trim() || !user?.id) return
@@ -846,13 +766,9 @@ export default function DashboardPage({
         setCreatingProject(false)
     }
 
-    const handleCloseModal = () => {
-        setIsModalOpen(false)
-        setSelectedTaskId(null)
-        updateDashboardUrl((params) => {
-            params.delete("taskId")
-        })
-    }
+    const handleCloseModal = useCallback(() => {
+        updateDashboardUrl((params) => params.delete("taskId"))
+    }, [updateDashboardUrl])
 
     const handleModalUpdate = useCallback(() => {
         // Silently refresh the kanban board data (no remounting)
@@ -897,53 +813,36 @@ export default function DashboardPage({
                 return (
                     <TodayView
                         tasks={allTasks}
-                        loading={allTasksLoading}
+                        users={teamUsers}
+                        userId={user?.id}
                         onTaskClick={handleTaskClick}
-                        onRefresh={refreshAllTasks}
+                        onToggleComplete={handleToggleComplete}
+                        onSchedule={handleScheduleTask}
+                        onAssign={handleAssignTask}
                     />
                 )
             case "upcoming":
-                return (
-                    <UpcomingView
-                        tasks={allTasks}
-                        loading={allTasksLoading}
-                        onTaskClick={handleTaskClick}
-                        onRefresh={refreshAllTasks}
-                    />
-                )
+                return <UpcomingView tasks={allTasks} onTaskClick={handleTaskClick} onToggleComplete={handleToggleComplete} />
             case "completed":
-                return (
-                    <CompletedView
-                        tasks={allTasks}
-                        loading={allTasksLoading}
-                        onTaskClick={handleTaskClick}
-                        onRefresh={refreshAllTasks}
-                    />
-                )
+                return <CompletedView tasks={allTasks} onTaskClick={handleTaskClick} onToggleComplete={handleToggleComplete} />
             case "search":
-            case "filters":
                 return (
                     <SearchView
                         tasks={allTasks}
-                        loading={allTasksLoading}
+                        projects={hashProjects}
                         onTaskClick={handleTaskClick}
-                        onRefresh={refreshAllTasks}
+                        onToggleComplete={handleToggleComplete}
+                        onProjectOpen={handleProjectOpen}
                     />
                 )
             case "inbox":
-                return (
-                    <InboxView
-                        tasks={allTasks}
-                        loading={allTasksLoading}
-                        onTaskClick={handleTaskClick}
-                    />
-                )
+                return <InboxView tasks={allTasks} onTaskClick={handleTaskClick} />
             case "workload":
                 return (
                     <WorkloadView
                         tasks={allTasks}
-                        users={workloadUsers}
-                        loading={allTasksLoading || sistemaUsersLoading}
+                        users={teamUsers}
+                        loading={sistemaUsersLoading && teamUsers.length === 0}
                         onTaskClick={handleTaskClick}
                     />
                 )
@@ -974,13 +873,18 @@ export default function DashboardPage({
                         tasks={allTasks}
                         events={allEvents}
                         loading={allEventsLoading}
+                        error={allEventsError}
                         tasksLoading={allTasksLoading}
                         currentDate={calendarDate}
                         onCurrentDateChange={setCalendarDate}
                         onTaskClick={handleTaskClick}
                         userId={user?.id}
+                        userName={sistemaUser?.nombre}
                         projects={hashProjects}
-                        onRefresh={refreshAllEvents}
+                        onRefresh={() => {
+                            void refreshAllEvents()
+                            void refreshAllTasks()
+                        }}
                     />
                 )
             case "portfolio":
@@ -988,7 +892,7 @@ export default function DashboardPage({
                     <PortfolioView
                         projects={projects}
                         tasks={allTasks}
-                        loading={allTasksLoading || projectsLoading}
+                        loading={projectsLoading && projects.length === 0}
                         onProjectClick={handleProjectOpen}
                     />
                 )
@@ -1021,7 +925,6 @@ export default function DashboardPage({
                     <DashboardOverview
                         tasks={allTasks}
                         events={allEvents}
-                        loading={allTasksLoading}
                         eventsLoading={allEventsLoading}
                         onTaskClick={handleTaskClick}
                         onViewChange={handleViewChange}
@@ -1038,12 +941,16 @@ export default function DashboardPage({
         activeProjectId,
         activeView,
         allEvents,
+        allEventsError,
         allEventsLoading,
         allTasks,
         allTasksLoading,
         calendarDate,
+        handleAssignTask,
         handleProjectOpen,
+        handleScheduleTask,
         handleTaskClick,
+        handleToggleComplete,
         handleViewChange,
         hashProjects,
         isAdmin,
@@ -1055,12 +962,13 @@ export default function DashboardPage({
         refreshAllEvents,
         refreshAllTasks,
         refreshUsers,
+        sistemaUser?.nombre,
         sistemaUser?.role,
         sistemaUsers,
         sistemaUsersLoading,
         showMcpSetup,
+        teamUsers,
         user?.id,
-        workloadUsers,
         handleProjectWorkspaceSectionChange,
     ])
 
@@ -1378,6 +1286,8 @@ export default function DashboardPage({
                     onClose={closeNotificationsPanel}
                     notifications={notifications}
                     loading={notificationsLoading}
+                    error={notificationsError}
+                    onRetry={() => void refreshNotifications()}
                     unreadCount={unreadNotificationsCount}
                     onMarkAsRead={markAsRead}
                     onMarkAllAsRead={markAllAsRead}
@@ -1623,27 +1533,38 @@ export default function DashboardPage({
                     onOpenBriefing={isProjectView ? openBriefingForm : undefined}
                     onOpenDocs={handleOpenDocsForCurrentContext}
                     onOpenSearch={openSearchView}
-                    onOpenShare={openShareDialog}
-                    onOpenInsights={openInsightsView}
-                    onOpenInbox={openInboxView}
+                    onOpenShare={activeProjectId ? openShareDialog : undefined}
+                    onOpenHome={() => handleViewChange("dashboard")}
+                    onOpenProject={activeProjectId ? () => handleProjectOpen(activeProjectId) : undefined}
                     onOpenNotifications={openNotificationsPanel}
                     onOpenSettings={handleOpenSettings}
                     onMenuClick={openMobileSidebar}
                     theme={theme}
                     onToggleTheme={toggleTheme}
-                    canShare={Boolean(activeProjectId)}
                     unreadNotifications={unreadNotificationsCount}
                 />
 
                 {/* Content Area */}
-                {content}
+                {isTaskView && allTasksError && allTasks.length > 0 && (
+                    <div role="alert" className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-2 text-xs text-white/70">
+                        <span>Estás viendo las tareas de la última carga: no se pudieron actualizar. {allTasksError}</span>
+                        <button onClick={() => void refreshAllTasks()} className="min-h-9 shrink-0 rounded-md px-2 text-quepia-cyan hover:bg-white/[0.06]">Reintentar</button>
+                    </div>
+                )}
+                {!isTaskView || allTasks.length > 0 || (!allTasksLoading && !allTasksError) ? content
+                    : allTasksError ? (
+                        <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-sm text-white/60">
+                            <p>No se pudieron cargar las tareas. {allTasksError}</p>
+                            <button onClick={() => void refreshAllTasks()} className="min-h-10 rounded-lg border border-white/[0.12] px-4 text-white/80 hover:bg-white/[0.06]">Reintentar</button>
+                        </div>
+                    ) : <ViewFallback />}
             </div>
 
             {/* Task Detail Modal */}
-            {isModalOpen && selectedTaskId && (
+            {selectedTaskId && (
                 <TaskDetailModal
                     taskId={selectedTaskId}
-                    isOpen={isModalOpen}
+                    isOpen
                     onClose={handleCloseModal}
                     onUpdate={handleModalUpdate}
                     userId={user?.id}

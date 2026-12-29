@@ -1,258 +1,135 @@
 "use client"
 
-import { useState, useMemo } from "react"
-import { Search, CheckCircle2, Circle, Filter, X } from "lucide-react"
+import { useDeferredValue, useMemo, useState } from "react"
+import { Search, X } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
-import { createClient } from "@/lib/sistema/supabase/client"
-import { getTaskDeadlineDateKey } from "@/lib/sistema/task-deadlines"
+import { formatDateKey, getLocalDateKey, getTaskDeadlineDateKey, isTaskDeadlineOverdue } from "@/lib/sistema/task-deadlines"
+import { EMPTY_TASK_FILTERS, filterTasks, normalizeText, type TaskFilters } from "@/lib/sistema/task-filters"
 import type { TaskWithProject } from "@/lib/sistema/hooks/useAllTasks"
-import { PRIORITY_COLORS, PRIORITY_LABELS, type Priority } from "@/types/sistema"
+import { PRIORITY_LABELS, type ProjectWithChildren } from "@/types/sistema"
+import { EmptyState, ListViewLayout, TaskList, TaskListRow } from "./task-list-row"
 
 interface SearchViewProps {
   tasks: TaskWithProject[]
-  loading: boolean
+  projects: ProjectWithChildren[]
   onTaskClick: (task: TaskWithProject) => void
-  onRefresh: () => void
+  onToggleComplete: (task: TaskWithProject) => void
+  onProjectOpen: (projectId: string) => void
 }
 
-export function SearchView({ tasks, loading, onTaskClick, onRefresh }: SearchViewProps) {
-  const [query, setQuery] = useState("")
-  const [filterPriority, setFilterPriority] = useState<Priority | "all">("all")
-  const [filterStatus, setFilterStatus] = useState<"all" | "pending" | "completed">("all")
-  const [filterProject, setFilterProject] = useState<string>("all")
-  const [showFilters, setShowFilters] = useState(false)
+export function SearchView({ tasks, projects, onTaskClick, onToggleComplete, onProjectOpen }: SearchViewProps) {
+  const [filters, setFilters] = useState<TaskFilters>(EMPTY_TASK_FILTERS)
+  const deferredFilters = useDeferredValue(filters)
+  const todayStr = getLocalDateKey()
+  const setFilter = <K extends keyof TaskFilters>(key: K, value: TaskFilters[K]) =>
+    setFilters((current) => ({ ...current, [key]: value }))
 
-  const projects = useMemo(() => {
-    const map = new Map<string, { id: string; nombre: string; color: string }>()
-    for (const t of tasks) {
-      if (t.project) map.set(t.project.id, t.project)
+  const assignees = useMemo(() => {
+    const byId = new Map<string, string>()
+    for (const task of tasks) {
+      if (task.assignee) byId.set(task.assignee.id, task.assignee.nombre)
     }
-    return Array.from(map.values())
+    return Array.from(byId, ([id, nombre]) => ({ id, nombre })).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"))
   }, [tasks])
 
-  const results = useMemo(() => {
-    let filtered = tasks
+  const results = useMemo(() => filterTasks(tasks, deferredFilters), [deferredFilters, tasks])
 
-    if (query.trim()) {
-      const q = query.toLowerCase()
-      filtered = filtered.filter(
-        t =>
-          t.titulo.toLowerCase().includes(q) ||
-          t.descripcion?.toLowerCase().includes(q) ||
-          t.labels.some(l => l.toLowerCase().includes(q))
-      )
-    }
+  const matchingProjects = useMemo(() => {
+    const words = normalizeText(deferredFilters.query).split(/\s+/).filter(Boolean)
+    if (words.length === 0) return []
+    return projects.filter((project) => words.every((word) => normalizeText(project.nombre).includes(word))).slice(0, 5)
+  }, [deferredFilters.query, projects])
 
-    if (filterPriority !== "all") {
-      filtered = filtered.filter(t => t.priority === filterPriority)
-    }
-
-    if (filterStatus === "pending") {
-      filtered = filtered.filter(t => !t.completed)
-    } else if (filterStatus === "completed") {
-      filtered = filtered.filter(t => t.completed)
-    }
-
-    if (filterProject !== "all") {
-      filtered = filtered.filter(t => t.project_id === filterProject)
-    }
-
-    return filtered.sort((a, b) => {
-      const pOrder: Record<string, number> = { P1: 0, P2: 1, P3: 2, P4: 3 }
-      return (pOrder[a.priority] || 3) - (pOrder[b.priority] || 3)
-    })
-  }, [tasks, query, filterPriority, filterStatus, filterProject])
-
-  const toggleComplete = async (e: React.MouseEvent, task: TaskWithProject) => {
-    e.stopPropagation()
-    const supabase = createClient()
-    await supabase
-      .from("sistema_tasks")
-      .update({
-        completed: !task.completed,
-        completed_at: !task.completed ? new Date().toISOString() : null,
-      })
-      .eq("id", task.id)
-    onRefresh()
-  }
-
-  const hasActiveFilters = filterPriority !== "all" || filterStatus !== "all" || filterProject !== "all"
-
-  const clearFilters = () => {
-    setFilterPriority("all")
-    setFilterStatus("all")
-    setFilterProject("all")
-  }
-
-  if (loading) {
-    return (
-      <div className="flex-1 flex items-center justify-center">
-        <div className="w-6 h-6 border-2 border-quepia-cyan border-t-transparent rounded-full animate-spin" />
-      </div>
-    )
-  }
+  const selects: { key: Exclude<keyof TaskFilters, "query">; label: string; options: { value: string; label: string }[] }[] = [
+    { key: "status", label: "Estado", options: [{ value: "all", label: "Pendientes y completadas" }, { value: "pending", label: "Pendientes" }, { value: "completed", label: "Completadas" }] },
+    { key: "projectId", label: "Cliente", options: [{ value: "all", label: "Todos los clientes" }, ...projects.map((project) => ({ value: project.id, label: project.nombre }))] },
+    { key: "assigneeId", label: "Responsable", options: [{ value: "all", label: "Cualquier responsable" }, { value: "none", label: "Sin responsable" }, ...assignees.map((user) => ({ value: user.id, label: user.nombre }))] },
+    { key: "priority", label: "Prioridad", options: [{ value: "all", label: "Cualquier prioridad" }, ...Object.entries(PRIORITY_LABELS).map(([value, label]) => ({ value, label }))] },
+    { key: "date", label: "Fecha", options: [{ value: "all", label: "Con o sin fecha" }, { value: "with", label: "Con fecha" }, { value: "without", label: "Sin fecha" }] },
+  ]
+  const hasFilters = selects.some(({ key }) => filters[key] !== "all")
+  const isSearching = hasFilters || filters.query.trim() !== ""
 
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="max-w-3xl mx-auto py-6 px-4">
-        {/* Search bar */}
-        <div className="flex items-center gap-3 mb-4">
-          <div className="flex-1 relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/30" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar tareas..."
-              autoFocus
-              className="w-full pl-10 pr-4 py-2.5 bg-white/[0.05] border border-white/[0.08] rounded-xl text-white placeholder:text-white/30 outline-none focus:border-quepia-cyan/50 transition-colors text-sm"
-            />
-          </div>
-          <button
-            onClick={() => setShowFilters(!showFilters)}
-            className={cn(
-              "min-h-11 rounded-xl border p-2.5 transition-all duration-200",
-              showFilters || hasActiveFilters
-                ? "bg-quepia-cyan/10 border-quepia-cyan/30 text-quepia-cyan"
-                : "bg-white/[0.05] border-white/[0.08] text-white/40 hover:text-white/60"
-            )}
-          >
-            <Filter className="h-4 w-4" />
-          </button>
+    <ListViewLayout title="Buscar">
+      <div className="space-y-2">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
+          <input
+            type="search"
+            value={filters.query}
+            onChange={(event) => setFilter("query", event.target.value)}
+            placeholder="Tarea, cliente, responsable, columna o etiqueta"
+            aria-label="Buscar tareas"
+            autoFocus
+            className="h-11 w-full rounded-lg border border-white/[0.1] bg-white/[0.03] pl-10 pr-3 text-sm text-white outline-none transition-colors placeholder:text-white/35 focus:border-quepia-cyan/60"
+          />
         </div>
-
-        {/* Filters */}
-        {showFilters && (
-          <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4 mb-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-white/40 uppercase tracking-wider">Filtros</span>
-              {hasActiveFilters && (
-                <button onClick={clearFilters} className="text-xs text-quepia-cyan hover:underline flex items-center gap-1">
-                  <X className="h-3 w-3" /> Limpiar
-                </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {selects.map(({ key, label, options }) => (
+            <select
+              key={key}
+              aria-label={label}
+              value={filters[key]}
+              onChange={(event) => setFilter(key, event.target.value as never)}
+              className={cn(
+                "h-10 max-w-full rounded-lg border bg-[#111] px-2 text-xs outline-none transition-colors focus-visible:border-quepia-cyan",
+                filters[key] === "all" ? "border-white/[0.08] text-white/50" : "border-quepia-cyan/40 text-quepia-cyan"
               )}
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <span className="text-xs text-white/40 py-1">Prioridad:</span>
-              {(["all", "P1", "P2", "P3", "P4"] as const).map(p => (
-                <button
-                  key={p}
-                  onClick={() => setFilterPriority(p)}
-                  className={cn(
-                    "min-h-9 rounded-lg border px-2.5 py-1 text-xs transition-all duration-200",
-                    filterPriority === p
-                      ? "bg-quepia-cyan/10 border-quepia-cyan/30 text-quepia-cyan"
-                      : "border-white/[0.08] text-white/40 hover:text-white/60"
-                  )}
-                >
-                  {p === "all" ? "Todas" : PRIORITY_LABELS[p]}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <span className="text-xs text-white/40 py-1">Estado:</span>
-              {(["all", "pending", "completed"] as const).map(s => (
-                <button
-                  key={s}
-                  onClick={() => setFilterStatus(s)}
-                  className={cn(
-                    "min-h-9 rounded-lg border px-2.5 py-1 text-xs transition-all duration-200",
-                    filterStatus === s
-                      ? "bg-quepia-cyan/10 border-quepia-cyan/30 text-quepia-cyan"
-                      : "border-white/[0.08] text-white/40 hover:text-white/60"
-                  )}
-                >
-                  {s === "all" ? "Todos" : s === "pending" ? "Pendiente" : "Completado"}
-                </button>
-              ))}
-            </div>
-
-            {projects.length > 1 && (
-              <div className="flex flex-wrap gap-2">
-                <span className="text-xs text-white/40 py-1">Proyecto:</span>
-                <button
-                  onClick={() => setFilterProject("all")}
-                  className={cn(
-                    "min-h-9 rounded-lg border px-2.5 py-1 text-xs transition-all duration-200",
-                    filterProject === "all"
-                      ? "bg-quepia-cyan/10 border-quepia-cyan/30 text-quepia-cyan"
-                      : "border-white/[0.08] text-white/40 hover:text-white/60"
-                  )}
-                >
-                  Todos
-                </button>
-                {projects.map(p => (
-                  <button
-                    key={p.id}
-                    onClick={() => setFilterProject(p.id)}
-                    className={cn(
-                      "min-h-9 rounded-lg border px-2.5 py-1 text-xs transition-all duration-200",
-                      filterProject === p.id
-                        ? "border-quepia-cyan/30 text-quepia-cyan"
-                        : "border-white/[0.08] text-white/40 hover:text-white/60"
-                    )}
-                    style={filterProject === p.id ? { backgroundColor: p.color + "15" } : {}}
-                  >
-                    {p.nombre}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Results */}
-        <div className="text-xs text-white/30 mb-3 px-1">
-          {results.length} {results.length === 1 ? "resultado" : "resultados"}
+            >
+              {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          ))}
+          {isSearching && (
+            <button onClick={() => setFilters(EMPTY_TASK_FILTERS)} className="flex min-h-10 items-center gap-1 rounded-lg px-2 text-xs text-white/50 hover:text-white">
+              <X className="h-3.5 w-3.5" /> Limpiar
+            </button>
+          )}
         </div>
-
-        {results.length === 0 ? (
-          <div className="text-center py-16">
-            <Search className="h-12 w-12 text-white/10 mx-auto mb-4" />
-            <p className="text-white/40 text-sm">
-              {query ? "Sin resultados" : "Busca tareas por nombre, descripción o etiqueta"}
-            </p>
-          </div>
-        ) : (
-          <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl overflow-hidden">
-            {results.map(task => {
-              const deadline = getTaskDeadlineDateKey(task)
-
-              return (
-                <div
-                  key={task.id}
-                  onClick={() => onTaskClick(task)}
-                  className="flex min-h-12 w-full cursor-pointer items-center gap-3 border-b border-white/[0.04] px-4 py-3 text-left transition-all duration-200 hover:bg-white/[0.04] last:border-0"
-                >
-                  <button onClick={(e) => toggleComplete(e, task)} className="shrink-0">
-                    {task.completed ? (
-                      <CheckCircle2 className="h-4.5 w-4.5 text-green-400" />
-                    ) : (
-                      <Circle className="h-4.5 w-4.5 text-white/20 hover:text-white/40" />
-                    )}
-                  </button>
-                  <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: PRIORITY_COLORS[task.priority] }} />
-                  <span className={cn("text-sm truncate flex-1", task.completed ? "text-white/30 line-through" : "text-white/80")}>
-                    {task.titulo}
-                  </span>
-                  {task.project && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded-full shrink-0" style={{ backgroundColor: task.project.color + "20", color: task.project.color }}>
-                      {task.project.nombre}
-                    </span>
-                  )}
-                  {deadline && (
-                    <span className="text-[10px] text-white/25 shrink-0">
-                      {new Date(`${deadline}T12:00:00`).toLocaleDateString("es-AR", { day: "numeric", month: "short" })}
-                    </span>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
       </div>
-    </div>
+
+      {matchingProjects.length > 0 && (
+        <section>
+          <h3 className="mb-1.5 px-1 text-xs font-semibold text-white/60">Clientes</h3>
+          <ul className="overflow-hidden rounded-lg border border-white/[0.08]">
+            {matchingProjects.map((project) => (
+              <li key={project.id} className="border-b border-white/[0.05] last:border-0">
+                <button onClick={() => onProjectOpen(project.id)} className="flex min-h-11 w-full items-center gap-2.5 px-3 text-left text-sm text-white/85 transition-colors hover:bg-white/[0.03]">
+                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: project.color }} />
+                  {project.nombre}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {results.length === 0 ? (
+        <EmptyState>{isSearching ? "Ninguna tarea coincide. Probá con menos palabras o limpiá los filtros." : "Todavía no hay tareas."}</EmptyState>
+      ) : (
+        <TaskList
+          // Otra búsqueda empieza otra vez por las primeras 50.
+          key={JSON.stringify(deferredFilters)}
+          title="Tareas"
+          items={results}
+          renderItem={(task) => {
+            const deadline = getTaskDeadlineDateKey(task)
+            return (
+              <TaskListRow
+                key={task.id}
+                task={task}
+                onOpen={onTaskClick}
+                onToggleComplete={onToggleComplete}
+                aside={deadline && (
+                  <span className={cn(!task.completed && isTaskDeadlineOverdue(task, todayStr) && "text-red-400")}>
+                    {formatDateKey(deadline, deadline.slice(0, 4) === todayStr.slice(0, 4) ? undefined : { day: "numeric", month: "short", year: "numeric" })}
+                  </span>
+                )}
+              />
+            )
+          }}
+        />
+      )}
+    </ListViewLayout>
   )
 }

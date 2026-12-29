@@ -15,17 +15,17 @@ import {
   Bot,
 } from "lucide-react"
 import { cn } from "@/lib/sistema/utils"
-import { compareTaskDeadlines, getTaskDeadlineDateKey } from "@/lib/sistema/task-deadlines"
+import { compareTaskDeadlines, compareTaskPriority, diffDateKeys, formatDateKey, formatRelativeDateKey, getEventDateKey, getEventTime, getLocalDateKey, getTaskDeadlineDateKey, shiftDateKey } from "@/lib/sistema/task-deadlines"
 import type { TaskWithProject } from "@/lib/sistema/hooks/useAllTasks"
 import type { CalendarEvent } from "@/types/sistema"
 import type { ProjectWithChildren } from "@/types/sistema"
 import { PRIORITY_COLORS } from "@/types/sistema"
-import { readExperienceMetrics } from "@/lib/sistema/experience-metrics"
+import { flattenWorkProjects } from "@/lib/sistema/project-tree"
+import { isReferenceColumn } from "@/lib/sistema/task-filters"
 
 interface DashboardOverviewProps {
   tasks: TaskWithProject[]
   events: (CalendarEvent & { project?: { id: string; nombre: string; color: string } })[]
-  loading: boolean
   eventsLoading?: boolean
   onTaskClick: (task: TaskWithProject) => void
   onViewChange: (view: string) => void
@@ -50,24 +50,13 @@ interface PendingAsset {
   }[]
 }
 
-export function DashboardOverview({ tasks, events, loading, eventsLoading = false, onTaskClick, onViewChange, onProjectOpen, projects, mostVisitedProjectId, userRole, showMcpSetup = false }: DashboardOverviewProps) {
+export function DashboardOverview({ tasks, events, eventsLoading = false, onTaskClick, onViewChange, onProjectOpen, projects, mostVisitedProjectId, userRole, showMcpSetup = false }: DashboardOverviewProps) {
   const [pendingAssets, setPendingAssets] = useState<PendingAsset[]>([])
   const [isApprovingAll, setIsApprovingAll] = useState(false)
-  const [experience, setExperience] = useState(() => readExperienceMetrics())
   const cardClass = "rounded-2xl border border-white/[0.06] bg-white/[0.03] p-4 shadow-sm sm:p-5"
   const rowActionClass = "min-h-11 w-full rounded-xl px-3 py-2.5 text-left transition-all duration-200 hover:bg-white/[0.06]"
 
-  const todayStr = useMemo(() => {
-    const d = new Date()
-    d.setHours(0, 0, 0, 0)
-    return d.toISOString().split("T")[0]
-  }, [])
-
-  const today = useMemo(() => {
-    const d = new Date()
-    d.setHours(0, 0, 0, 0)
-    return d
-  }, [])
+  const todayStr = getLocalDateKey()
 
   const loadPendingAssets = useCallback(async () => {
     try {
@@ -85,24 +74,10 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
     loadPendingAssets()
   }, [loadPendingAssets])
 
-  useEffect(() => {
-    const updateExperience = () => setExperience(readExperienceMetrics())
-    updateExperience()
-    window.addEventListener("focus", updateExperience)
-    window.addEventListener("storage", updateExperience)
-    return () => {
-      window.removeEventListener("focus", updateExperience)
-      window.removeEventListener("storage", updateExperience)
-    }
-  }, [])
-
   const todayTasks = useMemo(() => {
     return tasks
       .filter(t => !t.completed && getTaskDeadlineDateKey(t) === todayStr)
-      .sort((a, b) => {
-        const pOrder: Record<string, number> = { P1: 0, P2: 1, P3: 2, P4: 3 }
-        return (pOrder[a.priority] || 3) - (pOrder[b.priority] || 3)
-      })
+      .sort(compareTaskPriority)
   }, [tasks, todayStr])
 
   const overdueTasks = useMemo(() => {
@@ -115,9 +90,7 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
   }, [tasks, todayStr])
 
   const upcomingTasks = useMemo(() => {
-    const nextWeek = new Date(today)
-    nextWeek.setDate(nextWeek.getDate() + 7)
-    const nextWeekStr = nextWeek.toISOString().split("T")[0]
+    const nextWeekStr = shiftDateKey(todayStr, 7)
     return tasks
       .filter(t => {
         const deadline = getTaskDeadlineDateKey(t)
@@ -125,35 +98,22 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
       })
       .sort(compareTaskDeadlines)
       .slice(0, 5)
-  }, [tasks, today, todayStr])
+  }, [tasks, todayStr])
 
   const upcomingEvents = useMemo(() => {
-    const nextWeek = new Date(today)
-    nextWeek.setDate(nextWeek.getDate() + 7)
-    const nextWeekStr = nextWeek.toISOString().split("T")[0]
+    const nextWeekStr = shiftDateKey(todayStr, 7)
     return events
-      .filter(e => e.fecha_inicio >= todayStr && e.fecha_inicio <= nextWeekStr)
+      .filter(e => getEventDateKey(e) >= todayStr && getEventDateKey(e) <= nextWeekStr)
       .slice(0, 5)
-  }, [events, today, todayStr])
+  }, [events, todayStr])
 
-  const flatProjects = useMemo(() => {
-    const result: ProjectWithChildren[] = []
-    const walk = (list: ProjectWithChildren[]) => {
-      list.forEach(project => {
-        result.push(project)
-        if (project.children && project.children.length > 0) {
-          walk(project.children)
-        }
-      })
-    }
-    walk(projects)
-    return result
-  }, [projects])
+  const undatedCount = useMemo(
+    () => tasks.filter((task) => !task.completed && !getTaskDeadlineDateKey(task) && !isReferenceColumn(task.column?.nombre)).length,
+    [tasks]
+  )
 
   const quickAccessProjects = useMemo(() => {
-    const actionableProjects = flatProjects.filter(project => project.icon !== "folder")
-    const baseProjects = actionableProjects.length > 0 ? actionableProjects : flatProjects
-    const sortedProjects = [...baseProjects].sort((a, b) =>
+    const sortedProjects = flattenWorkProjects(projects).sort((a, b) =>
       a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" })
     )
 
@@ -165,7 +125,7 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
     const [mostVisited] = sortedProjects.splice(mostVisitedIndex, 1)
     sortedProjects.unshift(mostVisited)
     return sortedProjects
-  }, [flatProjects, mostVisitedProjectId])
+  }, [projects, mostVisitedProjectId])
 
   const recentActivity = useMemo(() => {
     return tasks
@@ -186,13 +146,9 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
   }, [tasks])
 
   const completedThisWeek = useMemo(() => {
-    const lastWeek = new Date(today)
-    lastWeek.setDate(lastWeek.getDate() - 7)
-    return tasks.filter((task) => {
-      if (!task.completed_at) return false
-      return new Date(task.completed_at).getTime() >= lastWeek.getTime()
-    }).length
-  }, [tasks, today])
+    const weekAgo = shiftDateKey(todayStr, -7)
+    return tasks.filter((task) => task.completed && task.completed_at && getLocalDateKey(new Date(task.completed_at)) >= weekAgo).length
+  }, [tasks, todayStr])
 
   const activeWorkCount = useMemo(() => tasks.filter(t => !t.completed).length, [tasks])
   const atRiskCount = useMemo(
@@ -200,42 +156,19 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
     [overdueTasks.length, pendingAssets]
   )
 
-  if (loading) {
-    return (
-      <div className="flex-1 flex items-center justify-center">
-        <div className="w-6 h-6 border-2 border-quepia-cyan border-t-transparent rounded-full animate-spin" />
-      </div>
-    )
+  const formatDate = (dateKey: string) =>
+    Math.abs(diffDateKeys(todayStr, dateKey)) <= 1
+      ? formatRelativeDateKey(dateKey, todayStr)
+      : formatDateKey(dateKey, { weekday: "short", day: "numeric", month: "short" })
+
+  const daysUntil = (dateKey: string) => {
+    const diff = diffDateKeys(todayStr, dateKey)
+    if (diff < -1) return `Hace ${Math.abs(diff)} días`
+    if (diff > 1) return `En ${diff} días`
+    return formatRelativeDateKey(dateKey, todayStr)
   }
 
-  const formatDate = (dateStr: string) => {
-    // If it's a full ISO string (e.g. 2023-10-27T10:00:00), calculate date from it
-    if (dateStr.includes('T')) {
-      const date = new Date(dateStr)
-      return date.toLocaleDateString("es-AR", { weekday: "short", day: "numeric", month: "short" })
-    }
-    const date = new Date(dateStr + "T12:00:00")
-    return date.toLocaleDateString("es-AR", { weekday: "short", day: "numeric", month: "short" })
-  }
-
-  const daysUntil = (dateStr: string) => {
-    const date = new Date(dateStr + "T12:00:00")
-    const diff = Math.ceil((date.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
-    if (diff === 0) return "Hoy"
-    if (diff === 1) return "Mañana"
-    if (diff < 0) return `Hace ${Math.abs(diff)}d`
-    return `En ${diff}d`
-  }
-
-  const formatActivityDate = (dateStr: string) => {
-    const date = dateStr.includes("T") ? new Date(dateStr) : new Date(dateStr + "T12:00:00")
-    date.setHours(0, 0, 0, 0)
-    const diffDays = Math.floor((today.getTime() - date.getTime()) / (1000 * 60 * 60 * 24))
-    if (diffDays === 0) return "Hoy"
-    if (diffDays === 1) return "Ayer"
-    if (diffDays < 0) return `En ${Math.abs(diffDays)}d`
-    return `Hace ${diffDays}d`
-  }
+  const formatActivityDate = (value: string) => daysUntil(getLocalDateKey(new Date(value)))
 
   const handleApproveAllPending = async () => {
     if (isApprovingAll || pendingAssets.length === 0) return
@@ -309,12 +242,14 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
         </div>
       </div>
 
-      {userRole === "admin" && (
-        <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-xs text-white/55">
-          <span className="font-medium text-white/75">Señales UX (semana):</span>
-          <span className="ml-2">Bloqueos de flujo: {experience.counters.task_move_blocked}</span>
-          <span className="ml-4">Errores mostrados: {experience.counters.errors_shown}</span>
-        </div>
+      {undatedCount > 0 && (
+        <button
+          onClick={() => onViewChange("today")}
+          className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-white/[0.06] px-3 py-2 text-left text-sm text-white/70 transition-colors hover:bg-white/[0.04]"
+        >
+          <span>{undatedCount === 1 ? "Hay 1 tarea pendiente sin fecha" : `Hay ${undatedCount} tareas pendientes sin fecha`}</span>
+          <span className="flex shrink-0 items-center gap-1 text-xs text-quepia-cyan">Ordenarlas <ArrowRight className="h-3 w-3" /></span>
+        </button>
       )}
 
       {/* Quick Access */}
@@ -328,7 +263,7 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
             onClick={() => onViewChange("portfolio")}
             className="flex min-h-10 items-center gap-1 rounded-lg px-2 text-xs text-quepia-cyan transition-all duration-200 hover:bg-white/[0.04]"
           >
-            Ver proyectos <ArrowRight className="h-3 w-3" />
+            Avance de clientes <ArrowRight className="h-3 w-3" />
           </button>
         </div>
         {quickAccessProjects.length > 0 ? (
@@ -351,17 +286,7 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
             ))}
           </div>
         ) : (
-          <div className="py-3 text-center">
-            <p className="text-sm text-white/30">
-              Todavía no hay historial de visitas.
-            </p>
-            <button
-              onClick={() => onViewChange("portfolio")}
-              className="mt-3 inline-flex min-h-10 items-center rounded-lg bg-white/[0.06] px-3 py-2 text-xs text-white/70 transition-all duration-200 hover:bg-white/[0.1]"
-            >
-              Ir a portafolios
-            </button>
-          </div>
+          <p className="py-3 text-center text-sm text-white/40">Todavía no tenés clientes asignados.</p>
         )}
       </div>
 
@@ -456,7 +381,7 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
                 >
                   <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: PRIORITY_COLORS[task.priority] }} />
                   <span className="text-sm text-white/80 truncate flex-1">{task.titulo}</span>
-                  <span className="text-[10px] text-white/40 shrink-0">{formatDate(getTaskDeadlineDateKey(task)!)}</span>
+                  <span className="text-[10px] text-white/40 shrink-0">{daysUntil(getTaskDeadlineDateKey(task)!)}</span>
                 </button>
               ))}
             </div>
@@ -478,14 +403,15 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
           ) : (
             <div className="space-y-2">
               {upcomingEvents.map(event => (
-                <div
+                <button
                   key={event.id}
-                  className="flex min-h-11 items-center gap-3 rounded-xl bg-white/[0.02] px-3 py-2.5"
+                  onClick={() => onViewChange("calendar")}
+                  className={cn(rowActionClass, "flex items-center gap-3")}
                 >
                   <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: event.color }} />
                   <span className="text-sm text-white/80 truncate flex-1">{event.titulo}</span>
-                  <span className="text-[10px] text-white/40 shrink-0">{formatDate(event.fecha_inicio)}</span>
-                </div>
+                  <span className="text-[10px] text-white/40 shrink-0">{[formatDate(getEventDateKey(event)), getEventTime(event)].filter(Boolean).join(" · ")}</span>
+                </button>
               ))}
             </div>
           )}
@@ -547,7 +473,7 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
                     {asset.approval_status === 'changes_requested' ? 'Cambios solicitados' : 'Pendiente revisión'}
                   </span>
                   <span className="text-[10px] text-white/30">
-                    {daysUntil(asset.updated_at.split('T')[0])}
+                    {formatActivityDate(asset.updated_at)}
                   </span>
                 </div>
               </div>
@@ -570,15 +496,16 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
           ) : (
             <div className="space-y-2">
               {recentActivity.map(({ task, activityDate, type }) => (
-                <div
+                <button
                   key={`${task.id}-${activityDate}`}
-                  className="flex min-h-11 items-center gap-3 rounded-xl bg-white/[0.02] px-3 py-2.5"
+                  onClick={() => onTaskClick(task)}
+                  className={cn(rowActionClass, "flex items-center gap-3")}
                 >
                   <span className={cn(
                     "text-[10px] px-1.5 py-0.5 rounded-full shrink-0",
                     type === "completed" ? "bg-green-500/10 text-green-400" : "bg-white/10 text-white/50"
                   )}>
-                    {type === "completed" ? "Completó" : "Actualizó"}
+                    {type === "completed" ? "Completada" : "Cambió"}
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm text-white/85 truncate">{task.titulo}</p>
@@ -588,7 +515,7 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
                     </p>
                   </div>
                   <span className="text-[10px] text-white/40 shrink-0">{formatActivityDate(activityDate)}</span>
-                </div>
+                </button>
               ))}
             </div>
           )}
@@ -622,7 +549,7 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
               <div className="p-2 rounded-full bg-purple-500/10 text-purple-400 group-hover:scale-110 transition-transform">
                 <FolderOpen className="h-5 w-5" />
               </div>
-              <span className="text-xs font-medium text-white/80 sm:text-sm">Portfolio</span>
+              <span className="text-xs font-medium text-white/80 sm:text-sm">Portfolio web</span>
             </button>
 
             <button
@@ -652,7 +579,7 @@ export function DashboardOverview({ tasks, events, loading, eventsLoading = fals
               <div className="p-2 rounded-full bg-gray-500/10 text-gray-400 group-hover:scale-110 transition-transform">
                 <Eye className="h-5 w-5" />
               </div>
-              <span className="text-xs font-medium text-white/80 sm:text-sm">Config</span>
+              <span className="text-xs font-medium text-white/80 sm:text-sm">Configuración</span>
             </button>
           </div>
         </div>
