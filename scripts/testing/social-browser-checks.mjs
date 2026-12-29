@@ -16,7 +16,7 @@ const evaluate = (code) => JSON.parse(browser("eval", code))
 const wait = (code) => browser("wait", "--fn", code)
 const ref = (role, name) => {
   const line = browser("snapshot", "-i").split("\n").find((item) => item.trimStart().startsWith(`- ${role} "${name}`))
-  const id = line?.match(/\[ref=(e\d+)\]/)?.[1] || line?.match(/\[ref=(\w+)\]/)?.[1]
+  const id = line?.match(/[[ ]ref=(\w+)\]/)?.[1]
   assert.ok(id, `No se encontró ${role}: ${name}`)
   return `@${id}`
 }

@@ -138,7 +138,7 @@ function userFor(id) {
 }
 function session(id) {
   const now = Math.floor(Date.now() / 1000)
-  const access = signJwt({ sub: id, email: USERS[id].email, role: "authenticated", aud: "authenticated", session_id: crypto.randomUUID(), iat: now, exp: now + 3600 })
+  const access = signJwt({ sub: id, email: USERS[id].email, role: "authenticated", aud: "authenticated", aal: "aal2", session_id: crypto.randomUUID(), iat: now, exp: now + 3600 })
   return { access_token: access, token_type: "bearer", expires_in: 3600, expires_at: now + 3600, refresh_token: `refresh:${id}`, user: userFor(id) }
 }
 function send(res, status, body, headers = {}) {
@@ -255,4 +255,6 @@ const server = http.createServer(async (req, res) => {
     return send(res, 500, { message: error.message })
   }
 })
+// Los chequeos del navegador bloquean el proceso: la conexión no puede vencer a los 5 s.
+server.keepAliveTimeout = 120_000
 server.listen(PORT, () => console.log(`social-local-stack listo en http://localhost:${PORT}`))

@@ -17,7 +17,7 @@ async function handle(request: Request) {
     if (!process.env.ZERNIO_API_KEY) return json({ error: "ZERNIO_API_KEY no configurada" }, 503)
     const result = await createServerWorker().runOnce({ workerId: workerId("scheduled"), budgetMs: 48_000 })
     // Después del worker: así avisa lo que se acaba de confirmar.
-    const telegram = await dispatchPublicationTelegramNotices()
+    const telegram = process.env.TELEGRAM_BOT_TOKEN ? await dispatchPublicationTelegramNotices() : "sin configurar"
     return json({ ok: true, ...result, telegram })
   } catch (error) {
     // Sin migraciones aplicadas responde 503 "setup_required" en vez de 500.
