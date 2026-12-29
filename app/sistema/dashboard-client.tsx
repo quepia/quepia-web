@@ -331,7 +331,7 @@ export default function DashboardPage({
     })
     const { users: sistemaUsers, loading: sistemaUsersLoading, refresh: refreshUsers } = useSistemaUsers({ enabled: shouldLoadSistemaUsers })
     const { templates, createProjectFromTemplate } = useProjectTemplates({ enabled: shouldLoadTemplates })
-    const { brief, saveBrief } = useClientBrief(briefingProjectId)
+    const { brief, loading: briefLoading, error: briefError, saveBrief } = useClientBrief(briefingProjectId)
     const {
         notifications,
         loading: notificationsLoading,
@@ -1360,6 +1360,8 @@ export default function DashboardPage({
                         projectId={activeProjectId}
                         isOpen={showBriefingForm}
                         onClose={() => setShowBriefingForm(false)}
+                        loading={briefLoading}
+                        loadError={briefError}
                         initialData={brief ? {
                             project_type: brief.project_type,
                             objectives: brief.objectives || "",

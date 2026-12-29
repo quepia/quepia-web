@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { createClient } from '@/lib/sistema/supabase/client';
 import type { ClientBrief, ClientBriefInsert } from '@/types/sistema';
 
@@ -30,90 +30,86 @@ function getBriefErrorDetails(error: unknown) {
   };
 }
 
+const comparable = (value: unknown) =>
+  value === undefined || value === null || value === '' || value === false || (Array.isArray(value) && value.length === 0)
+    ? null
+    : JSON.stringify(value);
+
+/** Solo lo que cambió respecto de lo que se había leído. */
+export function changedBriefFields<T extends object>(data: T, current: object): Partial<T> {
+  const saved = current as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.entries(data).filter(([key, value]) => value !== undefined && comparable(value) !== comparable(saved[key]))
+  ) as Partial<T>;
+}
+
 export function useClientBrief(projectId: string | null) {
-  const [brief, setBrief] = useState<ClientBrief | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<{ projectId: string | null; brief: ClientBrief | null; error: string | null }>(
+    { projectId: null, brief: null, error: null }
+  );
+  // Hasta que llega lo de este proyecto no se muestra (ni se guarda sobre) lo de otro.
+  const ready = state.projectId === projectId;
+  const brief = ready ? state.brief : null;
+  const error = ready ? state.error : null;
+  const loading = Boolean(projectId) && !ready;
+
+  const latestProjectRef = useRef(projectId);
+  useEffect(() => { latestProjectRef.current = projectId; }, [projectId]);
 
   const fetchBrief = useCallback(async () => {
-    if (!projectId) {
-      setBrief(null);
-      return;
-    }
-
-    try {
-      setLoading(true);
-      setError(null);
-      const supabase = createClient();
-      
-      const { data, error } = await supabase
-        .from('sistema_client_briefs')
-        .select('*')
-        .eq('project_id', projectId)
-        .maybeSingle();
-
-      if (error) throw error;
-
-      setBrief(data);
-    } catch (err) {
-      console.error('Error fetching brief:', err);
-      setError(err instanceof Error ? err.message : 'Error fetching brief');
-    } finally {
-      setLoading(false);
-    }
+    if (!projectId) return;
+    const { data, error: readError } = await createClient()
+      .from('sistema_client_briefs')
+      .select('*')
+      .eq('project_id', projectId)
+      .maybeSingle();
+    if (latestProjectRef.current !== projectId) return;
+    setState((prev) => ({
+      projectId,
+      brief: readError ? (prev.projectId === projectId ? prev.brief : null) : data,
+      error: readError ? readError.message : null,
+    }));
   }, [projectId]);
 
   useEffect(() => {
-    fetchBrief();
-  }, [fetchBrief]);
+    if (projectId) void fetchBrief();
+    else setState({ projectId: null, brief: null, error: null });
+  }, [fetchBrief, projectId]);
 
   const saveBrief = async (data: Omit<ClientBriefInsert, 'project_id'>) => {
-    if (!projectId) return false;
+    if (!projectId || loading) return false;
+    if (error) throw new Error('No se pudo leer el brief guardado. Cerralo y volvé a abrirlo antes de guardar.');
 
-    try {
-      setLoading(true);
-      setError(null);
-      const supabase = createClient();
-
-      // Check if exists
-      const { data: existing, error: lookupError } = await supabase
-        .from('sistema_client_briefs')
+    const table = createClient().from('sistema_client_briefs');
+    let conflict = false;
+    let failure: unknown = null;
+    if (brief) {
+      const changes = changedBriefFields(data, brief);
+      if (Object.keys(changes).length === 0) return true;
+      const { data: saved, error: updateError } = await table
+        .update({ ...changes, updated_at: new Date().toISOString() })
+        .eq('id', brief.id)
+        .eq('updated_at', brief.updated_at)
         .select('id')
-        .eq('project_id', projectId)
         .maybeSingle();
-      if (lookupError) throw lookupError;
-
-      if (existing) {
-        // Update
-        const { error } = await supabase
-          .from('sistema_client_briefs')
-          .update({
-            ...data,
-            updated_at: new Date().toISOString()
-          })
-          .eq('project_id', projectId);
-        if (error) throw error;
-      } else {
-        // Insert
-        const { error } = await supabase
-          .from('sistema_client_briefs')
-          .insert({
-            ...data,
-            project_id: projectId
-          });
-        if (error) throw error;
-      }
-
-      await fetchBrief();
-      return true;
-    } catch (err) {
-      const failure = getBriefErrorDetails(err);
-      console.warn('Brief save failed:', failure);
-      setError(failure.message);
-      throw new Error(failure.message);
-    } finally {
-      setLoading(false);
+      failure = updateError;
+      conflict = !updateError && !saved;
+    } else {
+      const { error: insertError } = await table.insert({ ...data, project_id: projectId });
+      conflict = insertError?.code === '23505';
+      failure = conflict ? null : insertError;
     }
+
+    if (failure) {
+      const details = getBriefErrorDetails(failure);
+      console.warn('Brief save failed:', details);
+      throw new Error(details.message);
+    }
+    await fetchBrief();
+    if (conflict) {
+      throw new Error('No se guardó: alguien cambió este brief mientras lo editabas, o no tenés permiso. Cargamos lo último y dejamos tus cambios encima: revisalos y guardá de nuevo.');
+    }
+    return true;
   };
 
   return {

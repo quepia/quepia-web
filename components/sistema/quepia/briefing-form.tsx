@@ -1,11 +1,10 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import Image from "next/image"
 import {
   AlertCircle,
   Check,
-  CheckCircle,
   Copy,
   FileImage,
   FileText,
@@ -24,7 +23,16 @@ import {
 import { createClient } from "@/lib/sistema/supabase/client"
 import type { BriefColor, BriefReference } from "@/types/sistema"
 
+import { changedBriefFields } from "@/lib/sistema/hooks/useClientBrief"
+import { useEscapeLayer } from "@/lib/sistema/hooks/useEscapeLayer"
 import { StoryImageBank } from "./story-image-bank"
+
+function readDraft(key: string): Partial<BriefingData> | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || "null")
+    return saved && typeof saved === "object" ? saved : null
+  } catch { return null }
+}
 
 export interface BriefingData {
   project_type: string
@@ -65,6 +73,9 @@ interface BriefingFormProps {
   projectId: string
   projectType?: string
   initialData?: BriefingData | null
+  /** Mientras se lee lo guardado no se edita: un formulario vacío pisaría el brief. */
+  loading?: boolean
+  loadError?: string | null
   isOpen: boolean
   onClose: () => void
   onSave: (data: BriefingData) => Promise<boolean | void> | boolean | void
@@ -103,41 +114,54 @@ const EMPTY_FORM: BriefingData = {
   output_formats: [], ai_generation_notes: "",
 }
 
-export function BriefingForm({ projectId, projectType, initialData, isOpen, onClose, onSave }: BriefingFormProps) {
+export function BriefingForm({ projectId, projectType, initialData, loading = false, loadError, isOpen, onClose, onSave }: BriefingFormProps) {
   const [form, setForm] = useState<BriefingData>({ ...EMPTY_FORM })
+  const [base, setBase] = useState<BriefingData | null>(null)
+  const [oldDraft, setOldDraft] = useState<BriefingData | null>(null)
   const [activeStep, setActiveStep] = useState<StepId>("context")
   const [saving, setSaving] = useState(false)
-  const [draftSaved, setDraftSaved] = useState(false)
   const [logoFile, setLogoFile] = useState<File | null>(null)
   const [logoPreview, setLogoPreview] = useState("")
   const [saveError, setSaveError] = useState("")
   const [copied, setCopied] = useState(false)
-  const draftBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const storageKey = `briefing_draft_${projectId}`
+  const storageKey = `briefing_changes_${projectId}`
+  // Las versiones anteriores guardaban el formulario entero, aunque nadie lo hubiera tocado.
+  const oldStorageKey = `briefing_draft_${projectId}`
+  const initialJson = JSON.stringify(initialData || null)
+  const hasChanges = Boolean(base && (logoFile || Object.keys(changedBriefFields(form, base)).length > 0))
+  useEscapeLayer(isOpen, onClose)
 
   useEffect(() => {
-    if (!isOpen) return
-    const base = { ...EMPTY_FORM, ...(initialData || {}), project_type: initialData?.project_type || projectType || "" }
+    if (!isOpen) {
+      setBase(null)
+      setLogoFile(null)
+      setLogoPreview("")
+      setActiveStep("context")
+      setSaveError("")
+      return
+    }
+    if (loading || loadError) return
+    const saved = JSON.parse(initialJson) as BriefingData | null
+    const nextBase = { ...EMPTY_FORM, ...(saved || {}), project_type: saved?.project_type || projectType || "" }
+    setBase(nextBase)
+    setForm({ ...nextBase, ...readDraft(storageKey) })
+    const previous = readDraft(oldStorageKey)
+    setOldDraft(previous && Object.keys(changedBriefFields(previous, nextBase)).length > 0 ? { ...nextBase, ...previous } : null)
+  }, [initialJson, isOpen, loadError, loading, oldStorageKey, projectType, storageKey])
+
+  useEffect(() => {
+    if (!isOpen || !base) return
     try {
-      const saved = localStorage.getItem(storageKey)
-      setForm(saved ? { ...base, ...JSON.parse(saved) } : base)
-    } catch { setForm(base) }
-    setActiveStep("context")
-    setSaveError("")
-  }, [isOpen, initialData, projectType, storageKey])
+      const changes = changedBriefFields(form, base)
+      if (Object.keys(changes).length > 0) localStorage.setItem(storageKey, JSON.stringify(changes))
+      else localStorage.removeItem(storageKey)
+    } catch { /* El navegador puede bloquear el almacenamiento. */ }
+  }, [base, form, isOpen, storageKey])
 
-  useEffect(() => {
-    if (!isOpen) return
-    const timer = setTimeout(() => {
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(form))
-        setDraftSaved(true)
-        if (draftBadgeTimerRef.current) clearTimeout(draftBadgeTimerRef.current)
-        draftBadgeTimerRef.current = setTimeout(() => setDraftSaved(false), 2200)
-      } catch { /* Storage can be unavailable. */ }
-    }, 900)
-    return () => clearTimeout(timer)
-  }, [form, isOpen, storageKey])
+  const dismissOldDraft = () => {
+    setOldDraft(null)
+    try { localStorage.removeItem(oldStorageKey) } catch { /* Igual se cierra el aviso. */ }
+  }
 
   useEffect(() => {
     if (!isOpen || !form.logo_storage_path || logoFile) return
@@ -178,6 +202,7 @@ export function BriefingForm({ projectId, projectType, initialData, isOpen, onCl
   }
 
   const handleSubmit = async () => {
+    if (!base || saving) return
     if (!form.project_type) { setSaveError("Elegí el tipo de proyecto para guardar el brief."); return }
     setSaving(true)
     setSaveError("")
@@ -189,10 +214,12 @@ export function BriefingForm({ projectId, projectType, initialData, isOpen, onCl
         const { error } = await createClient().storage.from("sistema-assets").upload(path, logoFile, { contentType: logoFile.type })
         if (error) throw error
         data = { ...form, logo_storage_path: path, logo_file_name: logoFile.name }
+        setForm(data)
+        setLogoFile(null)
       }
       const result = await onSave(data)
       if (result === false) throw new Error("No se pudo guardar el brief.")
-      localStorage.removeItem(storageKey)
+      try { localStorage.removeItem(storageKey) } catch { /* Ya quedó guardado en la base. */ }
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "No se pudo guardar el brief.")
     } finally { setSaving(false) }
@@ -208,7 +235,7 @@ export function BriefingForm({ projectId, projectType, initialData, isOpen, onCl
           <div className="flex min-w-0 items-center gap-3">
             <div className="rounded-lg bg-quepia-cyan/10 p-2"><FileText className="h-4 w-4 text-quepia-cyan" /></div>
             <div><h2 className="text-sm font-semibold text-white sm:text-base">Brief creativo para IA</h2><p className="hidden text-xs text-white/40 sm:block">Identidad, dirección visual y reglas listas para generar imágenes</p></div>
-            {draftSaved && <span className="hidden items-center gap-1 text-[11px] text-quepia-cyan sm:flex"><CheckCircle className="h-3 w-3" /> Guardado local</span>}
+            {hasChanges && <span className="hidden text-[11px] text-white/45 sm:block">Cambios sin guardar · quedan en este navegador</span>}
           </div>
           <button onClick={onClose} aria-label="Cerrar brief" className="rounded-lg p-2 text-white/50 hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button>
         </header>
@@ -223,6 +250,20 @@ export function BriefingForm({ projectId, projectType, initialData, isOpen, onCl
           </nav>
 
           <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-7">
+            {!base ? (
+              <div className="flex h-full items-center justify-center text-sm text-white/50">
+                {loadError ? `No se pudo cargar el brief: ${loadError}` : <Loader2 className="h-5 w-5 animate-spin" />}
+              </div>
+            ) : <>
+            {oldDraft && (
+              <div className="mx-auto mb-5 flex max-w-3xl flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs text-white/60">
+                <span>Este navegador tiene un borrador anterior distinto de lo guardado.</span>
+                <span className="flex gap-3">
+                  <button type="button" className="text-quepia-cyan hover:underline" onClick={() => { setForm(oldDraft); dismissOldDraft() }}>Recuperarlo</button>
+                  <button type="button" className="hover:text-white" onClick={dismissOldDraft}>Descartarlo</button>
+                </span>
+              </div>
+            )}
             {activeStep === "context" && <Section title="Contexto del proyecto" description="Qué se necesita crear, para quién y con qué objetivo.">
               <FieldLabel label="Tipo de proyecto" required><div className="grid grid-cols-2 gap-2 lg:grid-cols-5">{PROJECT_TYPES.map(([value, label]) => <Choice key={value} active={form.project_type === value} onClick={() => updateField("project_type", value)}>{label}</Choice>)}</div></FieldLabel>
               <div className="grid gap-4 sm:grid-cols-2"><FormInput label="Nombre de la marca" value={form.brand_name || ""} onChange={(v) => updateField("brand_name", v)} placeholder="Ej. Quepia" /><FormInput label="Rubro / industria" value={form.industry || ""} onChange={(v) => updateField("industry", v)} placeholder="Ej. Gastronomía, tecnología, turismo" /></div>
@@ -275,12 +316,13 @@ export function BriefingForm({ projectId, projectType, initialData, isOpen, onCl
               <FormTextArea label="Instrucciones adicionales para IA" value={form.ai_generation_notes || ""} onChange={(v) => updateField("ai_generation_notes", v)} placeholder="Reglas técnicas, consistencia entre piezas, variantes deseadas o cualquier indicación especial" rows={4} />
               <p className="flex gap-2 text-xs leading-5 text-white/35"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />Este bloque es una base de contexto. Más adelante se puede combinar con el objetivo de cada pieza para producir prompts específicos y consistentes.</p>
             </Section>}
+            </>}
           </main>
         </div>
 
         <footer className="flex items-center justify-between gap-3 border-t border-white/10 px-4 py-3 sm:px-6">
-          <div className="min-w-0">{saveError && <p className="truncate text-xs text-red-400">{saveError}</p>}</div>
-          <div className="flex shrink-0 gap-2"><button onClick={onClose} className="rounded-lg border border-white/10 px-4 py-2 text-xs text-white/60 hover:bg-white/5">Cancelar</button><button onClick={handleSubmit} disabled={saving} className="flex items-center gap-2 rounded-lg bg-quepia-cyan px-4 py-2 text-xs font-semibold text-black disabled:opacity-50">{saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}Guardar brief</button></div>
+          <div className="min-w-0">{saveError && <p role="alert" className="text-xs text-red-400">{saveError}</p>}</div>
+          <div className="flex shrink-0 gap-2"><button onClick={onClose} className="rounded-lg border border-white/10 px-4 py-2 text-xs text-white/60 hover:bg-white/5">Cerrar</button><button onClick={handleSubmit} disabled={saving || !base} className="flex items-center gap-2 rounded-lg bg-quepia-cyan px-4 py-2 text-xs font-semibold text-black disabled:opacity-50">{saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}Guardar brief</button></div>
         </footer>
       </div>
     </div>
