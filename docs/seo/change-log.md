@@ -1121,4 +1121,20 @@
 - Cambio: función `projectMetaDescription`, que normaliza espacios en los textos largos, conserva oraciones completas (hasta 160 caracteres, o hasta 165 si la primera oración completa solo supera el límite por poco) y, si no hay una oración adecuada, corta entre palabras, quita conectores finales y agrega «…». Fotografía arquitectónica queda con la oración completa (163 caracteres); Rohi Sommiers, con 158 caracteres terminados en «…».
 - Archivos: `app/trabajos/[slug]/page.tsx`, `docs/seo/change-log.md`.
 - Validación: Node 22.23.3, `pnpm exec eslint` sobre el archivo tocado sin errores ni advertencias, `pnpm exec tsc --noEmit` y `pnpm build` correctos (solo advertencias previas del build), con `NODE_USE_ENV_PROXY=1` contra un mock de Supabase en `127.0.0.1` cargado con los datos públicos de los casos (sin credenciales). Prueba de la función con los 16 casos y casos límite. Servidor local de producción: los 2 casos responden HTTP 200 con las descriptions nuevas e iguales en meta, Open Graph y Twitter.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `68d93cf`. Vercel: «Vercel – quepia-web» success (29/12, 10:25 ART). Workflow IndexNow: run 52530211135 (29/12, 10:25 ART) success.
+- 29/12, 10:25 ART y 30/12, ~10:30 ART: los casos de fotografía arquitectónica y Rohi Sommiers responden HTTP 200 con la meta description nueva, igual en `og:description` y `twitter:description`, sin palabras cortadas. Las 36 URLs del sitemap responden HTTP 200 (30/12); los otros 14 casos conservan su description.
+- Resultado: publicado y vigente; sin revert.
+
+## 2026-12-30 — Grokbot — Casos (/trabajos/<slug>) vinculados al WebSite en su JSON-LD
+
+- Autor: Grokbot. Fecha: 2026-12-30 (hora de Córdoba, ART).
+- Alcance: solo el objeto `CreativeWork` del JSON-LD de `/trabajos/<slug>` (16 casos). Se agregan `@id` (`https://quepia.com/trabajos/<slug>#work`), `mainEntityOfPage` (la URL del caso), `isPartOf: { "@id": "https://quepia.com/#website" }` e `inLanguage: "es-AR"`. Textos visibles, metadata, titles, descriptions, URLs y sitemap sin cambios.
+- Evidencia / motivo: en vivo (30/12, ~10:30 ART), el `CreativeWork` de los 16 casos no tenía `@id` ni relación con el sitio, aunque desde `11a48fc` (28/12) /trabajos, /contacto, /precios, /privacidad, /sobre-nosotros y /rubros/* apuntan con `isPartOf` al nodo `WebSite` de la home. Los casos son la evidencia del portfolio: vincularlos al mismo grafo (caso → sitio → organización, que ya tenían vía `creator`) ayuda a Google y a los asistentes de IA a atribuir cada trabajo a «Quepia - Consultora Creativa». Es la continuación de `11a48fc`.
+- Cambio: cuatro propiedades nuevas en el `CreativeWork`; el resto del objeto queda igual.
+- Archivos: `app/trabajos/[slug]/page.tsx`, `docs/seo/change-log.md`.
+- Validación: Node 22.24.0, `pnpm install --frozen-lockfile`, `pnpm exec eslint` sobre el archivo tocado sin errores ni advertencias, `pnpm build` correcto y `pnpm exec tsc --noEmit` correcto (después del build, que regenera `.next/types`), con `NODE_USE_ENV_PROXY=1` contra un mock vacío de Supabase en `127.0.0.1` (sin credenciales). Los casos son dinámicos: se verifican en vivo.
 - Publicación: pendiente de verificación (próximo commit de Grokbot).
