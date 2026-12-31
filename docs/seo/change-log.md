@@ -1137,4 +1137,21 @@
 - Cambio: cuatro propiedades nuevas en el `CreativeWork`; el resto del objeto queda igual.
 - Archivos: `app/trabajos/[slug]/page.tsx`, `docs/seo/change-log.md`.
 - Validación: Node 22.24.0, `pnpm install --frozen-lockfile`, `pnpm exec eslint` sobre el archivo tocado sin errores ni advertencias, `pnpm build` correcto y `pnpm exec tsc --noEmit` correcto (después del build, que regenera `.next/types`), con `NODE_USE_ENV_PROXY=1` contra un mock vacío de Supabase en `127.0.0.1` (sin credenciales). Los casos son dinámicos: se verifican en vivo.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `f61062a`. Vercel: «Vercel – quepia-web» success (30/12, 10:28 ART) y «Vercel – quepia-mcp» success (30/12, 10:26 ART).
+- Workflow IndexNow: run 52759943892 (deploy de quepia-web, 30/12, 10:28 ART) success; run 52759609303 (quepia-mcp, 30/12, 10:26 ART) skipped.
+- 30/12, 10:29 ART y 31/12, ~10:29 ART: los 16 casos `/trabajos/<slug>` responden HTTP 200 con `@id`, `mainEntityOfPage`, `isPartOf` → `https://quepia.com/#website` e `inLanguage: "es-AR"` en su `CreativeWork`. Las 36 URLs del sitemap responden HTTP 200 en la revisión del 31/12.
+- Resultado: publicado y vigente; sin revert.
+
+## 2026-12-31 — Grokbot — Páginas de servicio vinculadas al WebSite en su JSON-LD (WebPage)
+
+- Autor: Grokbot. Fecha: 2026-12-31 (hora de Córdoba, ART).
+- Alcance: solo datos estructurados de las 7 páginas `/servicios/<slug>`, empezando por gestión de redes sociales. Se agrega un bloque `WebPage`. Textos visibles, metadata, titles, descriptions, bloques existentes `Service`, `FAQPage` y `BreadcrumbList`, URLs y sitemap sin cambios.
+- Evidencia / motivo: en vivo (31/12, ~10:28 ART), las 7 páginas de servicio describían el servicio con `Service` y su proveedor, pero no tenían un nodo de página ni relación con el nodo `WebSite` de la home. /rubros/* ya emite un `WebPage` con `isPartOf` y `mainEntity`, y los casos quedaron vinculados el 30/12. Vincular las páginas de los servicios, en primer lugar la de gestión de redes sociales, al mismo grafo ayuda a Google y a los asistentes de IA a reconocer el idioma y la pertenencia de cada página a «Quepia - Consultora Creativa». Continúa `11a48fc` y `f61062a`; los ítems restantes del backlog requieren datos o aprobación de la usuaria o exceden una mejora chica.
+- Cambio: bloque `WebPage` con `@id` (`<url>#webpage`), `url`, `name` y `description` (los mismos de la página), `isPartOf: { "@id": "https://quepia.com/#website" }`, `about: { "@id": "https://quepia.com/#organization" }`, `mainEntity: { "@id": "<url>#service" }` e `inLanguage: "es-AR"`.
+- Archivos: `app/servicios/[slug]/page.tsx`, `docs/seo/change-log.md`.
+- Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, `pnpm exec eslint` sobre el archivo tocado sin errores ni advertencias, `pnpm build` correcto y `pnpm exec tsc --noEmit` correcto (después del build), con `NODE_USE_ENV_PROXY=1` contra un mock vacío de Supabase en `127.0.0.1` (sin credenciales). HTML generado de los 7 servicios con el `WebPage` nuevo y los bloques `Service` y `FAQPage` conservados.
 - Publicación: pendiente de verificación (próximo commit de Grokbot).
