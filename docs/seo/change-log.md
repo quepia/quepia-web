@@ -1154,4 +1154,21 @@
 - Cambio: bloque `WebPage` con `@id` (`<url>#webpage`), `url`, `name` y `description` (los mismos de la página), `isPartOf: { "@id": "https://quepia.com/#website" }`, `about: { "@id": "https://quepia.com/#organization" }`, `mainEntity: { "@id": "<url>#service" }` e `inLanguage: "es-AR"`.
 - Archivos: `app/servicios/[slug]/page.tsx`, `docs/seo/change-log.md`.
 - Validación: Node 22.23.3, `pnpm install --frozen-lockfile`, `pnpm exec eslint` sobre el archivo tocado sin errores ni advertencias, `pnpm build` correcto y `pnpm exec tsc --noEmit` correcto (después del build), con `NODE_USE_ENV_PROXY=1` contra un mock vacío de Supabase en `127.0.0.1` (sin credenciales). HTML generado de los 7 servicios con el `WebPage` nuevo y los bloques `Service` y `FAQPage` conservados.
+- Publicación: verificada (ver abajo).
+
+### Verificación de publicación (Grokbot)
+
+- Commit: `531cc94`. Vercel: «Vercel – quepia-web» success (31/12, 10:34 ART) y «Vercel – quepia-mcp» success (31/12, 10:32 ART).
+- Workflow IndexNow: run 52974089106 (deploy de quepia-web, 31/12, 10:35 ART) success; run 52973728497 (quepia-mcp, 31/12, 10:32 ART) skipped.
+- 01/01, ~10:26 ART: las 7 páginas `/servicios/<slug>` del sitemap responden HTTP 200 con el `WebPage` `<url>#webpage` (referenciado también desde su `mainEntity`).
+- Resultado: publicado y vigente; sin revert.
+
+## 2027-01-01 — Grokbot — Páginas de zona vinculadas al WebSite en su JSON-LD (WebPage)
+
+- Autor: Grokbot. Fecha: 2027-01-01 (hora de Córdoba, ART).
+- Alcance: solo datos estructurados de las 3 páginas de zona (`/villa-carlos-paz`, `/cordoba`, `/valle-de-punilla`). Se agrega un bloque `WebPage`. Textos visibles, metadata, titles, descriptions, bloques existentes `Service` (`#services`), `FAQPage` y `BreadcrumbList`, URLs y sitemap sin cambios.
+- Evidencia / motivo: en vivo (01/01, ~10:24 ART), las 3 zonas emitían un `Service` local con proveedor, pero ningún nodo de página ni relación con el `WebSite` de la home, a diferencia de /rubros/*, los casos (30/12) y los servicios (31/12). Son las landings de búsquedas locales («agencia de comunicación en Villa Carlos Paz», «gestión de redes sociales Córdoba / Punilla»): vincularlas al mismo grafo ayuda a Google y a los asistentes de IA a atribuirlas a «Quepia - Consultora Creativa» y a reconocer su idioma. Continúa `f61062a` y `531cc94`.
+- Cambio: bloque `WebPage` con `@id` (`https://quepia.com/<zona>#webpage`), `url`, `name` (el H1), `description` (la meta description de la zona), `isPartOf: { "@id": "https://quepia.com/#website" }`, `about: { "@id": "https://quepia.com/#organization" }`, `mainEntity: { "@id": "https://quepia.com/<zona>#services" }` e `inLanguage: "es-AR"`. Se emite solo cuando la zona tiene datos locales, igual que el `Service`.
+- Archivos: `components/seo/LocationPage.tsx`, `docs/seo/change-log.md`.
+- Validación: Node 22.24.0, `pnpm install --frozen-lockfile`, `pnpm exec eslint` sobre el archivo tocado sin errores ni advertencias, `pnpm build` correcto y `pnpm exec tsc --noEmit` correcto (después del build), con `NODE_USE_ENV_PROXY=1` contra un mock vacío de Supabase en `127.0.0.1` (sin credenciales). HTML generado de las 3 zonas con el `WebPage` nuevo y el `Service` `#services` conservado.
 - Publicación: pendiente de verificación (próximo commit de Grokbot).
